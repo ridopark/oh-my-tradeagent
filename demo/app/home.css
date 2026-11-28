@@ -1,0 +1,220 @@
+/* The home page ("/"): a printed datasheet. White stock, black rules, one cobalt ink, wide heavy
+   type. Everything is scoped under .home because a stylesheet imported by one route stays loaded
+   when the visitor moves to the dark demo pages.
+
+   Motion contract: HomeMotion.tsx writes --p (0..1, how far an element has scrolled into view) on
+   every [data-scroll] element and data-step on the pinned scene. The defaults below are the
+   FINISHED state (--p: 1), so with scripts off or reduced motion on, the whole page is simply
+   visible. Fonts ship with the site: the content security policy allows no outside origin. */
+
+html:has(.home) { color-scheme: light; scroll-behavior: smooth }
+body:has(.home) { background: #fbfbf8; padding-bottom: 0 }
+
+.home {
+  --bg: #fbfbf8; --ink: #101216; --dim: #565c66; --soft: #dcdfe4; --blue: #1238d6; --tint: #e7ecff;
+  --a: "Archivo Variable", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  --s: "Source Serif 4 Variable", Georgia, "Times New Roman", serif;
+  --bar: 46px;
+  --p: 1;
+  background: var(--bg); color: var(--ink); font: 400 17px/1.55 var(--s);
+  overflow-x: clip;
+}
+.home *, .home *::before, .home *::after { box-sizing: border-box }
+.home ::selection { background: var(--blue); color: #fff }
+.home a { color: inherit }
+.home a:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px }
+.home .gut { padding-inline: max(18px, env(safe-area-inset-left, 0px)) max(18px, env(safe-area-inset-right, 0px)) }
+.home .wrap { max-width: 1180px; margin-inline: auto }
+.home [data-scroll] { --p: 1 }
+.home h1, .home h2, .home h3 { text-wrap: balance }
+
+/* ---------- top bar ---------- */
+.home .bar { position: sticky; top: 0; z-index: 40; height: var(--bar); background: var(--bg); border-bottom: 1.5px solid var(--ink) }
+.home .bar .wrap { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px; font: 700 11.5px/1 var(--a); letter-spacing: .12em; text-transform: uppercase }
+.home .bar nav { display: flex; gap: 18px; align-items: center }
+.home .bar nav a { text-decoration: none }
+.home .bar nav a:hover { color: var(--blue) }
+.home .bar nav .jump { display: none }
+.home .bar .go { background: var(--ink); color: var(--bg); padding: 8px 12px; white-space: nowrap }
+.home .bar .sub { display: none }
+.home .bar .go:hover { background: var(--blue); color: #fff }
+.home .bar .prog { position: absolute; left: 0; bottom: -1.5px; height: 3px; width: 100%; background: var(--blue); transform-origin: 0 50%; transform: scaleX(var(--y, 0)) }
+
+/* ---------- hero ---------- */
+.home .hero { padding-block: 40px 44px; border-bottom: 3px solid var(--ink); position: relative }
+.home .hero .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font: 600 11.5px/1.3 var(--a); letter-spacing: .12em; text-transform: uppercase; border-bottom: 1px solid var(--ink); padding-bottom: 8px }
+.home .hero h1 { font: 900 clamp(44px, 10.4vw, 142px)/.86 var(--a); font-stretch: 118%; letter-spacing: -.035em; text-transform: uppercase; margin: 26px 0 30px }
+.home .hero h1 span { color: var(--blue); display: inline-block; animation: home-in .9s cubic-bezier(.2, .8, .2, 1) both }
+.home .hero h1 span:last-of-type { animation-delay: .12s }
+.home .hero .lede { display: grid; gap: 28px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: end }
+.home .hero p { font-size: 20px; line-height: 1.45; max-width: 46ch }
+.home .hero .cta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; font: 800 13px/1 var(--a); letter-spacing: .06em; text-transform: uppercase }
+.home .hero .cta a { text-decoration: none; padding: 13px 16px; border: 1.5px solid var(--ink) }
+.home .hero .cta a:first-child { background: var(--blue); border-color: var(--blue); color: #fff }
+.home .hero .cta a:hover { background: var(--ink); border-color: var(--ink); color: var(--bg) }
+.home table.spec { border-collapse: collapse; width: 100%; font: 500 13.5px/1.3 var(--a) }
+.home table.spec td { border-top: 1px solid var(--soft); padding: 7px 0 }
+.home table.spec td:last-child { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums }
+.home table.spec tr:first-child td { border-top: 1.5px solid var(--ink) }
+@keyframes home-in { from { transform: translateX(-48px); opacity: 0 } }
+
+/* ---------- section furniture ---------- */
+.home section { position: relative }
+.home .sec { padding-block: 56px 64px; border-bottom: 3px solid var(--ink); overflow: clip }
+.home .tag { display: flex; justify-content: space-between; gap: 10px; font: 700 11.5px/1.3 var(--a); letter-spacing: .12em; text-transform: uppercase; border-bottom: 1px solid var(--ink); padding-bottom: 8px; margin-bottom: 22px; position: relative }
+.home .tag b { color: var(--blue); font-weight: 800 }
+.home .sec > .wrap > h2, .home .pin h2 { font: 900 clamp(32px, 5.6vw, 74px)/.92 var(--a); font-stretch: 118%; letter-spacing: -.03em; text-transform: uppercase; max-width: 16ch; position: relative }
+.home h2 span { color: var(--blue) }
+.home .sec .intro { font-size: 19px; max-width: 62ch; margin-top: 18px; position: relative }
+.home .ghost { position: absolute; right: 1%; top: 10px; font: 900 clamp(150px, 30vw, 420px)/.8 var(--a); font-stretch: 125%; color: var(--tint); transform: translateY(calc((var(--p) - .5) * 30vh)); pointer-events: none; user-select: none; z-index: 0 }
+.home .ghost.l { right: auto; left: 46% }
+
+/* ---------- stacking sheets ---------- */
+.home .sheets { display: grid; margin-top: 30px; position: relative }
+.home .sheets li { background: var(--bg); border: 1.5px solid var(--ink); padding: 13px clamp(14px, 2.4vw, 26px) 22px; display: grid; gap: 14px; grid-template-columns: clamp(60px, 9vw, 110px) minmax(0, 1fr) minmax(0, .8fr); margin-bottom: 22px }
+.home .sheets .strip { grid-column: 1 / -1; font: 700 11px/1 var(--a); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); border-bottom: 1px solid var(--soft); padding-bottom: 9px; margin-top: -4px }
+.home .sheets .num { font: 900 clamp(38px, 6vw, 70px)/.9 var(--a); color: var(--blue); font-variant-numeric: tabular-nums }
+.home .sheets h3 { font: 800 clamp(20px, 2.6vw, 28px)/1.08 var(--a); letter-spacing: -.01em }
+.home .sheets p { font-size: 16.5px; color: var(--dim); margin-top: 6px; max-width: 50ch }
+.home dl.kv { margin: 0; font: 500 12.5px/1.35 var(--a); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; align-content: start }
+.home dl.kv dt { color: var(--dim); text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; padding-top: 2px }
+.home dl.kv dd { margin: 0; font-weight: 700 }
+@media (min-width: 720px) and (min-height: 640px) {
+  .home .sheets li { position: sticky; top: calc(var(--bar) + 18px + var(--i) * 32px); margin-bottom: 26vh; box-shadow: 0 -10px 0 var(--bg) }
+  .home .sheets li:last-child { margin-bottom: 0 }
+}
+
+/* ---------- figures ---------- */
+.home figure.fig { margin: 30px 0 0; min-width: 0; position: relative; border: 1.5px solid var(--ink); background: #fff }
+.home .fig .cap { display: flex; justify-content: space-between; gap: 12px; font: 700 11px/1.3 var(--a); letter-spacing: .12em; text-transform: uppercase; padding: 8px 12px; border-bottom: 1px solid var(--ink) }
+.home .fig .cap b { color: var(--blue) }
+.home .fig .draw { overflow-x: auto; padding: 10px }
+.home .fig svg { display: block; width: 100%; min-width: 760px; height: auto; font-family: var(--a); color: var(--ink); overflow: visible }
+.home .fig figcaption { font-size: 15px; color: var(--dim); padding: 10px 12px 12px; border-top: 1px solid var(--soft); max-width: none }
+.home .fig figcaption b { color: var(--ink); font: 800 12px/1 var(--a); letter-spacing: .08em; text-transform: uppercase; margin-right: 6px }
+
+/* Every drawn element carries --i (its place in the drawing order); --q is its own 0..1. */
+.home .fig .n, .home .fig .w { --q: clamp(0, calc(var(--p) * (var(--steps) + 3) - var(--i)), 1) }
+.home .fig .n { opacity: var(--q); transform: translateY(calc((1 - var(--q)) * 12px)); transition: opacity .35s }
+.home .fig .n rect { fill: #fff; stroke: currentColor; stroke-width: 1.5; transition: fill .35s, stroke .35s }
+.home .fig .n.ext rect { stroke-dasharray: 5 4 }
+.home .fig .n.store rect { fill: var(--tint) }
+.home .fig .n.hot rect { fill: var(--blue); stroke: var(--blue) }
+.home .fig .n.hot text { fill: #fff }
+.home .fig .n.frame rect { fill: none; stroke-dasharray: 2 4; stroke-width: 1.2 }
+.home .fig text { fill: currentColor }
+.home .fig .t { font-size: 14px; font-weight: 800; letter-spacing: -.005em }
+.home .fig .s { font-size: 11.5px; font-weight: 500; fill: var(--dim) }
+.home .fig .n.hot .s { fill: #dfe6ff }
+.home .fig .l { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; fill: var(--blue) }
+.home .fig .k { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; fill: var(--dim) }
+.home .fig .w { opacity: clamp(0, calc(var(--q) * 5), 1); transition: opacity .35s }
+.home .fig .w path { fill: none; stroke: currentColor; stroke-width: 1.5 }
+.home .fig .w .line { stroke-dasharray: 1px; stroke-dashoffset: calc((1 - var(--q)) * 1px) }
+.home .fig .w.dash .line { stroke-dasharray: 4 4; stroke-dashoffset: 0 }
+.home .fig .w .flow { stroke: var(--blue); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 0 .125px; opacity: var(--q); animation: home-flow 1.6s linear infinite }
+.home .fig .x { stroke: var(--ink); stroke-width: 2.5 }
+@keyframes home-flow { to { stroke-dashoffset: -.125px } }
+
+/* ---------- pinned architecture scene ---------- */
+.home .pin { border-bottom: 3px solid var(--ink) }
+.home .pin-in { padding-block: 44px 50px }
+.home .pin .cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; margin-top: 24px }
+.home .pin figure.fig { margin-top: 0 }
+.home .notes { display: grid; gap: 0 }
+.home .notes li { border-top: 1.5px solid var(--ink); padding: 14px 0 18px; display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 4px 10px }
+.home .notes li > i { font: 900 26px/1 var(--a); color: var(--blue); font-style: normal; font-variant-numeric: tabular-nums }
+.home .notes h3 { font: 800 22px/1.1 var(--a); letter-spacing: -.01em }
+.home .notes p { grid-column: 2; color: var(--dim); font-size: 16.5px; margin-top: 4px }
+.home .notes ul { grid-column: 2; margin-top: 8px; display: grid; gap: 5px; font: 500 13.5px/1.4 var(--a) }
+.home .notes ul li { border: 0; padding: 0 0 0 16px; display: block; position: relative }
+.home .notes ul li::before { content: ""; position: absolute; left: 0; top: .55em; width: 8px; height: 2px; background: var(--blue) }
+.home .dots { display: none }
+
+/* Motion mode (set by the script on wide, tall screens): the scene pins, the notes swap in place
+   and the drawing dims everything but the part being described. */
+.home.motion .pin { height: 430vh }
+.home.motion .pin-in { position: sticky; top: var(--bar); height: calc(100vh - var(--bar)); padding-block: 22px; display: flex; flex-direction: column; overflow: hidden }
+.home.motion .pin h2 { font-size: clamp(28px, 3.6vw, 50px); max-width: none }
+.home.motion .pin .cols { flex: 1; min-height: 0; grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr); align-items: center; margin-top: 16px }
+.home.motion .pin .fig svg { min-width: 0; max-height: calc(100vh - var(--bar) - 270px) }
+.home.motion .notes { position: relative; height: 350px }
+.home.motion .notes > li { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(46px); transition: opacity .4s, transform .5s cubic-bezier(.2, .8, .2, 1); pointer-events: none }
+.home.motion .notes > li.done { transform: translateY(-46px) }
+.home.motion .notes > li.on { opacity: 1; transform: none; pointer-events: auto }
+.home.motion .dots { display: flex; gap: 6px; margin-top: 10px }
+.home.motion .dots i { height: 4px; flex: 1; background: var(--soft); transition: background .3s }
+.home.motion .dots i.on { background: var(--blue) }
+.home.motion .pin[data-step] .fig [data-g] { opacity: .2 }
+.home.motion .pin[data-step="1"] .fig [data-g~="1"],
+.home.motion .pin[data-step="2"] .fig [data-g~="2"],
+.home.motion .pin[data-step="3"] .fig [data-g~="3"],
+.home.motion .pin[data-step="4"] .fig [data-g~="4"],
+.home.motion .pin[data-step="5"] .fig [data-g~="5"] { opacity: 1 }
+
+/* ---------- two-column rule lists (sticky headline, bullets that slide in) ---------- */
+.home .rules { display: grid; gap: 30px; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); margin-top: 6px; position: relative }
+.home .rules .head { position: sticky; top: calc(var(--bar) + 26px); align-self: start }
+.home .rules .head h2 { font: 900 clamp(34px, 5.6vw, 76px)/.9 var(--a); font-stretch: 118%; text-transform: uppercase; letter-spacing: -.03em }
+.home .rules .head p { margin-top: 16px; font-size: 18px; max-width: 40ch }
+.home .rules ul.list > li { border-top: 1.5px solid var(--ink); padding-block: 14px 16px; display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 10px; transform: translateX(calc((1 - var(--p)) * 70px)); opacity: calc(.1 + var(--p) * .9) }
+.home .rules.flip ul.list > li { transform: translateX(calc((1 - var(--p)) * -70px)) }
+.home .rules ul.list > li > i { font: 900 13px/1.7 var(--a); color: var(--blue); font-style: normal }
+.home .rules ul.list b { font: 800 19px/1.2 var(--a); display: block }
+.home .rules ul.list span { color: var(--dim); font-size: 16.5px }
+.home .rules.flip .head { order: 2 }
+
+/* ---------- tables ---------- */
+.home .tbl { margin-top: 30px; overflow-x: auto; position: relative }
+.home .tbl table { border-collapse: collapse; width: 100%; min-width: 640px; font: 500 14px/1.4 var(--a) }
+.home .tbl th { text-align: left; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); padding: 8px 14px 8px 0; border-bottom: 1.5px solid var(--ink) }
+.home .tbl td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--soft); vertical-align: top }
+.home .tbl td:first-child { font-weight: 800; white-space: nowrap }
+.home .tbl td:nth-child(2) { color: var(--dim); white-space: nowrap; font-size: 12.5px }
+.home .tbl tr { opacity: calc(.15 + var(--p) * .85) }
+
+/* ---------- number tiles ---------- */
+.home .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1.5px solid var(--ink); margin-top: 30px; position: relative; background: var(--bg) }
+.home .tiles li { padding: 16px 16px 18px; border-right: 1px solid var(--ink) }
+.home .tiles li:nth-child(4n) { border-right: 0 }
+.home .tiles li:nth-child(n + 5) { border-top: 1px solid var(--ink) }
+.home .tiles b { display: block; font: 900 clamp(34px, 5vw, 62px)/.95 var(--a); font-stretch: 112%; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--blue) }
+.home .tiles span { font: 600 12px/1.35 var(--a); letter-spacing: .06em; text-transform: uppercase; color: var(--dim); display: block; margin-top: 8px }
+.home .stackgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 30px; margin-top: 34px; position: relative }
+.home .stackgrid h3 { font: 800 12px/1.3 var(--a); letter-spacing: .12em; text-transform: uppercase; border-bottom: 1.5px solid var(--ink); padding-bottom: 7px }
+.home .stackgrid li { border-bottom: 1px solid var(--soft); padding: 7px 0; font: 500 14.5px/1.35 var(--a) }
+
+/* ---------- footer ---------- */
+.home .end { padding-block: 60px 70px; background: var(--ink); color: var(--bg) }
+.home .end h2 { font: 900 clamp(40px, 9vw, 120px)/.88 var(--a); font-stretch: 118%; letter-spacing: -.035em; text-transform: uppercase }
+.home .end h2 span { color: #8ea2ff }
+.home .end .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; font: 800 13px/1 var(--a); letter-spacing: .06em; text-transform: uppercase }
+.home .end .links a { text-decoration: none; padding: 13px 16px; border: 1.5px solid var(--bg) }
+.home .end .links a:hover, .home .end .links a:first-child { background: var(--bg); color: var(--ink) }
+.home .end small { display: block; margin-top: 34px; font: 400 13.5px/1.5 var(--s); color: #aab0bb; max-width: 78ch }
+
+@media (min-width: 900px) {
+  .home .bar nav .jump, .home .bar .sub { display: inline }
+}
+@media (max-width: 860px) {
+  .home .hero .lede, .home .rules { grid-template-columns: minmax(0, 1fr) }
+  .home .rules .head { position: static }
+  .home .rules.flip .head { order: 0 }
+  .home .sheets li { grid-template-columns: 52px minmax(0, 1fr) }
+  .home .sheets dl.kv { grid-column: 1 / -1 }
+  .home .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .home .tiles li:nth-child(2n) { border-right: 0 }
+  .home .tiles li:nth-child(n + 3) { border-top: 1px solid var(--ink) }
+  .home .stackgrid { grid-template-columns: minmax(0, 1fr); gap: 22px }
+  .home .rules ul.list > li, .home .rules.flip ul.list > li { transform: translateX(calc((1 - var(--p)) * 24px)) }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:has(.home) { scroll-behavior: auto }
+  .home .hero h1 span, .home .fig .w .flow { animation: none }
+  .home .fig .w .flow { display: none }
+  .home .ghost { transform: none }
+}
+@media print {
+  .home .bar { position: static }
+  .home .fig .w .flow { display: none }
+}
