@@ -24,7 +24,7 @@ if (!/^https?:\/\//.test(base)) {
 }
 const extraForbidden = (process.env.DEMO_FORBIDDEN ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
-const PAGES = ["/status/", "/live/", "/portfolio/", "/positions/", "/trades/", "/orders/"];
+const PAGES = ["/", "/status/", "/live/", "/portfolio/", "/positions/", "/trades/", "/orders/"];
 const FEEDS = ["status", "portfolio", "fills", "orders", "marks", "history"];
 // Shapes that must not appear anywhere: pages, scripts, stylesheets or data.
 // (Field NAMES such as "workflow_id" are not here: the page's own code legitimately mentions them
@@ -80,11 +80,6 @@ console.log(`\nDemo verification against ${base}\n`);
 
 console.log("Pages");
 {
-  const { res } = await req("/");
-  // Exactly the path: an absolute Location would carry the server's own scheme and port (http, 8080),
-  // which no visitor can reach.
-  const location = res.headers.get("location") ?? "";
-  expect(res.status === 302 && location === "/status/", "/ redirects to the path /status/", `status ${res.status}, location ${location}`);
   for (const p of PAGES) {
     const { res, text } = await req(p);
     expect(res.status === 200 && text.includes("<html"), `${p} serves the page`, `status ${res.status}`);

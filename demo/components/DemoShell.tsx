@@ -6,7 +6,8 @@ import { ageSeconds, isStale } from "~/lib/adapt";
 import { useNow } from "~/lib/poll";
 
 // The pages the demo has. Same labels and order as the dashboard's header, minus the pages that
-// are not public (and "Trades" is honestly named: these are individual fills).
+// are not public (and "Trades" is honestly named: these are individual fills), plus the way back
+// to the home page.
 const LINKS = [
   { href: "/status/", label: "Status" },
   { href: "/live/", label: "Live" },
@@ -14,6 +15,7 @@ const LINKS = [
   { href: "/positions/", label: "Positions" },
   { href: "/trades/", label: "Fills" },
   { href: "/orders/", label: "Order History" },
+  { href: "/", label: "How it works" },
 ];
 
 export interface Stamp {
