@@ -81,14 +81,14 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        # Both images are pinned by DIGEST (built from main at 7603e821): this pod is
+        # Both images are pinned by DIGEST (built from main at 417d18de): this pod is
         # internet-facing, and `:latest` would re-pull whatever is newest on any restart or node
         # reboot. To update: merge, let "Build and push images" finish, read the digest of the image
         # tagged with that commit SHA (GHCR package page, or
         #   gh api /users/ridopark/packages/container/oh-my-tradeagent-demo-web/versions),
         # change both lines here, and apply this file.
         - name: web
-          image: ghcr.io/ridopark/oh-my-tradeagent-demo-web@sha256:abf51bd64e5cba19f77f306fba38a2fac2956e177fc6462ce7dd0a184b65f87b
+          image: ghcr.io/ridopark/oh-my-tradeagent-demo-web@sha256:3e76e46ce181a2ab8ebbe9048245d35685fe037379d5e19e92346cd6e0e8f4cc
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 101
@@ -124,7 +124,7 @@ spec:
             - name: web-tmp
               mountPath: /tmp
         - name: poller
-          image: ghcr.io/ridopark/oh-my-tradeagent-demo-poller@sha256:edef6433cb97d7900e24c971591ec5f70688ccd95b4f30f6abeb27182191ba49
+          image: ghcr.io/ridopark/oh-my-tradeagent-demo-poller@sha256:bbe7caf503a781323ff702f521236615f26247620b6c5ba42dd5bdf6bcfbd64a
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 1000
