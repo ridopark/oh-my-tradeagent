@@ -269,9 +269,11 @@ jobs:
             ROLL_ALL_TRUNCATED=1
           fi
           if [ -z "$files" ]; then
-            echo "::warning::Could not determine changed files for ${HEAD_SHA}; deploying nothing. Run deploy.yml manually (workflow_dispatch) if a rollout is needed."
+            # Fails the run on purpose. "Could not tell" is not "nothing to roll": a green run here
+            # would be picked as a diff baseline and hide whatever this commit changed.
+            echo "::error::Could not determine changed files for ${HEAD_SHA}; deploying nothing. Run deploy.yml manually (workflow_dispatch) if a rollout is needed."
             echo 'matrix={"service":[]}' >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           fi
 
           declare -A want
@@ -405,7 +407,12 @@ jobs:
   deploy:
     name: Roll ${{ matrix.service }}
     needs: preflight
-    if: needs.preflight.outputs.enabled == 'true'
+    # Not started with an empty service list: GitHub fails a job whose matrix has no values, which
+    # turned every "nothing to roll" run red and kept it from ever being a diff baseline (the
+    # baseline search above only looks at successful runs).
+    if: |
+      needs.preflight.outputs.enabled == 'true' &&
+      needs.preflight.outputs.matrix != '{"service":[]}'
     # LAN-only runner — shares the `homelab` label with k8s-drift.
     runs-on: [self-hosted, homelab]
     # Required-reviewer gate. The job blocks on approval before any
