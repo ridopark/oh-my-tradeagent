@@ -60,7 +60,7 @@ export function FigureDefs() {
     <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
       <defs>
         <marker id="home-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0 0 10 5 0 10z" fill="#101216" />
+          <path className="arrowhead" d="M0 0 10 5 0 10z" />
         </marker>
       </defs>
     </svg>
