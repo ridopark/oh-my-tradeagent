@@ -117,8 +117,8 @@ const OPENERS = [
   ["Adoption", "orphan found by reconciliation", "M210 302H330V226H380"],
 ] as const;
 const EXITS = [
-  "Profit target / stop", "Trailing stop", "Time stop", "Exit floor",
-  "End of day · expiry", "Kill-switch cascade", "Operator command",
+  "Author's exit", "Profit target / stop", "Trailing stop", "Time stop",
+  "Expiry · end of day", "Kill-switch cascade", "Operator command",
 ];
 
 export function OwnershipFigure() {
@@ -155,7 +155,7 @@ export function OwnershipFigure() {
 
 const STATES = [
   ["Pending entry", ["limit order with a time limit", "one bounded re-peg", "fill by stream or reconcile"]],
-  ["Open", ["option price stream subscribed", "target, stop and floor armed", "timers for close and expiry"]],
+  ["Open", ["option price stream subscribed", "targets and stops armed", "timers for close and expiry"]],
   ["Partly closed", ["author trims, or partial target", "trailing stop on the rest"]],
   ["Closing", ["reprice ladder toward the bid", "every step written to the ledger"]],
   ["Flat", ["profit and loss booked", "loss-limit totals updated", "workflow ends"]],
@@ -189,8 +189,8 @@ const GATES = [
   ["Author + age", "whitelist, fresh", ""],
   ["Kill switch", "live state query", ""],
   ["Position cap", "max open at once", ""],
-  ["Portfolio", "6 opt-in gates", ""],
-  ["Broker probe", "buying power", ""],
+  ["Portfolio", "5 opt-in limits", ""],
+  ["Broker probe", "buying power, opt-in", ""],
   ["Order intent", "journal, then send", "hot"],
 ] as const;
 

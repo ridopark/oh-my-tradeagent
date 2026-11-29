@@ -80,8 +80,10 @@ console.log(`\nDemo verification against ${base}\n`);
 
 console.log("Pages");
 {
+  // Asked for the way a browser asks: the edge only rewrites pages for browsers.
+  const browser = { accept: "text/html", "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36" };
   for (const p of PAGES) {
-    const { res, text } = await req(p);
+    const { res, text } = await req(p, { headers: browser });
     expect(res.status === 200 && text.includes("<html"), `${p} serves the page`, `status ${res.status}`);
     expect(!res.headers.get("set-cookie"), `${p} sets no cookie`);
     const csp = res.headers.get("content-security-policy") ?? "";
@@ -89,7 +91,12 @@ console.log("Pages");
     expect((res.headers.get("x-frame-options") ?? "").toUpperCase() === "DENY", `${p} forbids framing`);
     expect(res.headers.get("x-content-type-options") === "nosniff", `${p} sends nosniff`);
     expect((res.headers.get("x-robots-tag") ?? "").includes("noindex"), `${p} is noindex`);
+    // The edge network adds its analytics script to pages unless they say no-transform.
+    expect((res.headers.get("cache-control") ?? "").includes("no-transform"), `${p} may not be rewritten in transit`);
+    expect(!/<script[^>]+src="(https?:)?\/\//.test(text), `${p} loads no script from another origin`);
   }
+  const icon = await req("/icon.svg");
+  expect(icon.res.status === 200 && icon.text.includes("<svg"), "the tab icon is served");
   const robots = await req("/robots.txt");
   expect(robots.res.status === 200 && robots.text.includes("Disallow: /"), "robots.txt disallows everything");
 }

@@ -20,31 +20,31 @@ const at = (i: number) => ({ "--i": i }) as CSSProperties;
 
 const STAGES: [string, string, string, [string, string][]][] = [
   ["Read", "A browser reads the channel", "A Python sidecar drives a headless browser, reads each rendered message from a vetted author and parses it into a typed signal. It never talks to a broker and keeps no state that correctness depends on.", [["Runs as", "Python 3.12 · Playwright"], ["Output", "Schema-checked signal"], ["Dedupe", "Workflow id, rejected if reused"]]],
-  ["Persist", "The signal becomes durable", "The sidecar starts a Temporal workflow named after the signal. Every later step is recorded in workflow history, so a crash or a deploy resumes mid-trade instead of repeating or losing it.", [["Guarantee", "No double order, no lost order"], ["Engine", "Temporal 1.27"], ["Change rule", "Replay-safe, version-gated"]]],
-  ["Gate", "Gates that fail closed", "Author and freshness, kill-switch state, position limits, six portfolio gates and a broker buying-power probe. A timeout or an outage is treated as a refusal, and the refusal is written down.", [["Per order", "4 gates"], ["Portfolio", "6 opt-in gates"], ["On doubt", "Reject"]]],
-  ["Execute", "Bounded execution", "The intent is journaled before the broker is called. Entry orders carry a time limit and may chase the price once, under a ceiling. Fills arrive on a stream, with a reconcile sweep behind it.", [["Fill lag", "≈ 0.05 s median"], ["Re-peg", "Once, capped"], ["Backstop", "Reconcile on expiry"]]],
+  ["Persist", "The signal becomes durable", "The sidecar starts a Temporal workflow named after the signal. Every later step is recorded in workflow history, so a crash or a deploy resumes mid-trade instead of repeating or losing it.", [["Guarantee", "No double order, no lost order"], ["Engine", "Temporal · Java SDK 1.27"], ["Change rule", "Replay-safe, version-gated"]]],
+  ["Gate", "Gates that fail closed", "Author and freshness, both kill switches and a position limit on every entry, then six opt-in portfolio gates that end in a broker buying-power probe. A timeout or an outage is treated as a refusal, and the refusal is written down.", [["Every entry", "6 checks"], ["Portfolio", "6 opt-in gates"], ["On doubt", "Reject"]]],
+  ["Execute", "Bounded execution", "The intent is journaled before the broker is called. Entry orders carry a time limit and may chase the price once, under a ceiling. Fills arrive on a stream, with a poll and a reconcile at expiry behind it.", [["Fills", "Stream first"], ["Re-peg", "Once, capped"], ["Backstop", "Poll every 30 s"]]],
   ["Manage", "One owner per position", "The filled order is handed to a position workflow that owns it until it is flat. It listens to fills, option prices, timers and the operator, and decides every exit.", [["Exits", "7 paths"], ["Operator", "Trim · force exit · arm stop"], ["Orphans", "Adopted by a sweep"]]],
-  ["Record", "An append-only record", "Every decision, refusal and fill is written once to a hash-chained ledger and never edited. The dashboard, incident forensics and this demo all read from the same record.", [["Store", "Postgres 16"], ["Shape", "Append-only, hash-chained"], ["Read by", "Dashboard · forensics · demo"]]],
+  ["Record", "An append-only record", "Decisions, refusals and fills are appended to an audit log whose rows are hash-chained per strategy. The role the service runs as cannot update or delete them, and a scheduled job re-derives the ledger from the log to check it is complete.", [["Store", "Postgres 16"], ["Shape", "Append-only, hash-chained"], ["Checked by", "Scheduled completeness job"]]],
 ];
 
 const NOTES: [string, string, string[]][] = [
-  ["Ingest", "Signals come from a chat channel that offers no API, so a headless browser reads what a person would see.", ["The same image runs in three roles: signals, the daily watchlist, a read-only chat mirror", "A second service classifies close messages as full or partial", "Payloads are generated from one JSON Schema for both languages"]],
-  ["Orchestrate", "Temporal holds the truth about what is in flight. Services are workers that poll it; none of them call each other directly.", ["24 workflow types: trading, risk, reconciliation, tenant lifecycle", "The orchestrator runs workflows plus risk, audit and config activities", "A change to a running workflow is version-gated so old histories still replay"]],
-  ["Execute", "Execution and market data run as their own workers on their own queues, so a broker problem cannot stall decision-making.", ["One execution deployment per broker and environment; the strategy's target picks the queue", "Paper and live are separate queues, databases and credentials", "Bad quotes are rejected at the feed: no bid, stale, or an uncorroborated outlier"]],
+  ["Ingest", "Signals come from a chat channel that offers no API, so a headless browser reads what a person would see.", ["One image runs every reader role: signals with the daily watchlist, read-only chat mirrors, market-data collectors", "A second service classifies close messages as full or partial, in shadow first", "Payload types for both languages are generated from shared JSON Schemas"]],
+  ["Orchestrate", "Temporal holds the truth about what is in flight. The trade path runs as activities on workers that poll it, so no order depends on one service reaching another; direct calls between services are kept to reads and administration.", ["24 workflow types: trading, risk, reconciliation, tenant lifecycle", "The orchestrator runs workflows plus risk, audit and config activities", "A change to a running workflow is version-gated so old histories still replay"]],
+  ["Execute", "Execution and market data run as their own workers on their own queues, so a broker problem cannot stall decision-making.", ["One execution deployment per broker and environment; the strategy's target picks the queue", "Paper and live are separate queues, databases and credentials", "Bad option quotes are rejected at the feed: no bid, a repeat, or an uncorroborated outlier"]],
   ["Record", "Two stores, each with one job: workflow history for what is in flight, Postgres for what happened and what is configured.", ["Order intent journal written before the broker call", "Tenant and strategy config live in rows, edited only through workflows", "Broker credentials are envelope-encrypted and decrypted only inside execution"]],
-  ["Operate", "People reach the system through one backend. Reads are queries; writes are workflow updates that are validated and audited.", ["Force exit, trim, stop and trailing-stop controls on open positions", "No operator action edits live state in the database", "A token-bound read-only server exposes the same data to AI assistants"]],
+  ["Operate", "People reach the system through one backend. Reads are queries; writes are workflow updates that are validated and audited.", ["Force exit, trim, stop and trailing-stop controls on open positions", "Position actions go to the workflow that owns the position, never to its rows", "A token-scoped, read-only server exposes the same data to AI assistants"]],
 ];
 
 const SERVICES: [string, string, string][] = [
   ["Orchestrator", "Java 21 · Spring Boot · Temporal", "All workflows and most activities: risk gates, sizing, contract resolution, audit, kill switches, reconciliation."],
   ["Execution", "Java 21 · jOOQ", "Broker adapter. Order intent journal, fill stream listener, per-tenant credential resolution. One deployment per broker and environment."],
   ["Market data", "Java 21", "Equity and option price subscriptions, quote lookups, feed-health reporting, tick filtering."],
-  ["API gateway", "Java 21", "REST front for audit queries, kill-switch operations and live-promotion approval. No worker of its own."],
+  ["API gateway", "Java 21", "REST front for audit queries, kill-switch operations, live activation and tenant administration. No worker of its own."],
   ["Dashboard BFF", "Java 21 · Spring Security", "The dashboard's only backend. Tenant-scoped reads, operator writes as workflow updates, and the filtered preview feed behind this demo."],
   ["Audit", "Java 21 · CLI job", "Derives and verifies the ledger from the append-only event log."],
-  ["MCP server", "Java 21", "Read-only tools (positions, history, quotes, chains) for AI assistants, bound to one tenant per token."],
+  ["MCP server", "Python 3.12 · MCP SDK", "Read-only tools (positions, history, quotes, chains) for AI assistants, limited to the tenants a token is granted."],
   ["Signal reader", "Python 3.12 · Playwright", "Reads the source channel in a headless browser and starts workflows. Three deployments of one image."],
-  ["Intent classifier", "Python 3.12", "Decides whether a close message means all of the position or a fraction of it."],
+  ["Intent classifier", "Python 3.12", "Decides whether a close message means all of the position or a fraction of it. Runs in shadow until enforced."],
   ["Dashboard", "Next.js · TypeScript", "Operator console: live positions, history, config editor generated from the schema, onboarding."],
 ];
 
@@ -93,7 +93,7 @@ export default function Home() {
               <table className="spec"><tbody>
                 <tr><td>Services</td><td>9 + dashboard</td></tr>
                 <tr><td>Workflow types</td><td>24</td></tr>
-                <tr><td>Test files</td><td>410+</td></tr>
+                <tr><td>Test files</td><td>480+</td></tr>
                 <tr><td>Commits on main</td><td>1,360</td></tr>
                 <tr><td>Stack</td><td>Java 21 · Python · Next.js</td></tr>
                 <tr><td>Runs on</td><td>Kubernetes (k3s)</td></tr>
@@ -170,13 +170,13 @@ export default function Home() {
             <div className="rules" style={{ marginTop: 44 }} data-scroll>
               <div className="head"><h2>Exits are <span>layered.</span></h2><p>Each one covers a way the others can fail.</p></div>
               <ul className="list">
-                <Rule i={0} k="A" t="Profit target and stop">A partial take-profit at a ratio of the entry premium, and a hard stop below it.</Rule>
-                <Rule i={1} k="B" t="Trailing stop">Follows the high-water mark and gives back a set share. Armed automatically after a partial, by the author&apos;s follow-up cue, or by the operator.</Rule>
-                <Rule i={2} k="C" t="Time stop">Closes a position that has gone nowhere for too long.</Rule>
-                <Rule i={3} k="D" t="Exit floor">Stops selling a dying contract into an empty book for pennies, and alerts instead.</Rule>
-                <Rule i={4} k="E" t="End of day and expiry">Timers from the market calendar flatten ahead of the close, earlier for contracts expiring today.</Rule>
-                <Rule i={5} k="F" t="Kill-switch cascade">A tripped limit signals every open position to flatten at market.</Rule>
-                <Rule i={6} k="G" t="Operator command">Force exit, trim and arm-stop arrive as validated workflow updates. A trim can only reduce.</Rule>
+                <Rule i={0} k="A" t="The author&apos;s exit">A copied position closes, in full or in part, when the author calls it.</Rule>
+                <Rule i={1} k="B" t="Profit target and stop">On watchlist entries: a hard stop below the entry premium, and a partial take-profit at a multiple of that risk.</Rule>
+                <Rule i={2} k="C" t="Trailing stop">Follows the high-water mark and gives back a set share. Armed automatically after a partial, by the author&apos;s follow-up cue, or by the operator.</Rule>
+                <Rule i={3} k="D" t="Time stop">Closes a watchlist position that has gone nowhere for too long.</Rule>
+                <Rule i={4} k="E" t="Expiry and end of day">A timer flattens contracts expiring today ahead of the close. An end-of-day flatten for everything else is opt-in per strategy.</Rule>
+                <Rule i={5} k="F" t="Kill-switch cascade">A tripped strategy switch signals its open positions to flatten at market.</Rule>
+                <Rule i={6} k="G" t="Operator command">Force exit, trim and arm-stop arrive as validated workflow updates. A trim can only reduce, and never sells the last contract.</Rule>
               </ul>
             </div>
           </div>
@@ -192,12 +192,12 @@ export default function Home() {
             <div className="rules flip" style={{ marginTop: 44 }} data-scroll>
               <div className="head"><h2>Limits that <span>hold.</span></h2><p>Controls are only useful if they cannot be quietly loosened or bypassed.</p></div>
               <ul className="list">
-                <Rule i={0} k="A" t="One loss limit across every strategy">A per-tenant workflow sums realized results and open mark-to-market on every heartbeat. Crossing the limit flattens every position on the account.</Rule>
-                <Rule i={1} k="B" t="Kill switch per strategy">Trips on a daily loss. Reset waits out a cooldown and shows open exposure before it lets you confirm.</Rule>
-                <Rule i={2} k="C" t="Tighten-only settings">A limit can be made stricter at any time; a looser value is refused. Promoting a strategy to live needs a second approval.</Rule>
-                <Rule i={3} k="D" t="No position without an owner">A scheduled sweep compares the broker&apos;s book with running workflows and adopts anything unmanaged.</Rule>
+                <Rule i={0} k="A" t="One loss limit across every strategy">A per-tenant workflow sums realized results and open mark-to-market on every heartbeat. Crossing the limit halts every new entry on the account and alerts; flattening the book is left as an operator decision.</Rule>
+                <Rule i={1} k="B" t="Kill switch per strategy">Tripped by an operator, by deactivation or by an optional loss threshold, it blocks entries and flattens the strategy. Resetting the account switch shows open exposure and waits out a cooldown first.</Rule>
+                <Rule i={2} k="C" t="Tighten-only settings">Position size, position count, capital weight and the account loss limit can be made stricter at any time; a looser value is refused. Going live is its own audited activation step.</Rule>
+                <Rule i={3} k="D" t="No position without an owner">A scheduled sweep compares the broker&apos;s book with running workflows, adopts what it can match to a filled order and alerts on the rest.</Rule>
                 <Rule i={4} k="E" t="Wrong account, no trade">Before trading, the account behind a credential is checked against the one the tenant declared.</Rule>
-                <Rule i={5} k="F" t="Reduce-only operator actions">A trim is clamped on the server to what is actually held, so a mistyped size cannot oversell.</Rule>
+                <Rule i={5} k="F" t="Reduce-only operator actions">A trim is clamped on the server to less than what is actually held, so a mistyped size cannot oversell.</Rule>
                 <Rule i={6} k="G" t="Sizing with a ceiling">Contracts are sized from a capital weight and clamped to a minimum and maximum per trade.</Rule>
               </ul>
             </div>
@@ -212,11 +212,11 @@ export default function Home() {
               <div className="head"><h2>One fleet. <span>Many accounts.</span></h2><p>Tenant identity is resolved per signal and per request, never per deployment. Adding an account is a row, not a rollout.</p></div>
               <ul className="list">
                 <Rule i={0} k="A" t="Config in the database">Tenant and strategy settings are rows, edited through workflows that validate, audit and refuse unsafe changes.</Rule>
-                <Rule i={1} k="B" t="Encrypted broker credentials">Envelope-encrypted in a column and decrypted only inside the execution service at order time. Nothing else ever sees a key.</Rule>
-                <Rule i={2} k="C" t="Schema-generated config editor">One JSON Schema produces the Java types, the Python types and the dashboard&apos;s form fields. Continuous integration fails on drift.</Rule>
-                <Rule i={3} k="D" t="Workflow-driven lifecycle">Onboarding, going live, deactivation and deletion are workflows. Deletion refuses a live tenant; deactivation flattens first.</Rule>
-                <Rule i={4} k="E" t="Two gates to sign in">An edge access list in front of the dashboard, then an invitation bound to the identity on first login.</Rule>
-                <Rule i={5} k="F" t="Per-tenant alerts">Each tenant has its own alert channel for fills, rejections, floor breaches and tripped limits.</Rule>
+                <Rule i={1} k="B" t="Encrypted broker credentials">Envelope-encrypted in a column. Only the execution service holds the key that unwraps them.</Rule>
+                <Rule i={2} k="C" t="Schema-generated config editor">Shared JSON Schemas produce the Java types, the Python types and the dashboard&apos;s form fields. Continuous integration fails on drift.</Rule>
+                <Rule i={3} k="D" t="Workflow-driven lifecycle">Creating a tenant, going live, deactivation and deletion run as workflows. Deletion refuses a live tenant; deactivation trips the kill switch, which flattens.</Rule>
+                <Rule i={4} k="E" t="Two gates to sign in">An edge access list in front of the dashboard, then an invitation bound to the sign-in identity.</Rule>
+                <Rule i={5} k="F" t="Per-tenant alerts">Each tenant has its own alert channel for rejections, order failures, floor breaches and tripped limits.</Rule>
               </ul>
             </div>
           </div>
@@ -236,7 +236,7 @@ export default function Home() {
                 <Rule i={1} k="B" t="Fifteen minutes behind">New positions and account totals appear after a delay, so the page cannot be used to trade against.</Rule>
                 <Rule i={2} k="C" t="A token that can do one thing">Bound to the paper tenant, read-only, an exact list of routes, on its own port with its own small thread pool. The main port refuses it.</Rule>
                 <Rule i={3} k="D" t="An independent publish gate">The poller re-checks every response against its own schema, value by value, and publishes nothing it does not recognise.</Rule>
-                <Rule i={4} k="E" t="Static files at the edge">The web server has no credentials, no upstream and no scripting. It accepts reads only, under a strict content security policy.</Rule>
+                <Rule i={4} k="E" t="Static files at the edge">The web server has no credentials, no upstream and no scripting. It accepts reads only, under a content security policy that allows nothing from another origin.</Rule>
                 <Rule i={5} k="F" t="A pod with one way out">No name resolution, no cluster identity, images pinned by digest, and a network policy allowing a single destination.</Rule>
               </ul>
             </div>
@@ -255,7 +255,7 @@ export default function Home() {
                 <Rule i={2} k="C" t="Phased, single-concern changes">Fixes ship as small pull requests in a planned order, each reviewed and each safe to deploy alone.</Rule>
                 <Rule i={3} k="D" t="Gated deploys">Continuous integration diffs manifests against the live cluster and waits for approval. Restarts of trading services happen outside market hours.</Rule>
                 <Rule i={4} k="E" t="Incidents become invariants">Each incident is traced through the broker record, the order journal, the ledger and workflow history, then turned into a test and a runbook.</Rule>
-                <Rule i={5} k="F" t="Research with a kill rule">26 rounds of strategy research, each with its pass criteria written down before the data was read. Most ideas were killed.</Rule>
+                <Rule i={5} k="F" t="Research with a kill rule">Strategy ideas are tested against pass criteria written down in advance, with forward tests frozen before their data exists. Most ideas were killed.</Rule>
                 <Rule i={6} k="G" t="Measured, not assumed">Fill latency, quote update rates, overnight gaps and CI time were measured before designing around them.</Rule>
               </ul>
             </div>
@@ -269,17 +269,17 @@ export default function Home() {
             <ul className="tiles">
               <li><b>9</b><span>Backend services</span></li>
               <li><b>24</b><span>Workflow types</span></li>
-              <li><b>410+</b><span>Test files</span></li>
-              <li><b>1,090+</b><span>Merged pull requests</span></li>
+              <li><b>480+</b><span>Test files</span></li>
+              <li><b>770</b><span>Merged pull requests</span></li>
               <li><b>7</b><span>Exit paths per position</span></li>
-              <li><b>10</b><span>Entry gates</span></li>
-              <li><b>30+</b><span>Operations runbooks</span></li>
-              <li><b>26</b><span>Research rounds</span></li>
+              <li><b>12</b><span>Entry checks</span></li>
+              <li><b>30+</b><span>Operations documents</span></li>
+              <li><b>34</b><span>Recorded replay histories</span></li>
             </ul>
             <div className="stackgrid">
-              <div><h3>Core</h3><ul><li>Java 21 · Spring Boot 3.4</li><li>Temporal 1.27</li><li>jOOQ · Postgres 16 · Redis</li><li>Maven multi-module</li></ul></div>
+              <div><h3>Core</h3><ul><li>Java 21 · Spring Boot 3.4</li><li>Temporal · Java SDK 1.27</li><li>jOOQ · Postgres 16 · Redis</li><li>Maven multi-module</li></ul></div>
               <div><h3>Edges</h3><ul><li>Python 3.12 · Playwright</li><li>Next.js · TypeScript · Tailwind</li><li>JSON Schema contracts, generated types</li><li>Model Context Protocol server</li></ul></div>
-              <div><h3>Operations</h3><ul><li>Kubernetes (k3s) · network policies</li><li>GitHub Actions · image digests</li><li>Prometheus · OpenTelemetry</li><li>Tunnel + access gate at the edge</li></ul></div>
+              <div><h3>Operations</h3><ul><li>Kubernetes (k3s) · network policies</li><li>GitHub Actions · image digests</li><li>Prometheus · Micrometer</li><li>Tunnel + access gate at the edge</li></ul></div>
             </div>
           </div>
         </section>
