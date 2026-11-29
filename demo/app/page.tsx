@@ -5,6 +5,7 @@ import "@fontsource-variable/source-serif-4/wght.css";
 import "./home.css";
 import { DemoFigure, FigureDefs, GatesFigure, LifecycleFigure, OwnershipFigure, SystemFigure } from "~/components/HomeFigures";
 import { HomeMotion } from "~/components/HomeMotion";
+import { HomeTheme, THEME_BOOT } from "~/components/HomeTheme";
 
 // The demo's front page: what the system is and how it works, written as a technical reference.
 // It is static text and drawings. It reads no data file and names nothing operational: no host,
@@ -63,7 +64,8 @@ function Tag({ no, name, right }: { no: string; name: string; right: string }) {
 
 export default function Home() {
   return (
-    <div className="home">
+    <div className="home" suppressHydrationWarning>
+      <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       <HomeMotion />
       <FigureDefs />
       <header className="bar gut">
@@ -74,6 +76,7 @@ export default function Home() {
             <a className="jump" href="#risk">Risk</a>
             <a className="jump" href="#demo">Demo security</a>
             <a className="jump" href="#stack">Stack</a>
+            <HomeTheme />
             <a className="go" href="/live/">Live demo →</a>
           </nav>
         </div>
