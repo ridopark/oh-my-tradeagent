@@ -237,6 +237,8 @@ body:has(.home[data-theme="dark"]) { background: #0e1014 }
   .home .ghost { transform: none }
 }
 @media print {
+  html:has(.home) { color-scheme: light !important }
+  body:has(.home) { background: #fbfbf8 !important }
   .home, .home[data-theme="dark"], .home:not([data-theme="light"]) { --bg: #fbfbf8; --ink: #101216; --dim: #565c66; --soft: #dcdfe4; --blue: #1238d6; --tint: #e7ecff; --paper: #fff; --on: #fff; --on-soft: #dfe6ff; --end-bg: #101216; --end-fg: #fbfbf8; }
   .home .bar { position: static }
   .home .bar .theme { display: none }
