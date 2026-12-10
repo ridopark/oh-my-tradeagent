@@ -811,6 +811,47 @@ class PortfolioServiceTest {
     assertThat(pos).containsEntry("trailing_armed", false);
     assertThat(pos).doesNotContainKey("trail_giveback_pct");
     assertThat(pos).doesNotContainKey("trail_stop_price");
+    assertThat(pos).doesNotContainKey("target_pct");
+    assertThat(pos).doesNotContainKey("target_price");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void positionWithAnOperatorTargetPublishesItSoTheRowCanShowTheBadge() {
+    // /live's Target badge reads these two keys; without them a set target would look unset after
+    // every refresh and invite a second, different one.
+    when(strategyResolver.strategyIdsForTenant("acme")).thenReturn(List.of("s1"));
+    when(positionsReader.openPositions("acme"))
+        .thenReturn(
+            List.of(
+                new OpenPosition(
+                    "wf1",
+                    "s1",
+                    "AAPL260116C00200000",
+                    1,
+                    new BigDecimal("2.00"),
+                    new BigDecimal("200.00"),
+                    false,
+                    null,
+                    null,
+                    0L,
+                    null,
+                    new BigDecimal("0.5"),
+                    new BigDecimal("3.00"))));
+    when(realizedPnl.computeRealized(eq("acme"), any(), any(LocalDate.class)))
+        .thenReturn(rp("0", "0"));
+    when(strategyRegistry.brokerTarget("acme", "s1")).thenReturn("alpaca-paper");
+    when(accountEquity.snapshotFor("acme", "alpaca-paper"))
+        .thenReturn(new AccountEquityClient.BrokerAccount(new BigDecimal("10000"), null));
+    when(brokerPositions.marksFor("alpaca-paper", "acme", "s1")).thenReturn(Map.of());
+
+    Map<String, Object> body = service.portfolio("acme");
+
+    var positions = (List<Map<String, Object>>) body.get("open_positions");
+    Map<String, Object> pos = positions.get(0);
+    assertThat(pos).containsEntry("trailing_armed", false);
+    assertThat((BigDecimal) pos.get("target_pct")).isEqualByComparingTo("0.5");
+    assertThat((BigDecimal) pos.get("target_price")).isEqualByComparingTo("3.00");
   }
 
   @Test
