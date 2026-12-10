@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$id": "https://oh-my-tradeagent/schemas/set-target-result.json",
+  "title": "SetTargetResult",
+  "description": "Synchronous return value of PositionWorkflow.set_target. Echoes the target actually in force so the UI shows the workflow's number, not the requested one. REJECTED means nothing changed: any previous target is still in force.",
+  "type": "object",
+  "javaType": "com.ohmytradeagent.contract.SetTargetResult",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": ["SET", "CLEARED", "NOT_SET", "REJECTED"],
+      "description": "SET: the target is now live (replacing any previous one). CLEARED: the previous target was removed. NOT_SET: a remove was asked for but no target existed. REJECTED: nothing changed and `reason` says why."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Why the set was refused: position_drained, already_above_target, subscription_failed. Absent when status != REJECTED."
+    },
+    "target_pct": {
+      "type": "number",
+      "description": "The target gain in force, as a fraction of the entry price. Present on SET."
+    },
+    "target_price": {
+      "type": "number",
+      "description": "entry_premium * (1 + target_pct): the bid at which the position sells. Present on SET; on REJECTED already_above_target it is the level that was asked for."
+    },
+    "entry_premium": {
+      "type": "number",
+      "description": "The entry basis the target is measured from (the actual fill price where known). Present on SET."
+    }
+  }
+}

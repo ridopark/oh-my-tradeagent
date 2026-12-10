@@ -35,6 +35,10 @@ import {
   type ForceExitActionResult,
 } from "@/components/ForceExitButton";
 import { TrimButton, type TrimActionResult } from "@/components/TrimButton";
+import {
+  TargetButton,
+  type TargetActionResult,
+} from "@/components/TargetButton";
 import { TrailLivenessProvider } from "@/components/TrailLiveness";
 import { UnmanagedPositions } from "@/components/UnmanagedPositions";
 import {
@@ -75,6 +79,7 @@ import {
   submitManualEntry,
   getEntryStatus,
   armPositionTrail,
+  setPositionTarget,
   fetchArmAnchors,
   type TruePeakAnchor,
   forcePositionExit,
@@ -119,6 +124,11 @@ const TRIM_WRITE_ENABLED = process.env.TRIM_WRITE_ENABLED === "true";
 // the write, so disabling the UI alone leaves the endpoint reachable.
 const STOP_LOSS_WRITE_ENABLED =
   process.env.STOP_LOSS_WRITE_ENABLED !== "false";
+
+// The per-position "Target" button (sell the whole position at a typed % gain), paired with the
+// BFF's positions.set-target.write-enabled. ON unless explicitly disabled, like Stop-loss: clicking
+// it sells nothing, it stores a level that sells later. Set TARGET_WRITE_ENABLED=false to hide it.
+const TARGET_WRITE_ENABLED = process.env.TARGET_WRITE_ENABLED !== "false";
 
 // PLAN-2026-08-10-live-manual-bto. Dark-by-default gate for the operator "Manual entry" panel,
 // paired with the BFF's own `entries.manual.write-enabled` server flag (which 404s all three
@@ -234,6 +244,34 @@ async function armTrailAction(
   if (r.alreadyArmed) {
     revalidatePath("/live");
     return { ok: false, kind: "already-armed" };
+  }
+  if (r.disabled) {
+    return { ok: false, kind: "disabled" };
+  }
+  if (r.rejected) {
+    return { ok: false, kind: "rejected", reason: r.reason };
+  }
+  return { ok: false, kind: "error" };
+}
+
+// Set (or, with `fraction` null, remove) the profit target on ONE position. Sells nothing now: the
+// position's workflow sells the whole lot when the bid reaches entry * (1 + fraction). Revalidates
+// on success so the row re-renders with (or without) its target badge; a refusal leaves the page
+// untouched so the reason stays on screen.
+async function setTargetAction(
+  workflowId: string,
+  fraction: number | null,
+): Promise<TargetActionResult> {
+  "use server";
+  const s = await auth();
+  if (!s?.tenantId) {
+    return { ok: false, kind: "error" };
+  }
+  const operator = s.user?.email ?? s.user?.name ?? undefined;
+  const r = await setPositionTarget(workflowId, fraction, operator);
+  if (r.ok) {
+    revalidatePath("/live");
+    return { ok: true, cleared: r.cleared === true };
   }
   if (r.disabled) {
     return { ok: false, kind: "disabled" };
@@ -561,7 +599,10 @@ export default async function LivePage() {
     { key: "unrealized_pl", label: "P&L (total)", render: pnlTotalCell },
   ];
   const actionsEnabled =
-    FORCE_EXIT_WRITE_ENABLED || TRIM_WRITE_ENABLED || STOP_LOSS_WRITE_ENABLED;
+    FORCE_EXIT_WRITE_ENABLED ||
+    TRIM_WRITE_ENABLED ||
+    STOP_LOSS_WRITE_ENABLED ||
+    TARGET_WRITE_ENABLED;
   // One renderer, two layouts: the desktop table's actions column and the mobile card's button row
   // both call this, so the three independently-flagged buttons are wired exactly once.
   const renderHoldingActions = (row: Record<string, unknown>): ReactNode => (
@@ -593,6 +634,23 @@ export default async function LivePage() {
               }
               action={armTrailAction}
               anchorsAction={armAnchorsAction}
+            />
+          )}
+          {/* Target sits beside Stop-loss: the two "sell later at a level" controls together, left
+              of the two that sell now. */}
+          {TARGET_WRITE_ENABLED && (
+            <TargetButton
+              workflowId={String(row.workflow_id)}
+              symbol={String(row.contract_symbol)}
+              qty={Number(row.remaining_qty)}
+              entryPremium={
+                row.entry_premium == null ? null : Number(row.entry_premium)
+              }
+              targetPct={row.target_pct == null ? null : Number(row.target_pct)}
+              targetPrice={
+                row.target_price == null ? null : Number(row.target_price)
+              }
+              action={setTargetAction}
             />
           )}
           {TRIM_WRITE_ENABLED && (

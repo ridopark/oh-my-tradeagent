@@ -164,7 +164,7 @@ class PremiumSubscriptionRecoveryTest {
   private void wireArmed(String workflowId, String occ, boolean trailingArmed, boolean exitArmed) {
     WorkflowStub stub = stubFor(workflowId);
     when(stub.query(eq("exitProximity"), eq(ExitProximityViewMirror.class), any(Object[].class)))
-        .thenReturn(new ExitProximityViewMirror(occ, trailingArmed, exitArmed));
+        .thenReturn(new ExitProximityViewMirror(occ, trailingArmed, exitArmed, null));
     wireState(workflowId, occ, 5L);
   }
 
@@ -199,6 +199,24 @@ class PremiumSubscriptionRecoveryTest {
     SubscribePremiumResult manual = activity.subscribePremium(request(OCC_TRAIL, WF_TRAIL));
     assertThat(manual.getStatus()).isEqualTo(SubscribePremiumResult.Status.SUBSCRIBED);
     assertThat(provider.subscribeCalls.get()).isEqualTo(2);
+  }
+
+  @Test
+  void recoversAPositionWithOnlyAnOperatorTarget() {
+    // No trail of either kind, but the operator set a profit target: without its subscription back
+    // the target can never fire, and nothing on screen would say so.
+    wireList(WF_TRAIL);
+    WorkflowStub stub = stubFor(WF_TRAIL);
+    when(stub.query(eq("exitProximity"), eq(ExitProximityViewMirror.class), any(Object[].class)))
+        .thenReturn(
+            new ExitProximityViewMirror(OCC_TRAIL, false, false, new java.math.BigDecimal("0.5")));
+    wireState(WF_TRAIL, OCC_TRAIL, 5L);
+
+    PremiumSubscriptionRecovery.Sweep sweep = recovery().sweepOnce();
+
+    assertThat(sweep.recovered()).isEqualTo(1);
+    assertThat(sweep.skippedUnarmed()).isZero();
+    assertThat(provider.listeners.keySet()).containsExactly(OCC_TRAIL);
   }
 
   // ---------------------------------------------------------------------------
@@ -461,7 +479,7 @@ class PremiumSubscriptionRecoveryTest {
           .thenAnswer(
               inv -> {
                 clock.advance(Duration.ofSeconds(61));
-                return new ExitProximityViewMirror(occ, true, false);
+                return new ExitProximityViewMirror(occ, true, false, null);
               });
       wireState(armedWf(i), occ, 5L);
     }

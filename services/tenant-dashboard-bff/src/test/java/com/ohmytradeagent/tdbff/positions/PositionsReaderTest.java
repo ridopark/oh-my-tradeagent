@@ -285,6 +285,27 @@ class PositionsReaderTest {
   }
 
   @Test
+  void reportsTheOperatorTargetEvenWhenNoTrailIsArmed() {
+    LocalDate today = LocalDate.now(MARKET_TZ);
+    String occ = occFor("NVDA", today.plusDays(7), "C", "00140000");
+
+    wireStrategies("acme", "s1");
+    wireListExecutions("wf-target");
+    wireState("wf-target", new PositionStateView(occ, 3, new BigDecimal("2.00")));
+    wireTrailing(
+        "wf-target",
+        new TrailingStateView(
+            false, null, null, null, 0L, new BigDecimal("0.5"), new BigDecimal("3.00")));
+
+    List<OpenPosition> out = reader.openPositions("acme");
+
+    assertThat(out).hasSize(1);
+    assertThat(out.get(0).trailingArmed()).isFalse();
+    assertThat(out.get(0).targetPct()).isEqualByComparingTo("0.5");
+    assertThat(out.get(0).targetPrice()).isEqualByComparingTo("3.00");
+  }
+
+  @Test
   void neverDropsThePositionWhenTheTrailingStopQueryFails() {
     // The badge is decoration; the position is not. An orchestrator too old to answer
     // trailingState, or a query that races a worker restart, must cost the operator the BADGE and

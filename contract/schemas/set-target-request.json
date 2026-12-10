@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$id": "https://oh-my-tradeagent/schemas/set-target-request.json",
+  "title": "SetTargetRequest",
+  "description": "Update payload for PositionWorkflow.set_target — the /live \"Target\" control. Sets (or, with target_pct omitted, removes) an operator profit target on ONE position: when the bid reaches entry * (1 + target_pct) the workflow sells the WHOLE remaining lot. An Update rather than a signal for the same reason arm_trail is one: a set can be refused (no tick feed, already above the target) and the operator must be told.",
+  "type": "object",
+  "javaType": "com.ohmytradeagent.contract.SetTargetRequest",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "operator_id"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "operator_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Verified operator identity, threaded from the session — never client-supplied. Recorded on the OperatorTargetSet / OperatorTargetCleared audit event."
+    },
+    "target_pct": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 10,
+      "description": "Gain over the entry fill price at which to sell, as a fraction (0.5 = +50%). Capped at 10 (+1000%) to match PositionWorkflowImpl.MAX_TARGET_PCT and the BFF bound. OMITTED means REMOVE the existing target; removing sells nothing."
+    }
+  }
+}

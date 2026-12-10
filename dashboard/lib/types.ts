@@ -73,6 +73,10 @@ export interface Position {
   trailing_armed?: boolean;
   trail_giveback_pct?: string | number | null;
   trail_stop_price?: string | number | null;
+  // Operator profit target (the /live "Target" control); both absent when none is set. target_pct
+  // is a fraction of the entry price, target_price the bid at which the whole position sells.
+  target_pct?: string | number | null;
+  target_price?: string | number | null;
 }
 
 export interface Order {

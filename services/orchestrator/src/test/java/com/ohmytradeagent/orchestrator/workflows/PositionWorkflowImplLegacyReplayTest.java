@@ -1128,7 +1128,7 @@ class PositionWorkflowImplLegacyReplayTest {
 
     @Override
     public TrailingState trailingState() {
-      return new TrailingState(false, null, null, null, null, null, null, 0L);
+      return new TrailingState(false, null, null, null, null, null, null, 0L, null, null);
     }
 
     @Override
@@ -1139,7 +1139,7 @@ class PositionWorkflowImplLegacyReplayTest {
     @Override
     public ExitProximityView exitProximity() {
       return new ExitProximityView(
-          "", null, null, null, null, null, null, false, null, false, null);
+          "", null, null, null, null, null, null, false, null, false, null, null);
     }
 
     @Override
@@ -1188,6 +1188,15 @@ class PositionWorkflowImplLegacyReplayTest {
     @Override
     public com.ohmytradeagent.contract.DisarmTrailResult disarmTrail(
         com.ohmytradeagent.contract.DisarmTrailRequest request) {
+      return null;
+    }
+
+    @Override
+    public void setTargetValidator(com.ohmytradeagent.contract.SetTargetRequest request) {}
+
+    @Override
+    public com.ohmytradeagent.contract.SetTargetResult setTarget(
+        com.ohmytradeagent.contract.SetTargetRequest request) {
       return null;
     }
 

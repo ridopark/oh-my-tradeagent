@@ -1568,6 +1568,15 @@ class WatchlistTriggerWorkflowImplTest {
         com.ohmytradeagent.contract.DisarmTrailRequest request) {
       return null;
     }
+
+    @Override
+    public void setTargetValidator(com.ohmytradeagent.contract.SetTargetRequest request) {}
+
+    @Override
+    public com.ohmytradeagent.contract.SetTargetResult setTarget(
+        com.ohmytradeagent.contract.SetTargetRequest request) {
+      return null;
+    }
   }
 
   // Pre-open arm: the first equity subscribe (before 09:30 ET) is GATED; the leg must NOT give up.

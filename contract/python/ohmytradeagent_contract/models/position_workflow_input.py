@@ -243,3 +243,7 @@ class PositionWorkflowInput(BaseModel):
     """
     Issue #752 continue-as-new carry-forward. Set ONLY by PositionWorkflowImpl.buildCarryForwardInput at the quiet-position barrier; absent on every parent-started or adoption-started input. Whether the armed trail came from the OPERATOR arm path (exempt from the breakeven floor — the button already quoted them the stop). Losing this across a roll would subject an operator-armed underwater trail to the floor and stop it out at basis — for an underwater LEAP, effectively at the next open.
     """
+    carried_operator_target_pct: float | None = None
+    """
+    Continue-as-new carry-forward. Set ONLY by PositionWorkflowImpl.buildCarryForwardInput; absent on every parent-started or adoption-started input and whenever no operator target is set. The operator profit target (set_target) as a fraction of the entry price. Losing this across a roll would silently drop a target the operator was told is in force.
+    """

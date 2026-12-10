@@ -375,6 +375,49 @@ export async function armPositionTrail(
   return { ok: false };
 }
 
+// Typed result of setting/removing a per-position profit target (POST /api/positions/set-target).
+// Same non-throwing contract as its siblings:
+//   ok       — 202 SET or CLEARED (`cleared` says which), or 200 NOT_SET (a remove that found no
+//              target — the end state the operator asked for).
+//   rejected — 422: the workflow REFUSED and nothing changed. `reason` is the workflow's own
+//              (already_above_target / subscription_failed / position_drained).
+//   disabled — 404 {"error":"set_target_disabled"}: the BFF flag is off.
+export type SetTargetResult = {
+  ok: boolean;
+  cleared?: boolean;
+  disabled?: boolean;
+  rejected?: boolean;
+  reason?: string;
+};
+
+// Drive PositionWorkflow.set_target: sell the WHOLE position when the bid reaches
+// entry * (1 + targetPct). `targetPct` is a fraction in (0, 10]; null REMOVES the target.
+export async function setPositionTarget(
+  workflowId: string,
+  targetPct: number | null,
+  operatorId?: string,
+): Promise<SetTargetResult> {
+  const { status, body } = await bffPost(
+    "/api/positions/set-target",
+    {
+      workflow_id: workflowId,
+      ...(targetPct != null ? { target_pct: targetPct } : {}),
+    },
+    operatorId ? { "X-Operator-Id": operatorId } : undefined,
+  );
+  const b = body as { error?: string; reason?: string; status?: string } | null;
+  if (status === 404 && b?.error === "set_target_disabled") {
+    return { ok: false, disabled: true };
+  }
+  if (status === 422) {
+    return { ok: false, rejected: true, reason: b?.reason };
+  }
+  if (status === 202 || status === 200) {
+    return { ok: true, cleared: b?.status !== "SET" };
+  }
+  return { ok: false };
+}
+
 // The "peak since entry" candidate anchor for arming a trail (#778), from GET
 // /api/positions/arm-anchors — sourced server-side from the #783 trade_context recorder's
 // mfe_premium. `stop` is the fire threshold the BFF computed for the REQUESTED giveback.

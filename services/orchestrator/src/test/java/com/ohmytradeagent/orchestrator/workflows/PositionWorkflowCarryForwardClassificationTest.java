@@ -44,6 +44,7 @@ class PositionWorkflowCarryForwardClassificationTest {
           "entryBookedQty",
           "entryFillPrice",
           "trailArmedByOperator",
+          "operatorTargetPct",
           "flattenRetrySessions",
           "exitBookedByOrder",
           "partialPlaceRetrySessions",
@@ -88,6 +89,9 @@ class PositionWorkflowCarryForwardClassificationTest {
           // written only with chandelierFireRequested; firing sets closeReason (never reset)
           "fireTriggerTick",
           "fireThreshold",
+          "operatorTargetFireRequested",
+          // written only with operatorTargetFireRequested; firing sets closeReason (never reset)
+          "operatorTargetTriggerTick",
           "exitStopFireRequested",
           "exitTimeStopFired",
           "exitFeedStaleFired",

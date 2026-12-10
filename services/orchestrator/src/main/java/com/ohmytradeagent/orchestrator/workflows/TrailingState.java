@@ -26,6 +26,10 @@ import java.time.OffsetDateTime;
  *     freezes — deriving an age inside the workflow would report a constant and fail at precisely
  *     the job. The caller holds real time; let it do the subtraction.
  * @param ticksReceived count of ticks consumed by the workflow since arm
+ * @param operatorTargetPct operator profit target (set_target) as a fraction of the entry price;
+ *     null when none is set. Independent of {@code armed}.
+ * @param operatorTargetPrice the bid at which the operator target sells the whole lot; null when
+ *     none is set
  */
 public record TrailingState(
     boolean armed,
@@ -35,4 +39,6 @@ public record TrailingState(
     BigDecimal lastTickPremium,
     OffsetDateTime lastTickAt,
     OffsetDateTime lastTickObservedAt,
-    long ticksReceived) {}
+    long ticksReceived,
+    BigDecimal operatorTargetPct,
+    BigDecimal operatorTargetPrice) {}

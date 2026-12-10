@@ -34,6 +34,8 @@ import com.ohmytradeagent.contract.PartialExitRequest;
 import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.PremiumTick;
 import com.ohmytradeagent.contract.RiskBreachPayload;
+import com.ohmytradeagent.contract.SetTargetRequest;
+import com.ohmytradeagent.contract.SetTargetResult;
 import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.contract.SubscribePremiumResult;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
@@ -6041,6 +6043,162 @@ class PositionWorkflowImplTest {
     assertThatThrownBy(() -> stub.armTrail(armTrailRequest("", new BigDecimal("0.20"))))
         .isInstanceOf(WorkflowUpdateException.class)
         .hasStackTraceContaining("operator_id");
+  }
+
+  // ---------- operator profit target (set_target Update, the /live "Target" control) ----------
+
+  @Test
+  void setTarget_sellsTheWholeLotWhenTheBidReachesTheTarget() throws Exception {
+    // Entry fill 2.30, target +50% -> sells at a bid of 3.45. The default quote's bid is 2.50.
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    PositionWorkflow stub = newStub("pos-target-fires");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    confirmEntry(stub, 5L);
+
+    SetTargetResult r = stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.50")));
+    assertThat(r.getStatus()).isEqualTo(SetTargetResult.Status.SET);
+    assertThat(r.getTargetPct()).isEqualByComparingTo("0.50");
+    assertThat(r.getTargetPrice()).isEqualByComparingTo("3.45");
+    assertThat(r.getEntryPremium()).isEqualByComparingTo("2.30");
+    assertThat(stub.trailingState().operatorTargetPrice()).isEqualByComparingTo("3.45");
+    assertThat(stub.trailingState().armed()).as("a target is not a trailing stop").isFalse();
+    assertThat(stub.exitProximity().operatorTargetPct()).isEqualByComparingTo("0.50");
+
+    // Just under the level: nothing sells.
+    stub.chandelierTick(tickWithBid(new BigDecimal("3.44"), new BigDecimal("3.60")));
+    assertTickSellsNothing(stub);
+
+    // At the level: the whole remaining lot is sold.
+    stub.chandelierTick(tickWithBid(new BigDecimal("3.45"), new BigDecimal("3.60")));
+    waitForPlaceOrderCount(1);
+    ArgumentCaptor<OrderIntent> intent = ArgumentCaptor.forClass(OrderIntent.class);
+    Mockito.verify(exec).placeOrder(intent.capture());
+    assertThat(intent.getValue().getSide()).isEqualTo(OrderIntent.Side.SELL);
+    assertThat(intent.getValue().getQty()).isEqualTo(5L);
+
+    stub.onFill(fill("brk-flatten", 5L, new BigDecimal("3.45")));
+    WorkflowStub.fromTyped(stub).getResult(String.class);
+
+    AuditEvent fired = captureKind("OperatorTargetFired");
+    assertThat(((Number) fired.getSubject().get("target_price")).doubleValue()).isEqualTo(3.45);
+    assertThat(((Number) fired.getSubject().get("trigger_bid")).doubleValue()).isEqualTo(3.45);
+    assertThat(captureKind("OperatorTargetSet").getSubject()).containsEntry("operator_id", "ops-1");
+  }
+
+  @Test
+  void setTarget_ignoresATickWithNoBid() throws Exception {
+    // A mid-only tick is not a price the lot can be sold at; the target must not fire on it.
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    PositionWorkflow stub = newStub("pos-target-nobid");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    confirmEntry(stub, 5L);
+    stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.50")));
+
+    stub.chandelierTick(tick(new BigDecimal("9.00")));
+    assertTickSellsNothing(stub);
+    assertThat(stub.positionState().remainingQty()).isEqualTo(5L);
+  }
+
+  @Test
+  void setTarget_rejectsATargetTheBidHasAlreadyReached() throws Exception {
+    // +5% on a 2.30 entry is 2.415; the bid is already 2.50, so the next tick would sell it all.
+    PositionWorkflow stub = newStub("pos-target-above");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    confirmEntry(stub, 5L);
+
+    SetTargetResult r = stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.05")));
+
+    assertThat(r.getStatus()).isEqualTo(SetTargetResult.Status.REJECTED);
+    assertThat(r.getReason()).isEqualTo("already_above_target");
+    assertThat(stub.trailingState().operatorTargetPct()).isNull();
+    captureKind("OperatorTargetRejected");
+  }
+
+  @Test
+  void setTarget_rejectsWhenSubscriptionFails_andSetsNothing() throws Exception {
+    when(marketData.subscribePremium(any())).thenReturn(failedSubscription("upstream down"));
+    PositionWorkflow stub = newStub("pos-target-subfail");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    confirmEntry(stub, 5L);
+
+    SetTargetResult r = stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.50")));
+
+    assertThat(r.getStatus()).isEqualTo(SetTargetResult.Status.REJECTED);
+    assertThat(r.getReason()).isEqualTo("subscription_failed");
+    assertThat(stub.trailingState().operatorTargetPct()).isNull();
+  }
+
+  @Test
+  void setTarget_omittedPctRemovesTheTarget_andATickAboveItSellsNothing() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    PositionWorkflow stub = newStub("pos-target-clear");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    confirmEntry(stub, 5L);
+
+    assertThat(stub.setTarget(setTargetRequest("ops-1", null)).getStatus())
+        .isEqualTo(SetTargetResult.Status.NOT_SET);
+    stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.50")));
+    assertThat(stub.setTarget(setTargetRequest("ops-1", null)).getStatus())
+        .isEqualTo(SetTargetResult.Status.CLEARED);
+    assertThat(stub.trailingState().operatorTargetPct()).isNull();
+
+    stub.chandelierTick(tickWithBid(new BigDecimal("5.00"), new BigDecimal("5.10")));
+    assertTickSellsNothing(stub);
+    assertThat(stub.positionState().remainingQty()).isEqualTo(5L);
+    captureKind("OperatorTargetCleared");
+  }
+
+  @Test
+  void setTarget_aSecondSetReplacesTheFirst() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    PositionWorkflow stub = newStub("pos-target-replace");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    confirmEntry(stub, 5L);
+    stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.50"))); // 3.45
+
+    SetTargetResult second = stub.setTarget(setTargetRequest("ops-1", new BigDecimal("1.00")));
+    assertThat(second.getStatus()).isEqualTo(SetTargetResult.Status.SET);
+    assertThat(second.getTargetPrice()).isEqualByComparingTo("4.60");
+
+    // Above the OLD level, below the new one: nothing sells.
+    stub.chandelierTick(tickWithBid(new BigDecimal("3.60"), new BigDecimal("3.70")));
+    assertTickSellsNothing(stub);
+  }
+
+  @Test
+  void setTarget_validatorRejectsBadInput() throws Exception {
+    PositionWorkflow stub = newStub("pos-target-validate");
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+
+    assertThatThrownBy(() -> stub.setTarget(setTargetRequest("", new BigDecimal("0.50"))))
+        .isInstanceOf(WorkflowUpdateException.class)
+        .hasStackTraceContaining("operator_id");
+    assertThatThrownBy(() -> stub.setTarget(setTargetRequest("ops-1", new BigDecimal("10.01"))))
+        .isInstanceOf(WorkflowUpdateException.class)
+        .hasStackTraceContaining("target_pct");
+    assertThatThrownBy(() -> stub.setTarget(setTargetRequest("ops-1", BigDecimal.ZERO)))
+        .isInstanceOf(WorkflowUpdateException.class)
+        .hasStackTraceContaining("target_pct");
+  }
+
+  /**
+   * Negative assertion for a tick that must be inert. waitForTickObserved alone is not enough: the
+   * observed stamp is set before the fire is processed and the sell is a later activity, so an
+   * immediate verify passes vacuously (a mutant that fired on the mid survived exactly that). The
+   * pause only ever makes this stricter.
+   */
+  private void assertTickSellsNothing(PositionWorkflow stub) throws InterruptedException {
+    waitForTickObserved(stub);
+    Thread.sleep(750);
+    Mockito.verify(exec, Mockito.never()).placeOrder(any());
+  }
+
+  private SetTargetRequest setTargetRequest(String operatorId, BigDecimal targetPct) {
+    SetTargetRequest r = new SetTargetRequest();
+    r.setSchemaVersion(1L);
+    r.setOperatorId(operatorId);
+    r.setTargetPct(targetPct);
+    return r;
   }
 
   private ArmTrailRequest armTrailRequest(String operatorId, BigDecimal giveback) {

@@ -60,6 +60,8 @@ class RecoveryViewDriftTest {
     assertThat(view.contractSymbol()).isEqualTo("TSLA  260918P00300000");
     assertThat(view.trailingArmed()).isTrue();
     assertThat(view.armed()).isFalse();
+    // An orchestrator that predates the operator target simply reports none.
+    assertThat(view.operatorTargetPct()).isNull();
   }
 
   @Test

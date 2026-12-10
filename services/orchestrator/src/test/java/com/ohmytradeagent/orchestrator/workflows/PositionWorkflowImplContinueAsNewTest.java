@@ -408,6 +408,48 @@ class PositionWorkflowImplContinueAsNewTest {
   }
 
   /**
+   * An operator profit target must survive the roll: the operator was told it is in force, and a
+   * target that silently vanished would simply never sell. Entry 2.30, +50% -> 3.45. No trail is
+   * armed, so this also pins that a target-only position still rolls and still evaluates ticks.
+   */
+  @Test
+  void rollCarriesOperatorTarget_stillSellsAtTheSamePrice() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    String wfId = "pos-can-target";
+    PositionWorkflow stub = newStub(wfId);
+    WorkflowStub.fromTyped(stub).start(futureInput(5));
+    String firstRunId = currentRunId(wfId);
+    confirmEntry(stub, 5L);
+    com.ohmytradeagent.contract.SetTargetRequest req =
+        new com.ohmytradeagent.contract.SetTargetRequest();
+    req.setSchemaVersion(1L);
+    req.setOperatorId("ops-1");
+    req.setTargetPct(new BigDecimal("0.50"));
+    assertThat(stub.setTarget(req).getTargetPrice()).isEqualByComparingTo("3.45");
+
+    // Lowered only NOW (the lowerWatermarkOnceBlocked lesson): at test start, this setup's own
+    // history can cross 60 on a loaded runner, and the roll then races the first tick below.
+    setWatermark(60L);
+    String newRunId = feedTicksUntilRolled(stub, wfId, firstRunId);
+    assertThat(newRunId).as("continue-as-new must mint a new run id").isNotEqualTo(firstRunId);
+
+    TrailingState after = stub.trailingState();
+    assertThat(after.operatorTargetPct()).isEqualByComparingTo("0.50");
+    assertThat(after.operatorTargetPrice()).isEqualByComparingTo("3.45");
+
+    PremiumTick hit = tick(new BigDecimal("3.50"));
+    hit.setBid(new BigDecimal("3.45"));
+    hit.setAsk(new BigDecimal("3.55"));
+    stub.chandelierTick(hit);
+    waitForPlaceOrderCount(1);
+    ArgumentCaptor<OrderIntent> intent = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(intent.capture());
+    assertThat(intent.getValue().getSide()).isEqualTo(OrderIntent.Side.SELL);
+    assertThat(intent.getValue().getQty()).isEqualTo(5L);
+  }
+
+  /**
    * Carried-field behavior beyond the trail: remainingQty survives, the STC dedupe set survives (a
    * redelivered pre-roll STC must NOT place a second sell), and the entry broker-order id survives
    * (#738: a late report on the ENTRY order must not be booked as an exit fill).

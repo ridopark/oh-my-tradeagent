@@ -296,6 +296,12 @@ positions:
   # cluster; the kill path is the env var, not a redeploy.
   arm-trail:
     write-enabled: ${POSITIONS_ARM_TRAIL_WRITE_ENABLED:true}
+  # The /live "Target" control (POST /api/positions/set-target → PositionWorkflow.set_target):
+  # sells the whole position when the bid reaches entry * (1 + target %). ENABLED BY DEFAULT on the
+  # same reasoning as arm-trail — clicking it sells nothing; it stores a level that sells later.
+  # Set POSITIONS_SET_TARGET_WRITE_ENABLED=false to turn it off per cluster.
+  set-target:
+    write-enabled: ${POSITIONS_SET_TARGET_WRITE_ENABLED:true}
 
 # PLAN-2026-10-01 P3 /api/live/connection status sources (read-only probes, never order paths).
 # Broker fill listener: api-gateway GET /internal/live/fill-listener-status?tenant= (which reads exec's

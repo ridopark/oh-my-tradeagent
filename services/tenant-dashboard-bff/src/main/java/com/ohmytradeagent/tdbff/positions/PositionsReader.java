@@ -171,7 +171,10 @@ public class PositionsReader {
           // stamped before the route fork, so an UNARMED position can still show a live feed, and
           // an ARMED one showing none is exactly the #717 orphan the badge exists to surface.
           trail == null ? 0L : trail.ticksReceived(),
-          trail == null ? null : trail.lastTickObservedAt());
+          trail == null ? null : trail.lastTickObservedAt(),
+          // Operator profit target: independent of the trail, so NOT gated on `armed`.
+          trail == null ? null : trail.operatorTargetPct(),
+          trail == null ? null : trail.operatorTargetPrice());
     } catch (RuntimeException e) {
       log.warn(
           "positionState query failed wf={} strategy={} err={}", wfId, strategyId, e.getMessage());
@@ -251,7 +254,41 @@ public class PositionsReader {
       BigDecimal trailGivebackPct,
       BigDecimal trailStopPrice,
       long trailTicksReceived,
-      OffsetDateTime trailLastTickObservedAt) {
+      OffsetDateTime trailLastTickObservedAt,
+      BigDecimal targetPct,
+      BigDecimal targetPrice) {
+
+    /**
+     * Back-compat 11-arg form for call sites that predate the operator profit target. Defaults to
+     * "no target set".
+     */
+    public OpenPosition(
+        String workflowId,
+        String strategyId,
+        String contractSymbol,
+        long remainingQty,
+        BigDecimal entryPremium,
+        BigDecimal openNotional,
+        boolean trailingArmed,
+        BigDecimal trailGivebackPct,
+        BigDecimal trailStopPrice,
+        long trailTicksReceived,
+        OffsetDateTime trailLastTickObservedAt) {
+      this(
+          workflowId,
+          strategyId,
+          contractSymbol,
+          remainingQty,
+          entryPremium,
+          openNotional,
+          trailingArmed,
+          trailGivebackPct,
+          trailStopPrice,
+          trailTicksReceived,
+          trailLastTickObservedAt,
+          null,
+          null);
+    }
 
     /**
      * Back-compat 9-arg form for call sites that predate the tick-liveness fields (#717). Defaults
@@ -349,5 +386,18 @@ public class PositionsReader {
       BigDecimal givebackPct,
       BigDecimal thresholdPremium,
       OffsetDateTime lastTickObservedAt,
-      long ticksReceived) {}
+      long ticksReceived,
+      BigDecimal operatorTargetPct,
+      BigDecimal operatorTargetPrice) {
+
+    /** Form that predates the operator profit target: no target set. */
+    public TrailingStateView(
+        boolean armed,
+        BigDecimal givebackPct,
+        BigDecimal thresholdPremium,
+        OffsetDateTime lastTickObservedAt,
+        long ticksReceived) {
+      this(armed, givebackPct, thresholdPremium, lastTickObservedAt, ticksReceived, null, null);
+    }
+  }
 }
