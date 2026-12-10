@@ -1579,6 +1579,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         && pendingPartialCloses.isEmpty()
         && pendingSupersedes.isEmpty()
         && !chandelierFireRequested
+        && !operatorTargetFireRequested
         && !exitStopFireRequested
         && !exitTimeStopFired
         && !exitFeedStaleFired
