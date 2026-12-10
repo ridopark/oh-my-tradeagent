@@ -7,6 +7,8 @@ import com.ohmytradeagent.contract.ForceCloseRequest;
 import com.ohmytradeagent.contract.ForceCloseResult;
 import com.ohmytradeagent.contract.PartialCloseRequest;
 import com.ohmytradeagent.contract.PartialCloseResult;
+import com.ohmytradeagent.contract.SetTargetRequest;
+import com.ohmytradeagent.contract.SetTargetResult;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.tdbff.live.OpenOccCache;
 import com.ohmytradeagent.tdbff.portfolio.PortfolioCache;
@@ -99,6 +101,14 @@ public class PositionsController {
    */
   private final boolean armTrailWriteEnabled;
 
+  /**
+   * Gate for {@code POST /api/positions/set-target} (the /live "Target" control). ENABLED BY
+   * DEFAULT like arm-trail, for the same reason: it sells nothing when clicked — it stores a level
+   * that sells later, and only after an operator chose a position and a percentage. Set {@code
+   * POSITIONS_SET_TARGET_WRITE_ENABLED=false} to disable per cluster.
+   */
+  private final boolean setTargetWriteEnabled;
+
   public PositionsController(
       PositionsReader reader,
       TenantContext ctx,
@@ -107,7 +117,8 @@ public class PositionsController {
       OpenOccCache openOccCache,
       @Value("${positions.force-close.write-enabled:false}") boolean forceCloseWriteEnabled,
       @Value("${positions.partial-close.write-enabled:false}") boolean partialCloseWriteEnabled,
-      @Value("${positions.arm-trail.write-enabled:true}") boolean armTrailWriteEnabled) {
+      @Value("${positions.arm-trail.write-enabled:true}") boolean armTrailWriteEnabled,
+      @Value("${positions.set-target.write-enabled:true}") boolean setTargetWriteEnabled) {
     this.reader = reader;
     this.ctx = ctx;
     this.client = client;
@@ -116,6 +127,7 @@ public class PositionsController {
     this.forceCloseWriteEnabled = forceCloseWriteEnabled;
     this.partialCloseWriteEnabled = partialCloseWriteEnabled;
     this.armTrailWriteEnabled = armTrailWriteEnabled;
+    this.setTargetWriteEnabled = setTargetWriteEnabled;
   }
 
   @GetMapping
@@ -314,6 +326,71 @@ public class PositionsController {
   }
 
   /**
+   * The /live "Target" control: set (or, with {@code target_pct} omitted, remove) an operator
+   * profit target on ONE position. When the bid reaches entry * (1 + target_pct) the position's
+   * workflow sells the whole remaining lot.
+   *
+   * <p>Status mapping: {@code SET} / {@code CLEARED} → 202 (state changed), {@code NOT_SET} → 200
+   * (a remove that found nothing), {@code REJECTED} → 422 with the workflow's reason — a refused
+   * set must never ride back on a 2xx.
+   */
+  @PostMapping("/set-target")
+  public ResponseEntity<Map<String, Object>> setTarget(
+      HttpServletRequest req, @RequestBody(required = false) SetTargetPayload body) {
+    if (!setTargetWriteEnabled) {
+      return ResponseEntity.status(HttpStatus.NOT_FOUND)
+          .body(Map.of("error", "set_target_disabled"));
+    }
+    String tenant = ctx.tenantId(req); // fail-closed 401 — the tenant is NEVER a client parameter
+
+    String workflowId = body == null ? null : body.workflowId();
+    if (workflowId == null || workflowId.isBlank()) {
+      throw new IllegalArgumentException("workflow_id is required");
+    }
+    // Pre-validated here so a bad value is a 400 the operator can correct, not a 409
+    // update_rejected. The bound lives in three places that must not drift:
+    // PositionWorkflowImpl.MAX_TARGET_PCT, contract/schemas/set-target-request.json, and here.
+    Double pct = body.targetPct();
+    if (pct != null && (!Double.isFinite(pct) || pct <= 0.0 || pct > 10.0)) {
+      throw new IllegalArgumentException(
+          "target_pct must be between 0 and 10 (0 exclusive, 10 inclusive) when present");
+    }
+
+    ResponseEntity<Map<String, Object>> refusal = guardWorkflowId(tenant, workflowId);
+    if (refusal != null) {
+      return refusal;
+    }
+
+    SetTargetRequest sr = new SetTargetRequest();
+    sr.setSchemaVersion(1L);
+    sr.setOperatorId(operatorId(req, tenant));
+    if (pct != null) {
+      sr.setTargetPct(BigDecimal.valueOf(pct));
+    }
+
+    SetTargetResult result =
+        updateResolvingAdoption(tenant, workflowId, "set_target", SetTargetResult.class, sr);
+
+    HttpStatus status;
+    if (result.getStatus() == SetTargetResult.Status.SET
+        || result.getStatus() == SetTargetResult.Status.CLEARED) {
+      status = HttpStatus.ACCEPTED;
+      portfolioCache.invalidate(tenant); // the row's target_pct / target_price changed
+    } else if (result.getStatus() == SetTargetResult.Status.NOT_SET) {
+      status = HttpStatus.OK;
+    } else {
+      status = HttpStatus.UNPROCESSABLE_ENTITY;
+    }
+    Map<String, Object> respBody = new LinkedHashMap<>();
+    respBody.put("status", result.getStatus());
+    respBody.put("reason", result.getReason());
+    respBody.put("target_pct", result.getTargetPct());
+    respBody.put("target_price", result.getTargetPrice());
+    respBody.put("entry_premium", result.getEntryPremium());
+    return ResponseEntity.status(status).body(respBody);
+  }
+
+  /**
    * Drive a position Update, surviving the id going stale underneath the operator.
    *
    * <p>#718: recon ADOPTION mints a new workflow id for the same position, so the id a /live page
@@ -445,6 +522,13 @@ public class PositionsController {
     if (p.trailStopPrice() != null) {
       m.put("trail_stop_price", p.trailStopPrice());
     }
+    // Operator profit target (the /live "Target" control): present only when one is set.
+    if (p.targetPct() != null) {
+      m.put("target_pct", p.targetPct());
+    }
+    if (p.targetPrice() != null) {
+      m.put("target_price", p.targetPrice());
+    }
     return m;
   }
 
@@ -472,4 +556,12 @@ public class PositionsController {
       @JsonProperty("workflow_id") String workflowId,
       @JsonProperty("giveback_pct") Double givebackPct,
       @JsonProperty("peak_premium") Double peakPremium) {}
+
+  /**
+   * {@code {"workflow_id": "...", "target_pct": 0.5}} — the /live Target body. {@code target_pct}
+   * is the gain over the entry price as a fraction; OMITTED it removes the existing target.
+   */
+  public record SetTargetPayload(
+      @JsonProperty("workflow_id") String workflowId,
+      @JsonProperty("target_pct") Double targetPct) {}
 }

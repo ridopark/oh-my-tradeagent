@@ -26,6 +26,9 @@ import java.time.OffsetDateTime;
  * @param givebackPct configured trail giveback fraction (null when unarmed)
  * @param armed whether the watchlist exit is active on this position
  * @param lastTickAt timestamp of the most recent trail tick (null until the trail arms)
+ * @param operatorTargetPct operator profit target (set_target) as a fraction of the entry price;
+ *     null when none is set. Read by the market-data boot recovery: a position with a target needs
+ *     its premium subscription restored even when no trail is armed.
  */
 public record ExitProximityView(
     String contractSymbol,
@@ -38,4 +41,5 @@ public record ExitProximityView(
     boolean trailingArmed,
     BigDecimal givebackPct,
     boolean armed,
-    OffsetDateTime lastTickAt) {}
+    OffsetDateTime lastTickAt,
+    BigDecimal operatorTargetPct) {}

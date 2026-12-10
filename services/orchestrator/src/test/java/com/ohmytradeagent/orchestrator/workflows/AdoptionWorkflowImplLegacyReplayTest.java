@@ -526,5 +526,14 @@ class AdoptionWorkflowImplLegacyReplayTest {
         com.ohmytradeagent.contract.DisarmTrailRequest request) {
       return null;
     }
+
+    @Override
+    public void setTargetValidator(com.ohmytradeagent.contract.SetTargetRequest request) {}
+
+    @Override
+    public com.ohmytradeagent.contract.SetTargetResult setTarget(
+        com.ohmytradeagent.contract.SetTargetRequest request) {
+      return null;
+    }
   }
 }

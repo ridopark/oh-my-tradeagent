@@ -152,7 +152,9 @@ class OvernightTrailNoticeLoopTest {
                 null,
                 null,
                 null,
-                0));
+                0,
+                null,
+                null));
 
     loopAt(2026, 8, 18).runOnce();
 
@@ -195,7 +197,9 @@ class OvernightTrailNoticeLoopTest {
                 null,
                 null,
                 null,
-                0));
+                0,
+                null,
+                null));
   }
 
   private static WorkflowExecutionMetadata meta(String wfId) {

@@ -16,6 +16,8 @@ import com.ohmytradeagent.contract.PartialExitRequest;
 import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.PremiumTick;
 import com.ohmytradeagent.contract.RiskBreachPayload;
+import com.ohmytradeagent.contract.SetTargetRequest;
+import com.ohmytradeagent.contract.SetTargetResult;
 import io.temporal.workflow.QueryMethod;
 import io.temporal.workflow.SignalMethod;
 import io.temporal.workflow.UpdateMethod;
@@ -193,4 +195,21 @@ public interface PositionWorkflow {
 
   @UpdateMethod(name = "disarm_trail")
   DisarmTrailResult disarmTrail(DisarmTrailRequest request);
+
+  /**
+   * Operator profit target ("Target" on the dashboard /live holdings table). Stores a gain
+   * percentage on THIS position; when a tick's BID reaches entry * (1 + target_pct) the workflow
+   * sells the whole remaining lot through the same bounded flatten the trailing stop uses. With
+   * {@code target_pct} omitted it removes the target. Setting again REPLACES the previous target —
+   * unlike a stop, a target is not protection, so moving it is the operator's call.
+   *
+   * <p>An Update, not a signal, so a refusal is reported: no tick feed ({@code
+   * subscription_failed}) or a bid already at or above the level ({@code already_above_target},
+   * which would otherwise sell on the next tick).
+   */
+  @UpdateValidatorMethod(updateName = "set_target")
+  void setTargetValidator(SetTargetRequest request);
+
+  @UpdateMethod(name = "set_target")
+  SetTargetResult setTarget(SetTargetRequest request);
 }

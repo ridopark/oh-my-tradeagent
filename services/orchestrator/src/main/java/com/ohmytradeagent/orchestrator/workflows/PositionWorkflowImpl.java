@@ -23,6 +23,8 @@ import com.ohmytradeagent.contract.PartialExitRequest;
 import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.PremiumTick;
 import com.ohmytradeagent.contract.RiskBreachPayload;
+import com.ohmytradeagent.contract.SetTargetRequest;
+import com.ohmytradeagent.contract.SetTargetResult;
 import com.ohmytradeagent.contract.SubscribePremiumRequest;
 import com.ohmytradeagent.contract.SubscribePremiumResult;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
@@ -86,6 +88,11 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   // #825: an operator removed an armed trailing stop without closing the position. PAGES —
   // real-money downside protection was just removed; a silent disarm is the failure mode.
   private static final String KIND_TRAIL_DISARMED = "TrailDisarmed";
+  // Operator profit target (the /live "Target" control, set_target Update).
+  private static final String KIND_OPERATOR_TARGET_SET = "OperatorTargetSet";
+  private static final String KIND_OPERATOR_TARGET_CLEARED = "OperatorTargetCleared";
+  private static final String KIND_OPERATOR_TARGET_REJECTED = "OperatorTargetRejected";
+  private static final String KIND_OPERATOR_TARGET_FIRED = "OperatorTargetFired";
 
   private static final String KIND_PARTIAL_EXIT_REQUESTED = "PartialExitRequested";
   private static final String KIND_PARTIAL_EXIT_FILLED = "PartialExitFilled";
@@ -1005,6 +1012,12 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   private static final BigDecimal MAX_GIVEBACK = new BigDecimal("0.5");
 
   /**
+   * Upper bound on an operator profit target (+1000%). Mirrors contract/schemas/
+   * set-target-request.json and the BFF's pre-validation; the three must not drift.
+   */
+  private static final BigDecimal MAX_TARGET_PCT = new BigDecimal("10");
+
+  /**
    * Phase 2c.2 default broker_target used when a {@link PositionWorkflowInput} arrives without one
    * (e.g. minted by a pre-2c.2 CopytradeSignalWorkflow). Matches the {@code
    * tenants/dev/strategies/copytrade-v1.yaml} default.
@@ -1185,6 +1198,22 @@ public class PositionWorkflowImpl implements PositionWorkflow {
    * to them — silently flooring it would hand back a stop that does not fire where they were told.
    */
   private boolean trailArmedByOperator;
+
+  /**
+   * Operator profit target (set_target Update): the gain over {@link #entryBasis()} at which the
+   * WHOLE remaining lot is sold, as a fraction (0.5 = +50%). {@code null} = no target. Only the
+   * percentage is stored; the price level is derived at evaluation time so it follows the entry
+   * basis if #738 entry growth re-blends it. Independent of the trailing stop: either, both or
+   * neither may be set. Set only by the new Update, so legacy histories never see a non-null value.
+   */
+  private BigDecimal operatorTargetPct;
+
+  /**
+   * Latched by the tick drain when a bid reaches the operator target; consumed by the main loop.
+   */
+  private boolean operatorTargetFireRequested;
+
+  private PremiumTick operatorTargetTriggerTick;
 
   private String currentInFlightBrokerOrderId;
   private String currentInFlightSignalId;
@@ -1464,6 +1493,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     // trail to the floor and stop it out at basis on the next tick.
     this.entryFillPrice = in.getCarriedEntryFillPrice();
     this.trailArmedByOperator = Boolean.TRUE.equals(in.getCarriedTrailArmedByOperator());
+    this.operatorTargetPct = in.getCarriedOperatorTargetPct();
     // #738: entry-growth counters. BOTH must be present to keep growing across the roll; a
     // pre-#738 carried input lacks them, and growth arithmetic against an unknown base could
     // double-book — so absent means DISABLED (Long.MAX_VALUE blocks every delta), which is
@@ -1613,6 +1643,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
       next.setCarriedEntryFillPrice(entryFillPrice);
     }
     next.setCarriedTrailArmedByOperator(trailArmedByOperator);
+    next.setCarriedOperatorTargetPct(operatorTargetPct);
     // #738: entry-growth counters, carried as a PAIR (the hydrator requires both). Skipped when
     // growth is disabled on this run (MAX_VALUE) so the next run stays disabled too.
     if (entryBookedQty != Long.MAX_VALUE) {
@@ -2124,6 +2155,9 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         // last hear anything at all" — which is the question a staleness backstop has to ask.
         // Observation-only in this phase: no timer reads it yet.
         lastTickObservedAt = workflowNow();
+        // Operator profit target: evaluated on EVERY tick, before the route fork, because it is
+        // independent of whether any trail is armed. Inert unless set_target stored a target.
+        evaluateOperatorTarget(t);
         if (exitArmed || (exitTargetFired && trailingArmed)) {
           processExitTick(t);
         } else {
@@ -2141,6 +2175,13 @@ public class PositionWorkflowImpl implements PositionWorkflow {
                   ? bidAsPremiumTick(t, t.getBid())
                   : t);
         }
+      }
+      if (operatorTargetFireRequested) {
+        operatorTargetFireRequested = false;
+        fireOperatorTarget();
+        // Same shape as the chandelier fire below: flattenRemaining drains the lot, or (bounded
+        // flatten unfilled) leaves the position open with the target still set for the next tick.
+        continue;
       }
       if (chandelierFireRequested) {
         chandelierFireRequested = false;
@@ -3282,6 +3323,176 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   }
 
   @Override
+  public void setTargetValidator(SetTargetRequest request) {
+    // Validator rejections never enter history (armTrailValidator precedent).
+    if (request == null || request.getOperatorId() == null || request.getOperatorId().isBlank()) {
+      throw new IllegalArgumentException("operator_id is required");
+    }
+    BigDecimal pct = request.getTargetPct();
+    if (pct != null && (pct.signum() <= 0 || pct.compareTo(MAX_TARGET_PCT) > 0)) {
+      throw new IllegalArgumentException(
+          "target_pct must be in (0, " + MAX_TARGET_PCT + "] when supplied: " + pct);
+    }
+  }
+
+  @Override
+  public SetTargetResult setTarget(SetTargetRequest request) {
+    // New Update — never in recorded histories, no version gate (arm_trail precedent). Same
+    // #799/#811 init-race guard as every operator entry point.
+    Workflow.await(() -> input != null && initGatesResolved);
+    SetTargetResult result = new SetTargetResult();
+    result.setSchemaVersion(1L);
+
+    if (request.getTargetPct() == null) {
+      // Remove. Sells nothing and needs no feed, so it is never refused.
+      if (operatorTargetPct == null) {
+        result.setStatus(SetTargetResult.Status.NOT_SET);
+        return result;
+      }
+      BigDecimal prior = operatorTargetPct;
+      operatorTargetPct = null;
+      operatorTargetFireRequested = false;
+      auditLog(
+          KIND_OPERATOR_TARGET_CLEARED,
+          subject(
+              "contract_symbol",
+              input.getContractSymbol(),
+              "operator_id",
+              request.getOperatorId(),
+              "actor",
+              "operator:" + request.getOperatorId(),
+              "prior_target_pct",
+              prior,
+              "remaining_qty",
+              remainingQty));
+      result.setStatus(SetTargetResult.Status.CLEARED);
+      return result;
+    }
+
+    BigDecimal pct = request.getTargetPct();
+    BigDecimal level = operatorTargetLevel(pct);
+
+    // Drained position: reject before any activity (the #840 armTrail rule).
+    if (positionConfirmed && remainingQty <= 0) {
+      return rejectTarget(result, request, pct, level, "position_drained");
+    }
+    // A target at or under the current bid would sell on the very next tick — an immediate full
+    // exit the operator did not ask for (that is Force exit's job). Refuse it instead. An
+    // unresolvable quote is NOT a refusal: the target then simply waits for the feed.
+    BigDecimal bidNow = resolveTrailAnchor();
+    if (level != null && bidNow != null && bidNow.compareTo(level) >= 0) {
+      return rejectTarget(result, request, pct, level, "already_above_target");
+    }
+    // resolveTrailAnchor suspended this handler on an activity; the lot may have drained meanwhile.
+    if (positionConfirmed && remainingQty <= 0) {
+      return rejectTarget(result, request, pct, level, "position_drained");
+    }
+
+    SubscribePremiumRequest req = new SubscribePremiumRequest();
+    req.setSchemaVersion(1L);
+    req.setTenantId(input.getTenantId());
+    req.setStrategyId(input.getStrategyId());
+    req.setContractSymbol(input.getContractSymbol());
+    req.setPositionWorkflowId(Workflow.getInfo().getWorkflowId());
+    SubscribePremiumResult res = marketData.subscribePremium(req);
+    if (res.getStatus() == SubscribePremiumResult.Status.FAILED) {
+      // Without a tick feed the target can never fire; reporting SET would be a lie.
+      return rejectTarget(result, request, pct, level, "subscription_failed");
+    }
+
+    BigDecimal prior = operatorTargetPct;
+    operatorTargetPct = pct;
+    operatorTargetFireRequested = false;
+    auditLog(
+        KIND_OPERATOR_TARGET_SET,
+        subject(
+            "contract_symbol",
+            input.getContractSymbol(),
+            "operator_id",
+            request.getOperatorId(),
+            "actor",
+            "operator:" + request.getOperatorId(),
+            "target_pct",
+            pct,
+            "target_price",
+            level,
+            "entry_premium",
+            entryBasis(),
+            "prior_target_pct",
+            prior,
+            "remaining_qty",
+            remainingQty));
+
+    result.setStatus(SetTargetResult.Status.SET);
+    result.setTargetPct(pct);
+    result.setTargetPrice(level);
+    result.setEntryPremium(entryBasis());
+    return result;
+  }
+
+  private SetTargetResult rejectTarget(
+      SetTargetResult result,
+      SetTargetRequest request,
+      BigDecimal pct,
+      BigDecimal level,
+      String reason) {
+    auditLog(
+        KIND_OPERATOR_TARGET_REJECTED,
+        subject(
+            "contract_symbol", input.getContractSymbol(),
+            "reason", reason,
+            "operator_id", request.getOperatorId(),
+            "target_pct", pct,
+            "target_price", level));
+    result.setStatus(SetTargetResult.Status.REJECTED);
+    result.setReason(reason);
+    result.setTargetPrice(level);
+    return result;
+  }
+
+  /** The bid at which a target of {@code pct} sells: entry basis * (1 + pct); null if no basis. */
+  private BigDecimal operatorTargetLevel(BigDecimal pct) {
+    BigDecimal basis = entryBasis();
+    if (pct == null || basis == null || basis.signum() <= 0) {
+      return null;
+    }
+    return basis.multiply(BigDecimal.ONE.add(pct));
+  }
+
+  /**
+   * Tick-drain half of the operator target: latch a fire when the BID reaches the level. Bid only —
+   * a tick without a usable bid is ignored rather than compared on the mid, because the mid is not
+   * a price the lot can be sold at and would fire the target early on a wide book.
+   */
+  private void evaluateOperatorTarget(PremiumTick tick) {
+    if (operatorTargetPct == null || operatorTargetFireRequested || remainingQty <= 0) {
+      return;
+    }
+    BigDecimal bid = tick.getBid();
+    BigDecimal level = operatorTargetLevel(operatorTargetPct);
+    if (bid == null || bid.signum() <= 0 || level == null || bid.compareTo(level) < 0) {
+      return;
+    }
+    operatorTargetFireRequested = true;
+    operatorTargetTriggerTick = tick;
+  }
+
+  /** Main-loop operator-target fire handler: audit, then sell the whole remaining lot. */
+  private void fireOperatorTarget() {
+    auditLog(
+        KIND_OPERATOR_TARGET_FIRED,
+        subject(
+            "contract_symbol", input.getContractSymbol(),
+            "target_pct", operatorTargetPct,
+            "target_price", operatorTargetLevel(operatorTargetPct),
+            "trigger_bid", operatorTargetTriggerTick.getBid(),
+            "entry_premium", entryBasis(),
+            "remaining_qty", remainingQty));
+    closeReason = "operator_target";
+    flattenRemaining("operator_target");
+  }
+
+  @Override
   public void armTrailValidator(ArmTrailRequest request) {
     // Validator rejections never enter history — the cheapest possible refusal, and it keeps a
     // malformed operator request from costing a workflow task.
@@ -3873,7 +4084,9 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         lastTickPremium,
         lastTickAt,
         lastTickObservedAt,
-        ticksReceived);
+        ticksReceived,
+        operatorTargetPct,
+        input == null ? null : operatorTargetLevel(operatorTargetPct));
   }
 
   @Override
@@ -3895,7 +4108,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     // positionState() read uses).
     if (input == null) {
       return new ExitProximityView(
-          "", null, null, null, null, null, null, false, null, false, null);
+          "", null, null, null, null, null, null, false, null, false, null, null);
     }
     return new ExitProximityView(
         input.getContractSymbol(),
@@ -3908,7 +4121,8 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         trailingArmed,
         givebackPct,
         exitArmed,
-        lastTickAt);
+        lastTickAt,
+        operatorTargetPct);
   }
 
   private void processOne(PartialExitRequest req) {

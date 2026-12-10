@@ -541,6 +541,13 @@ public class PortfolioService {
     if (p.trailStopPrice() != null) {
       m.put("trail_stop_price", p.trailStopPrice());
     }
+    // Operator profit target (the /live "Target" control): present only when one is set.
+    if (p.targetPct() != null) {
+      m.put("target_pct", p.targetPct());
+    }
+    if (p.targetPrice() != null) {
+      m.put("target_price", p.targetPrice());
+    }
     return m;
   }
 }

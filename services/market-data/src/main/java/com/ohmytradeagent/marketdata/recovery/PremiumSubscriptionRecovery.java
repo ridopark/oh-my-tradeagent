@@ -290,10 +290,10 @@ public class PremiumSubscriptionRecovery {
     try {
       WorkflowStub stub = workflowClient.newUntypedWorkflowStub(workflowId);
       // One query covers BOTH trail kinds: `trailingArmed` (chandelier/operator) AND `armed` (the
-      // watchlist exit).
+      // watchlist exit) — plus an operator profit target, which needs ticks with no trail armed.
       ExitProximityViewMirror proximity =
           stub.query("exitProximity", ExitProximityViewMirror.class);
-      if (proximity == null || (!proximity.trailingArmed() && !proximity.armed())) {
+      if (proximity == null || !proximity.needsPremiumFeed()) {
         tally.skippedUnarmed++;
         return;
       }
