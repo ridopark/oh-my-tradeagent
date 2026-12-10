@@ -483,6 +483,13 @@ public final class AuditEventKinds {
           "PositionLotCorrected",
           // #825: operator removed an armed trailing stop (neutral kind; pages).
           "TrailDisarmed",
+          // Operator profit target (the /live "Target" control, set_target Update). Neutral kinds:
+          // set/cleared/rejected change no position, and the sale a fired target triggers is
+          // recorded by the flatten's own force-flatten + fill events.
+          "OperatorTargetSet",
+          "OperatorTargetCleared",
+          "OperatorTargetRejected",
+          "OperatorTargetFired",
           // #747: OvernightTrailNoticeLoop's 15:40 ET notice for an armed trail held overnight
           // (not workflow code). Informational YELLOW via OrderFailureAlerter. In ALL_KINDS only.
           "OvernightTrailHeld",
