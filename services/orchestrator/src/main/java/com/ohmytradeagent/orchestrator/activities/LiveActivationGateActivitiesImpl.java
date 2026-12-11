@@ -4,10 +4,12 @@ import com.ohmytradeagent.contract.KillSwitchState;
 import com.ohmytradeagent.contract.ResetKillSwitchRequest;
 import com.ohmytradeagent.contract.TripKillSwitchRequest;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
+import com.ohmytradeagent.orchestrator.bootstrap.KillSwitchBootstrapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,9 +25,13 @@ public class LiveActivationGateActivitiesImpl implements LiveActivationGateActiv
   private static final Logger log = LoggerFactory.getLogger(LiveActivationGateActivitiesImpl.class);
 
   private final WorkflowClient workflowClient;
+  private final ObjectProvider<KillSwitchBootstrapper> killSwitchBootstrapper;
 
-  public LiveActivationGateActivitiesImpl(WorkflowClient workflowClient) {
+  public LiveActivationGateActivitiesImpl(
+      WorkflowClient workflowClient,
+      ObjectProvider<KillSwitchBootstrapper> killSwitchBootstrapper) {
     this.workflowClient = workflowClient;
+    this.killSwitchBootstrapper = killSwitchBootstrapper;
   }
 
   @Override
@@ -35,6 +41,15 @@ public class LiveActivationGateActivitiesImpl implements LiveActivationGateActiv
       return false;
     }
     try {
+      // A just-enabled strategy's kill switch is created by the tenant reconcile loop on its next
+      // tick. An activation clicked before that tick found no workflow and was refused (a new
+      // tenant on 2026-12-10, by under a second). Ensure it here — the same idempotent ensure the
+      // loop runs, a no-op when the switch is already RUNNING. The query below still decides, so
+      // a switch that could not be started fails CLOSED exactly as before.
+      KillSwitchBootstrapper bootstrapper = killSwitchBootstrapper.getIfAvailable();
+      if (bootstrapper != null) {
+        bootstrapper.ensureStrategyKillSwitch(tenantId, strategyId);
+      }
       String wfId = WorkflowIds.killswitch(tenantId, strategyId);
       WorkflowStub stub = workflowClient.newUntypedWorkflowStub(wfId);
       KillSwitchState state = stub.query("killswitch_state", KillSwitchState.class);
