@@ -93,7 +93,7 @@ export function ForceExitButton({
       );
     }
     return (
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="text-xs font-medium text-rose-300" role="alert">
           {result.kind === "disabled" ? "Not enabled" : "Failed"}
         </span>
@@ -125,7 +125,7 @@ export function ForceExitButton({
   if (confirming) {
     return (
       <div className="flex flex-col items-end gap-1" onBlur={disarm}>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             autoFocus
@@ -143,7 +143,7 @@ export function ForceExitButton({
           </button>
         </div>
         {!hasBrokerMark && (
-          <div className="text-[11px] text-amber-300/90">
+          <div className="text-right text-[11px] text-amber-300/90">
             broker shows no position — this clears the tracking
           </div>
         )}

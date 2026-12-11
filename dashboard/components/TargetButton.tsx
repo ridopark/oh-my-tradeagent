@@ -141,7 +141,7 @@ export function TargetButton({
           ? (REJECTION_TEXT[result.reason ?? ""] ?? "Target refused — not set")
           : "Failed — refresh to check";
     return (
-      <span className="flex items-center gap-2">
+      <span className="flex flex-wrap items-center justify-end gap-2">
         <span className="text-xs font-medium text-rose-300" role="alert">
           {message}
         </span>
@@ -158,7 +158,7 @@ export function TargetButton({
 
   if (mode === "confirm" && fraction != null) {
     return (
-      <div className="flex items-center gap-2" onBlur={handleBlur}>
+      <div className="flex flex-wrap items-center justify-end gap-2" onBlur={handleBlur}>
         <button
           type="button"
           autoFocus
@@ -176,7 +176,7 @@ export function TargetButton({
 
   if (mode === "edit") {
     return (
-      <div className="flex items-center gap-1.5" onBlur={handleBlur}>
+      <div className="flex flex-wrap items-center justify-end gap-1.5" onBlur={handleBlur}>
         <span className="text-[11px] text-slate-400">Sell all at +</span>
         <input
           type="text"
@@ -217,7 +217,7 @@ export function TargetButton({
 
   if (mode === "menu") {
     return (
-      <div className="flex items-center gap-1.5" onBlur={handleBlur}>
+      <div className="flex flex-wrap items-center justify-end gap-1.5" onBlur={handleBlur}>
         <button
           type="button"
           autoFocus
@@ -249,6 +249,8 @@ export function TargetButton({
       <button
         type="button"
         onClick={() => open("menu")}
+        // Too long for half of the desktop table's 2x2 action grid: /live gives it the full row.
+        data-wide
         title="Sells the whole position when the bid reaches this price. Click to change or remove."
         className="rounded border border-sky-500/40 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-600/10"
       >
