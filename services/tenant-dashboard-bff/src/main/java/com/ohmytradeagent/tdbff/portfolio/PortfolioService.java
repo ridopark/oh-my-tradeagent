@@ -299,7 +299,8 @@ public class PortfolioService {
               marks,
               entrySpotByWorkflow.get(p.workflowId()),
               spotNowByTicker.get(underlyingOf(p.contractSymbol())),
-              lifecycleByWorkflow.get(p.workflowId())));
+              lifecycleByWorkflow.get(p.workflowId()),
+              tradingDay));
     }
 
     // Join equity per broker under the same budget; a stalled snapshot degrades to null equity.
@@ -443,7 +444,8 @@ public class PortfolioService {
       BrokerPositionsClient.PositionMarks marks,
       BigDecimal underlyingSpotEntry,
       BigDecimal underlyingPrice,
-      PositionLifecycleReader.Lifecycle lifecycle) {
+      PositionLifecycleReader.Lifecycle lifecycle,
+      LocalDate tradingDay) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("workflow_id", p.workflowId());
     m.put("strategy_id", p.strategyId());
@@ -497,7 +499,27 @@ public class PortfolioService {
                 .multiply(OPTIONS_MULTIPLIER)
                 .setScale(2, RoundingMode.HALF_UP));
       }
-      if (marks.unrealizedIntradayPl() != null
+      // A position OPENED TODAY has only been held since its entry, so its "today" figure is its
+      // since-entry figure and its intraday base is the entry premium. The broker's intraday
+      // number cannot be used for it: Alpaca measures from the PRIOR CLOSE even when the contract
+      // was not held then (live 2026-12-10: bought at 2.81 after a 5.55 close, the row showed
+      // -10,746 "today" on a position that had cost 7,587).
+      boolean openedToday =
+          lifecycle != null
+              && lifecycle.enteredAt() != null
+              && lifecycle
+                  .enteredAt()
+                  .atZoneSameInstant(MARKET_TZ)
+                  .toLocalDate()
+                  .equals(tradingDay);
+      boolean entryIsIntradayBase =
+          openedToday && marks.currentPrice() != null && p.entryPremium() != null;
+      if (entryIsIntradayBase) {
+        m.put("unrealized_intraday_pl", m.get("unrealized_pl"));
+        m.put("lastday_price", p.entryPremium());
+      }
+      if (!entryIsIntradayBase
+          && marks.unrealizedIntradayPl() != null
           && marks.brokerQty() != null
           && marks.brokerQty() > 0) {
         m.put(
@@ -509,10 +531,10 @@ public class PortfolioService {
       }
       // Per-contract intraday BASE (PLAN-2026-10-01 P3; Alpaca's lastday_price is not mapped):
       //   lastday_price = current − broker intraday / (broker_qty × 100)
-      // from the BROKER-level figures, so it is identical on sibling rows. For a position opened
-      // today Alpaca measures intraday from cost basis, so this equals the entry premium — the
-      // base the dashboard's live "P&L today" at bid needs. Omitted when any input is missing.
-      if (marks.currentPrice() != null
+      // from the BROKER-level figures, so it is identical on sibling rows held since before today
+      // (a row opened today took the branch above). Omitted when any input is missing.
+      if (!entryIsIntradayBase
+          && marks.currentPrice() != null
           && marks.unrealizedIntradayPl() != null
           && marks.brokerQty() != null
           && marks.brokerQty() > 0) {

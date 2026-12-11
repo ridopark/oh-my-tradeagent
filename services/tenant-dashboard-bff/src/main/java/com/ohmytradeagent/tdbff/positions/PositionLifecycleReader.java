@@ -64,7 +64,17 @@ public class PositionLifecycleReader {
    * realized figure derived from them stays internally consistent rather than counting quantity it
    * cannot value.
    */
-  public record Lifecycle(long enteredQty, long exitedQty, java.math.BigDecimal proceeds) {}
+  public record Lifecycle(
+      long enteredQty,
+      long exitedQty,
+      java.math.BigDecimal proceeds,
+      java.time.OffsetDateTime enteredAt) {
+
+    /** For callers that do not need the entry time; {@code enteredAt} is unknown (null). */
+    public Lifecycle(long enteredQty, long exitedQty, java.math.BigDecimal proceeds) {
+      this(enteredQty, exitedQty, proceeds, null);
+    }
+  }
 
   /** One pass over the audit trail for every open position in the list. */
   public Map<String, Lifecycle> lifecycleByWorkflowId(
@@ -98,7 +108,8 @@ public class PositionLifecycleReader {
                   + " COALESCE(SUM((subject->>'avg_fill_price')::numeric"
                   + "   * (subject->>'qty_filled')::bigint)"
                   + "   FILTER (WHERE kind = 'PartialExitFilled'"
-                  + "     AND subject->>'avg_fill_price' IS NOT NULL), 0) AS proceeds"
+                  + "     AND subject->>'avg_fill_price' IS NOT NULL), 0) AS proceeds,"
+                  + " MIN(occurred_at) FILTER (WHERE kind = 'EntryFilled') AS entered_at"
                   + " FROM audit_log"
                   + " WHERE tenant_id = ? AND correlation_id = ANY(?)"
                   + "   AND kind IN ('EntryFilled', 'PositionEntryIncreased', 'PartialExitFilled')"
@@ -118,7 +129,8 @@ public class PositionLifecycleReader {
             new Lifecycle(
                 entered,
                 exited == null ? 0L : exited,
-                proceeds == null ? java.math.BigDecimal.ZERO : proceeds);
+                proceeds == null ? java.math.BigDecimal.ZERO : proceeds,
+                r.get(4, java.time.OffsetDateTime.class));
         for (String wf : workflowsBySignal.getOrDefault(signalId, List.of())) {
           out.put(wf, lc);
         }
