@@ -273,7 +273,7 @@ export function StopLossButton({
     // whereas a failed arm leaves the position UNPROTECTED, which is the state the operator was
     // trying to leave. Making them refresh to try again is the wrong trade-off here.
     return (
-      <span className="flex items-center gap-2">
+      <span className="flex flex-wrap items-center justify-end gap-2">
         <span className="text-xs font-medium text-rose-300" role="alert">
           {result.kind === "disabled"
             ? "Not enabled"
@@ -325,7 +325,7 @@ export function StopLossButton({
       offeredPeak == null ? null : stopPriceFor(offeredPeak.peak, confirming);
     return (
       <div
-        className="flex items-center gap-2"
+        className="flex flex-wrap items-center justify-end gap-2"
         onBlur={handleBlur}
         onMouseDown={keepFocus}
       >
@@ -374,7 +374,7 @@ export function StopLossButton({
   if (picking) {
     return (
       <div
-        className="flex items-center gap-1"
+        className="flex flex-wrap items-center justify-end gap-1"
         onBlur={handleBlur}
         onMouseDown={keepFocus}
       >

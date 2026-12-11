@@ -189,7 +189,7 @@ export function TrimButton({
   if (confirming) {
     return (
       <div
-        className="flex items-center gap-2"
+        className="flex flex-wrap items-center justify-end gap-2"
         onBlur={handleBlur}
         onMouseDown={keepFocus}
       >
@@ -215,7 +215,7 @@ export function TrimButton({
   if (picking) {
     return (
       <div
-        className="flex items-center gap-1"
+        className="flex flex-wrap items-center justify-end gap-1"
         onBlur={handleBlur}
         onMouseDown={keepFocus}
       >

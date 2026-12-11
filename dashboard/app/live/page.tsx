@@ -612,10 +612,12 @@ export default async function LivePage() {
     // (no fraction can trim it), in which case only Force exit shows.
     //
     // Layout: the mobile card (below xl) keeps one wrapping row. The desktop table's column is too
-    // narrow for four buttons, so they used to wrap three-and-one; there they sit in a 2x2 grid
-    // whose columns size to their widest button, so each pair lines up. A control that is open
-    // (a picker, a confirm, a status line) is not a bare <button>, and takes the full width.
-    <div className="flex flex-wrap items-center justify-end gap-2 xl:ml-auto xl:grid xl:w-max xl:grid-cols-[auto_auto] xl:[&>*:not(button)]:col-span-2">
+    // narrow for four buttons in a row, so there they sit in a 2x2 grid of equal halves. A control
+    // that is open (a picker, a confirm, a status line) is not a bare <button>: it takes the full
+    // width and WRAPS inside it (so does the set-target badge, via data-wide). The width is fixed
+    // on purpose, at what the four resting buttons need: the other columns do not wrap, so a
+    // column sized to an open control pushed the table past its container and it scrolled sideways.
+    <div className="flex flex-wrap items-center justify-end gap-2 xl:ml-auto xl:grid xl:w-[10.5rem] xl:grid-cols-2 xl:gap-1.5 xl:[&>*:not(button)]:col-span-2 xl:[&>*:not(button)]:justify-self-end xl:[&>[data-wide]]:col-span-2">
           {/* Stop-loss reads FIRST: it is the only non-selling action here, so it sits left of the
               two that do sell, and the destructive full exit stays rightmost and unmoved. */}
           {STOP_LOSS_WRITE_ENABLED && (
