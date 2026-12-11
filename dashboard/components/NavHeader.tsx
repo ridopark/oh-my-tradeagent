@@ -20,24 +20,29 @@ export function NavHeader({
   const more = links.slice(4);
   return (
     <header className="border-b border-slate-800 bg-slate-900">
-      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-0">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-6">
-          <span className="font-semibold text-slate-100">Tenant Dashboard</span>
-          <nav className="hidden flex-wrap gap-x-4 gap-y-2 text-sm sm:flex">
-            {links.map((l) => (
-              <Link
-                key={l.href}
-                href={l.href}
-                className="text-slate-300 hover:text-white"
-              >
-                {l.label}
-              </Link>
-            ))}
-          </nav>
+      {/* Two rows on desktop: brand + account on top, the links on their own row below. One shared
+          row ran out of width once there were a dozen links, so the last link, the brand and the
+          account controls each wrapped separately. */}
+      <div className="mx-auto max-w-6xl px-4">
+        <div className="flex items-center justify-between gap-4 py-3">
+          <span className="whitespace-nowrap font-semibold text-slate-100">
+            Tenant Dashboard
+          </span>
+          <div className="hidden items-center gap-3 whitespace-nowrap text-sm text-slate-400 sm:flex">
+            {accountBlock}
+          </div>
         </div>
-        <div className="hidden flex-wrap items-center gap-3 text-sm text-slate-400 sm:flex">
-          {accountBlock}
-        </div>
+        <nav className="hidden flex-wrap gap-x-5 gap-y-2 border-t border-slate-800 py-2 text-sm sm:flex">
+          {links.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="whitespace-nowrap text-slate-300 hover:text-white"
+            >
+              {l.label}
+            </Link>
+          ))}
+        </nav>
       </div>
 
       <MobileBottomNav primary={primary} more={more}>
