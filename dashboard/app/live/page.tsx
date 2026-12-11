@@ -610,7 +610,12 @@ export default async function LivePage() {
     // destructive full exit stays the rightmost (unchanged) control. Each button is gated by its
     // OWN flag, so enabling one never surfaces the other. TrimButton renders nothing for a 1-lot
     // (no fraction can trim it), in which case only Force exit shows.
-    <div className="flex flex-wrap items-center justify-end gap-2">
+    //
+    // Layout: the mobile card (below xl) keeps one wrapping row. The desktop table's column is too
+    // narrow for four buttons, so they used to wrap three-and-one; there they sit in a 2x2 grid
+    // whose columns size to their widest button, so each pair lines up. A control that is open
+    // (a picker, a confirm, a status line) is not a bare <button>, and takes the full width.
+    <div className="flex flex-wrap items-center justify-end gap-2 xl:ml-auto xl:grid xl:w-max xl:grid-cols-[auto_auto] xl:[&>*:not(button)]:col-span-2">
           {/* Stop-loss reads FIRST: it is the only non-selling action here, so it sits left of the
               two that do sell, and the destructive full exit stays rightmost and unmoved. */}
           {STOP_LOSS_WRITE_ENABLED && (
