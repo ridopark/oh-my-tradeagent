@@ -18,6 +18,7 @@ import com.ohmytradeagent.tdbff.positions.TradeContextSpotReader;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -1014,6 +1015,56 @@ class PortfolioServiceTest {
 
     assertThat(rows.get(0)).containsKey("realized_pl");
     assertThat(rows.get(0).get("realized_pl")).isNull();
+  }
+
+  /**
+   * Live 2026-12-10: 27 contracts bought today at 2.81, marked 1.57, after a 5.55 prior close. The
+   * broker's intraday figure is measured from that close (-10,746) although the contract was not
+   * held then; the row's "today" must be its since-entry loss and its base the entry premium.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void positionOpenedToday_measuresTodayFromItsEntry_notThePriorClose() {
+    Map<String, Object> pos = aaplRowEnteredAt(OffsetDateTime.now());
+
+    assertThat((BigDecimal) pos.get("unrealized_pl")).isEqualByComparingTo("-3348.00");
+    assertThat((BigDecimal) pos.get("unrealized_intraday_pl")).isEqualByComparingTo("-3348.00");
+    assertThat((BigDecimal) pos.get("lastday_price")).isEqualByComparingTo("2.81");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void positionOpenedOnAnEarlierDay_keepsTheBrokersPriorCloseBase() {
+    Map<String, Object> pos = aaplRowEnteredAt(OffsetDateTime.now().minusDays(3));
+
+    assertThat((BigDecimal) pos.get("unrealized_intraday_pl")).isEqualByComparingTo("-10746.00");
+    assertThat((BigDecimal) pos.get("lastday_price")).isEqualByComparingTo("5.55");
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String, Object> aaplRowEnteredAt(OffsetDateTime enteredAt) {
+    String wf = "t-acme/s-s1/pos/AAPL  261218C00352500/sig-aapl:0";
+    when(strategyResolver.strategyIdsForTenant("acme")).thenReturn(List.of("s1"));
+    when(positionsReader.openPositions("acme"))
+        .thenReturn(List.of(openPosWithEntry(wf, "AAPL  261218C00352500", 27, "2.81")));
+    when(realizedPnl.computeRealized(eq("acme"), any(), any(LocalDate.class)))
+        .thenReturn(rp("0", "0"));
+    when(strategyRegistry.brokerTarget("acme", "s1")).thenReturn("alpaca-paper");
+    when(accountEquity.snapshotFor("acme", "alpaca-paper"))
+        .thenReturn(new AccountEquityClient.BrokerAccount(new BigDecimal("10000"), null));
+    when(brokerPositions.marksFor("alpaca-paper", "acme", "s1"))
+        .thenReturn(
+            Map.of(
+                "AAPL261218C00352500",
+                new BrokerPositionsClient.PositionMarks(
+                    new BigDecimal("1.57"),
+                    new BigDecimal("-3348.00"),
+                    new BigDecimal("-10746.00"),
+                    27L)));
+    when(lifecycleReader.lifecycleByWorkflowId(eq("acme"), any()))
+        .thenReturn(
+            Map.of(wf, new PositionLifecycleReader.Lifecycle(27, 0, BigDecimal.ZERO, enteredAt)));
+    return ((List<Map<String, Object>>) service.portfolio("acme").get("open_positions")).get(0);
   }
 
   private static PositionLifecycleReader.Lifecycle lc(long entered, long exited, String proceeds) {
