@@ -6,18 +6,23 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ohmytradeagent.contract.KillSwitchState;
 import com.ohmytradeagent.contract.ResetKillSwitchRequest;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
+import com.ohmytradeagent.orchestrator.bootstrap.KillSwitchBootstrapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.beans.factory.ObjectProvider;
 
 /**
  * Phase F: the single-operator {@code resetKillSwitch} client activity used by a successful
@@ -32,6 +37,7 @@ class LiveActivationGateActivitiesImplTest {
 
   private WorkflowClient client;
   private WorkflowStub stub;
+  private KillSwitchBootstrapper bootstrapper;
   private LiveActivationGateActivitiesImpl activities;
 
   @BeforeEach
@@ -39,7 +45,34 @@ class LiveActivationGateActivitiesImplTest {
     client = mock(WorkflowClient.class);
     stub = mock(WorkflowStub.class);
     when(client.newUntypedWorkflowStub(anyString())).thenReturn(stub);
-    activities = new LiveActivationGateActivitiesImpl(client);
+    bootstrapper = mock(KillSwitchBootstrapper.class);
+    @SuppressWarnings("unchecked")
+    ObjectProvider<KillSwitchBootstrapper> provider = mock(ObjectProvider.class);
+    when(provider.getIfAvailable()).thenReturn(bootstrapper);
+    activities = new LiveActivationGateActivitiesImpl(client, provider);
+  }
+
+  /**
+   * A strategy enabled seconds ago has no kill switch until the reconcile loop's next tick; the
+   * gate must create it rather than refuse the activation (2026-12-10).
+   */
+  @Test
+  void killSwitchArmable_ensuresTheSwitchExistsBeforeQueryingIt() {
+    when(stub.query("killswitch_state", KillSwitchState.class)).thenReturn(new KillSwitchState());
+
+    assertThat(activities.killSwitchArmable(TENANT, STRATEGY)).isTrue();
+
+    InOrder order = inOrder(bootstrapper, stub);
+    order.verify(bootstrapper).ensureStrategyKillSwitch(TENANT, STRATEGY);
+    order.verify(stub).query("killswitch_state", KillSwitchState.class);
+  }
+
+  @Test
+  void killSwitchArmable_staysClosedWhenTheSwitchStillCannotBeQueried() {
+    when(stub.query("killswitch_state", KillSwitchState.class))
+        .thenThrow(new RuntimeException("workflow not found"));
+
+    assertThat(activities.killSwitchArmable(TENANT, STRATEGY)).isFalse();
   }
 
   @Test
