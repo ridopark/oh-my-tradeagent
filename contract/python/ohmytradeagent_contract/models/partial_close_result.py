@@ -33,5 +33,5 @@ class PartialCloseResult(BaseModel):
     """
     exit_signal_id: Annotated[str, Field(min_length=1)]
     """
-    Dedupe key of the synthesized partial exit inside the position ('trim:<operator_id>:<workflow_millis>').
+    Dedupe key of the synthesized partial exit inside the position ('trim:<uuid>'). The operator is on the OperatorTrimRequested audit row, not in this id.
     """

@@ -2763,7 +2763,12 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     // journal row → next-session re-drive selling MORE contracts). force_close can share an id
     // harmlessly because its duplicate no-ops on remainingQty==0; a trim leaves the position open,
     // so its duplicate executes. Workflow.randomUUID() is deterministic under replay.
-    String exitSignalId = "trim:" + request.getOperatorId() + ":" + Workflow.randomUUID();
+    // The operator id is deliberately NOT in the id: it carries the tenant id and the user's
+    // email, and this id is appended to the workflow id to form the exit intent_key, which the
+    // exec journal stores in 192 characters. With it the key reached 196 for a live tenant and
+    // every trim failed at the journal insert (2026-12-10). The OperatorTrimRequested audit row
+    // records who trimmed, next to this id.
+    String exitSignalId = "trim:" + Workflow.randomUUID();
     PartialCloseResult result = new PartialCloseResult();
     result.setSchemaVersion(1L);
     result.setExitSignalId(exitSignalId);

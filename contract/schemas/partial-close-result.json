@@ -27,7 +27,7 @@
     "exit_signal_id": {
       "type": "string",
       "minLength": 1,
-      "description": "Dedupe key of the synthesized partial exit inside the position ('trim:<operator_id>:<workflow_millis>')."
+      "description": "Dedupe key of the synthesized partial exit inside the position ('trim:<uuid>'). The operator is on the OperatorTrimRequested audit row, not in this id."
     }
   }
 }
