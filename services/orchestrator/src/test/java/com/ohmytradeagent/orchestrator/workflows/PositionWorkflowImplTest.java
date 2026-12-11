@@ -3215,7 +3215,7 @@ class PositionWorkflowImplTest {
     PartialCloseResult result =
         stub.partialClose(partialCloseRequest("ops-1", "trim via /live", 0.25));
     assertThat(result.getStatus()).isEqualTo(PartialCloseResult.Status.ACCEPTED);
-    assertThat(result.getExitSignalId()).startsWith("trim:ops-1:");
+    assertThat(result.getExitSignalId()).startsWith("trim:");
 
     // ceil(8 * 0.25) = 2 contracts sold; the other 6 keep running.
     waitForPlaceOrderCount(1);
@@ -5489,6 +5489,41 @@ class PositionWorkflowImplTest {
 
     assertThat(stub.correctBookedLot(correction(21)).getOutcome())
         .isEqualTo(CorrectBookedLotResult.Outcome.REJECTED_TRAIL_ARMED);
+  }
+
+  /**
+   * The exec journal stores an order's intent_key in a 192-character column, and a trim that does
+   * not fill is re-placed with a ":reprice-N" suffix. On 2026-12-10 a live tenant's trims all
+   * failed before reaching the broker: the trim id embedded the operator id (tenant + email), the
+   * tenant id was therefore in the key twice, and the key came to 196 characters. The workflow id
+   * and operator id below have the shape and length of that tenant's.
+   */
+  @Test
+  void partialClose_orderKeyFitsTheJournalColumnEvenWhenRePlaced() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    String workflowId =
+        "t-prod-longname/s-copytrade-v1/pos/AMZN  261218P00245000"
+            + "/chat-messages-769797179992571914-1579529370291273769:0";
+
+    PositionWorkflow stub = newStub(workflowId);
+    WorkflowStub.fromTyped(stub).start(futureInput(8));
+    confirmEntry(stub, 8L);
+    stub.partialClose(
+        partialCloseRequest("tenant:prod-longname:operator@example.org", "trim via /live", 0.25));
+    waitForPlaceOrderCount(1);
+
+    ArgumentCaptor<OrderIntent> intent = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(intent.capture());
+    String key = intent.getValue().getIntentKey();
+    assertThat(key).startsWith(workflowId + ":exit:trim:");
+    assertThat(key.length() + ":reprice-99".length()).isLessThanOrEqualTo(192);
+
+    stub.onFill(fill("brk-trim-key", 2L, new BigDecimal("4.60")));
+    waitForAuditKind("PartialExitFilled");
+    stub.partialExit(partialExitRequest("sig-drain-key", workflowId, 1.0));
+    waitForPlaceOrderCount(2);
+    stub.onFill(fill("brk-drain-key", 6L, new BigDecimal("4.50")));
+    WorkflowStub.fromTyped(stub).getResult(String.class);
   }
 
   private PositionWorkflow newStub(String workflowId) {
