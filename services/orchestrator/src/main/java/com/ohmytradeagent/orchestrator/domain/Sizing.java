@@ -39,10 +39,13 @@ public final class Sizing {
    * of truth instead of re-deriving the base/applied/phrase.
    *
    * <p>Scale-in: when {@code entry_scale_in_fraction} is configured AND the BTO tail carries a
-   * scale-in cue ("scaling in" / "scale in" / "starter" / "small size" / "half size"), the author
-   * is entering small and will add later — so the initial entry is {@code floor(base * fraction)},
-   * re-clamped UP to {@code min_contracts} (a sub-minimum entry still floors to min, never zero).
-   * Opt-in: null fraction / no cue → the count is byte-identical to {@code base} (full size).
+   * scale-in cue ("scaling in" / "scale in" / "starter" / "small size" / "half size") or an
+   * all-or-nothing cue ("yolo" / "0 or hero" / "risky lotto" / "high risk lotto" / "lotto lotto"),
+   * the initial entry is reduced: the author is entering small and will add later, or the operator
+   * judges the trade too risky for full size — so the initial entry is {@code floor(base *
+   * fraction)}, re-clamped UP to {@code min_contracts} (a sub-minimum entry still floors to min,
+   * never zero). Opt-in: null fraction / no cue → the count is byte-identical to {@code base} (full
+   * size).
    *
    * <p>Reads {@code payload.getTail()}, an activity-input VALUE. Because scale-in floors UP to min,
    * {@code contracts >= min_contracts} always, so it can never flip an accept into a reject — it

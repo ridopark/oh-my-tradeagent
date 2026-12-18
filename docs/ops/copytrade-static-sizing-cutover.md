@@ -201,7 +201,8 @@ BTOs** until a fresh one-click **Activate** records a new `LivePromotionApproved
 
 Expected size: `qty == min(50, floor(0.10 × equity / (premium × 100)))` — equivalently
 `floor(100000 × weight / (premium × 100))` clamped to [1, 50]. With a scale-in cue in the BTO tail
-("scaling in", "starter", "half size", …), expect `max(1, floor(base × 0.5))` instead (#651).
+("scaling in", "starter", "half size", "yolo", "0 or hero", "risky lotto", …), expect
+`max(1, floor(base × 0.5))` instead (#651).
 
 ```sh
 kubectl -n copytrade exec statefulset/postgres -- \

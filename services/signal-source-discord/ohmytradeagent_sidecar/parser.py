@@ -7,6 +7,8 @@ The tail is captured verbatim. Non-signal lines that follow an STC line are
 appended to that STC's tail: authors often put the sizing on the next line
 ("STC ... @ 3.05 BANG" / "Partial. Half out."), and dropping it lets a
 downstream full-close verdict flatten what the author called a partial.
+They are appended to a BTO line's tail too, because the reduced-entry cues
+("0 or hero", "yolo", ...) are read from it and are often on the next line.
 Partial-exit fraction mapping happens downstream in the Go strategy
 (TOML-driven keyword table).
 
@@ -143,7 +145,7 @@ def parse_message(text: str, today: date | None = None) -> list[ParsedSignal]:
             continue
         m = _LINE_RE.match(line)
         if not m:
-            if out and out[-1].action == "STC":
+            if out and out[-1].action in ("STC", "BTO"):
                 prev = out[-1]
                 out[-1] = replace(prev, tail=f"{prev.tail} {line}".strip())
             continue

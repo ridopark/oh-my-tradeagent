@@ -129,10 +129,30 @@ def test_stc_sizing_on_next_line_joins_tail():
     assert s.tail == "BANG Partial. Half out. Keeping half for the bigger move"
 
 
-def test_continuation_does_not_attach_to_bto():
-    # BTO tails feed scale-in phrase detection — follow-on commentary stays out of them.
-    msg = "BTO INTC 10/09 125c @ 2.35 risky trying this again.\nDip buyers showing up strong on 30m."
-    assert _one(msg).tail == "risky trying this again."
+def test_continuation_attaches_to_bto():
+    # 2026-12-17 NVDA: "yolo" was on the BTO line but "0 or hero" on line 2. BTO tails feed the
+    # reduced-entry cue detection, so the author's follow-on lines have to reach it (operator
+    # decision 2026-12-18, reversing the earlier "BTO commentary stays out").
+    msg = "BTO NVDA 12/21 145c @ 1.12 yolo \n0 or hero, will add more before close today if it dips"
+    s = _one(msg)
+    assert s.tail == "yolo 0 or hero, will add more before close today if it dips"
+    assert s.raw_line == "BTO NVDA 12/21 145c @ 1.12 yolo"
+
+
+def test_continuation_attaches_to_bto_with_empty_tail():
+    msg = "BTO SLV 2/09 79c @ 2.10\nObviously very risky right now. Going small"
+    assert _one(msg).tail == "Obviously very risky right now. Going small"
+
+
+def test_continuation_does_not_attach_to_avg():
+    sigs = parse_message("AVG GOOGL 3/20 302.5p @ 1.09 added\n0 or hero", today=REF_DATE)
+    assert sigs[0].tail == "added"
+
+
+def test_continuation_attaches_only_to_the_last_bto():
+    msg = "BTO GOOGL 12/04 275c @ 4.80 risky\nBTO GOOGL 12/04 285c @ 4.80 risky\n0 or hero"
+    sigs = parse_message(msg, today=REF_DATE)
+    assert [s.tail for s in sigs] == ["risky", "risky 0 or hero"]
 
 
 def test_sample_bto_simple():
@@ -287,7 +307,7 @@ def test_mixed_signal_and_noise():
     sigs = parse_message(msg, today=REF_DATE)
     assert len(sigs) == 2
     assert sigs[0].action == "BTO"
-    assert sigs[0].tail == ""
+    assert sigs[0].tail == "Feeling bullish today"
     assert sigs[1].action == "STC"
     assert sigs[1].tail == "partial"
 

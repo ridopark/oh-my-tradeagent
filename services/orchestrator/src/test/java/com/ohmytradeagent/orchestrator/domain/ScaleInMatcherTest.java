@@ -15,6 +15,68 @@ class ScaleInMatcherTest {
     assertThat(ScaleInMatcher.match(phrase)).contains(phrase);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"yolo", "0 or hero", "risky lotto", "high risk lotto", "lotto lotto"})
+  void eachHighRiskCuePhrase_matches(String phrase) {
+    assertThat(ScaleInMatcher.match(phrase)).contains(phrase);
+  }
+
+  @Test
+  void yoloTail_matchesYolo() {
+    // 2026-12-17: "BTO NVDA 12/21 145c @ 1.12 yolo" entered full size (75 on prod_real). The
+    // operator wants an all-or-nothing entry sized like a scale-in.
+    assertThat(ScaleInMatcher.match("YOLO")).contains("yolo");
+    assertThat(ScaleInMatcher.match("yolo 0 or hero, will add more")).contains("yolo");
+    assertThat(ScaleInMatcher.match("yolo time, 0 or hero")).contains("yolo");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "zero or hero",
+        "Zero-or-Hero!",
+        "0-or-hero",
+        "0  or   hero",
+        "0/hero? no: 0 or hero.",
+        "high risk lotto, expires tomorrow. 0 or hero"
+      })
+  void zeroOrHeroSpellings_matchZeroOrHero(String tail) {
+    // Spelling is normalised the way the sidecar's de-risk cue is: "zero" reads as "0" and any run
+    // of punctuation or spaces as one space.
+    assertThat(ScaleInMatcher.match(tail)).contains("0 or hero");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"risky lotto", "trying again risky lotto", "Risky, lotto."})
+  void riskyLotto_matches(String tail) {
+    assertThat(ScaleInMatcher.match(tail)).contains("risky lotto");
+  }
+
+  @Test
+  void highRiskLotto_andLottoLotto_match() {
+    assertThat(ScaleInMatcher.match("high-risk lotto")).contains("high risk lotto");
+    assertThat(ScaleInMatcher.match("lotto lotto GOOGL over 100% so trying another"))
+        .contains("lotto lotto");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "risky add on top of lotto alert but looking for momentum",
+        "lots of swings in lotto alerts paying big",
+        "swinging these for a lotto",
+        "$10 or hero",
+        "risky"
+      })
+  void passingLottoMention_orLookalike_doesNotMatch(String tail) {
+    assertThat(ScaleInMatcher.match(tail)).isEmpty();
+  }
+
+  @Test
+  void hyphenatedScaleInCue_matches() {
+    assertThat(ScaleInMatcher.match("risky - scaling-in")).contains("scaling in");
+  }
+
   @Test
   void caseInsensitive_matchesAndReportsLowerCasedPhrase() {
     assertThat(ScaleInMatcher.match("Scaling In on this")).contains("scaling in");
