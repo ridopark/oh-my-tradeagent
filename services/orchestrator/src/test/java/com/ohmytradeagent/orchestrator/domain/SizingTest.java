@@ -120,6 +120,18 @@ class SizingTest {
   }
 
   @Test
+  void yoloTail_halvesEntry() {
+    // capital=115_000, weight=1.0 -> allocation=115000; limit=23 -> raw=50 -> yolo 0.5 -> 25.
+    CopytradeSignalPayload p = payloadWithTail(new BigDecimal("23.00"), "yolo");
+    StrategyConfig cfg = configWithWeights(new BigDecimal("1.0"), 1L, 100L);
+    cfg.setEntryScaleInFraction(new BigDecimal("0.5"));
+
+    long qty = Sizing.computeContracts(p, cfg, new BigDecimal("115000"), new BigDecimal("23.00"));
+
+    assertThat(qty).isEqualTo(25);
+  }
+
+  @Test
   void scaleInBelowMin_clampsUpToMinContracts() {
     // base=1, fraction 0.5 -> floor(0.5)=0 -> clamped up to min_contracts=1.
     // capital=10_000, weight=0.5 -> allocation=5000; limit=50 -> per contract=5000 -> raw=1.
