@@ -341,7 +341,7 @@ flowchart TB
                 D_DASH["dashboard (Deployment + Ingress)"]
                 D_STC["stc-intent-service (Deployment)"]
                 D_SIG["signal-source-discord<br/>(Deployment + PVC)"]
-                D_CHAT["discord-chat-mirror +<br/>discord-signals-mirror<br/>(same image, chat ingest)"]
+                D_CHAT["discord-chat-mirror<br/>(same image, one tab per<br/>mirrored channel, chat ingest)"]
                 D_CF["cloudflared (Deployment)<br/>token-configured tunnel"]
             end
 

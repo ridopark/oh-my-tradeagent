@@ -106,8 +106,6 @@ on:
           - api-gateway
           - signal-source-discord
           - discord-chat-mirror
-          - discord-signals-mirror
-          - discord-lotto-mirror
           - lotto-signal
           - darkpool-collector
           - flow-collector
@@ -142,7 +140,7 @@ env:
   # `oh-my-tradeagent-exec` image which the `exec-alpaca-paper` Deployment
   # pulls. Build-name ≠ Deployment-name is intentional — see
   # `infra/k8s/52-exec-alpaca-paper.yaml`.
-  SERVICES: "orchestrator exec-alpaca-paper market-data api-gateway signal-source-discord discord-chat-mirror discord-signals-mirror discord-lotto-mirror lotto-signal darkpool-collector flow-collector tenant-dashboard-bff dashboard stc-intent-service mcp-server"
+  SERVICES: "orchestrator exec-alpaca-paper market-data api-gateway signal-source-discord discord-chat-mirror lotto-signal darkpool-collector flow-collector tenant-dashboard-bff dashboard stc-intent-service mcp-server"
 
 jobs:
   preflight:
@@ -281,8 +279,8 @@ jobs:
             for s in $SERVICES; do want["$s"]=1; done
           fi
           add_all_java() { for s in orchestrator exec-alpaca-paper market-data api-gateway tenant-dashboard-bff; do want["$s"]=1; done; }
-          # ONE sidecar image, SEVEN Deployments — see the services/signal-source-discord case below.
-          add_sidecar() { for s in signal-source-discord discord-chat-mirror discord-signals-mirror discord-lotto-mirror lotto-signal darkpool-collector flow-collector; do want["$s"]=1; done; }
+          # ONE sidecar image, FIVE Deployments — see the services/signal-source-discord case below.
+          add_sidecar() { for s in signal-source-discord discord-chat-mirror lotto-signal darkpool-collector flow-collector; do want["$s"]=1; done; }
           add_all() { for s in $SERVICES; do want["$s"]=1; done; }
           while IFS= read -r f; do
             [ -z "$f" ] && continue
@@ -299,8 +297,6 @@ jobs:
               # Merge changes under this path outside market hours.
               services/signal-source-discord/*)         want[signal-source-discord]=1
                                                         want[discord-chat-mirror]=1
-                                                        want[discord-signals-mirror]=1
-                                                        want[discord-lotto-mirror]=1
                                                         want[lotto-signal]=1
                                                         want[darkpool-collector]=1
                                                         want[flow-collector]=1 ;;
@@ -344,8 +340,6 @@ jobs:
               infra/k8s/54-api-gateway.yaml)            want[api-gateway]=1 ;;
               infra/k8s/55-signal-source-discord.yaml)  want[signal-source-discord]=1 ;;
               infra/k8s/62-discord-chat-mirror.yaml)    want[discord-chat-mirror]=1 ;;
-              infra/k8s/63-discord-signals-mirror.yaml) want[discord-signals-mirror]=1 ;;
-              infra/k8s/64-discord-lotto-mirror.yaml)   want[discord-lotto-mirror]=1 ;;
               infra/k8s/65-lotto-signal.yaml)           want[lotto-signal]=1 ;;
               infra/k8s/66-darkpool-collector.yaml)     want[darkpool-collector]=1 ;;
               infra/k8s/67-flow-collector.yaml)         want[flow-collector]=1 ;;
@@ -594,10 +588,7 @@ jobs:
         # IS the verification — if a new pod fails its probes (or fails to
         # pull :latest) the job fails here.
         run: |
-          # discord-lotto-mirror sleeps 150s in its initContainer (64-*.yaml stagger) before the
-          # usual ~70s start-up, so it alone gets a longer budget; it is not on the trading path.
-          TIMEOUT=180s; [ "${{ matrix.service }}" = "discord-lotto-mirror" ] && TIMEOUT=360s
-          kubectl -n "$NAMESPACE" rollout status deployment/${{ matrix.service }} --timeout=$TIMEOUT
+          kubectl -n "$NAMESPACE" rollout status deployment/${{ matrix.service }} --timeout=180s
 
       - name: Show running pods + image digests
         if: steps.bootstrap.outputs.skip != 'true'

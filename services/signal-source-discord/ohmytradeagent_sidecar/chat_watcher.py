@@ -19,6 +19,7 @@ import asyncio
 import logging
 import pathlib
 import time
+from collections.abc import Sequence
 
 from playwright.async_api import BrowserContext, Page
 
@@ -67,6 +68,28 @@ OBSERVER_JS = """
 """
 
 
+async def install_observer(context: BrowserContext, watchers: Sequence["ChatWatcher"]) -> None:
+    """Register the binding + observer ONCE on the context, for every watcher sharing it.
+
+    Context-level (not page-level) so a tab rebuild needs no re-installation, and exactly once
+    because a second ``expose_binding`` of the same name raises 'already registered'. A mutation
+    wakes the watcher that owns the tab it happened in; one from a tab nobody has claimed yet
+    (mid-rebuild) wakes them all, since a spare sweep is cheap and a missed one waits for the
+    reconcile timer.
+    """
+
+    async def on_dom_changed(source, kind: str) -> None:
+        # Must be trivial and must never raise. A raise here is INVISIBLE: Playwright catches it
+        # and sends a rejected promise back into the page, logging nothing on the Python side.
+        page = source.get("page") if isinstance(source, dict) else None
+        owners = [w for w in watchers if w.owns(page)] or watchers
+        for w in owners:
+            w.wake()
+
+    await context.expose_binding(BINDING_NAME, on_dom_changed)
+    await context.add_init_script(f"({OBSERVER_JS})()")
+
+
 class ChatWatcher:
     """Scrapes one Discord channel and ships it to the BFF. Owns its own tab."""
 
@@ -110,23 +133,15 @@ class ChatWatcher:
         self._last_stats: ExtractionStats | None = None
         self._last_stats_log = 0.0
         self._newest_seen: str | None = None
+        # The tab this watcher currently owns, so the shared observer binding can wake only the
+        # watcher whose tab changed. None while the tab is being (re)built.
+        self._page: Page | None = None
 
-    async def _on_dom_changed(self, source, kind: str) -> None:
-        """Binding callback. Must be trivial and must never raise.
+    def owns(self, page: object) -> bool:
+        return page is not None and self._page is page
 
-        A raise here is INVISIBLE: Playwright catches it and sends a rejected promise back into the
-        page, logging nothing on the Python side.
-        """
+    def wake(self) -> None:
         self._wake.set()
-
-    async def install(self, context: BrowserContext) -> None:
-        """Register the binding + observer ONCE, on the context.
-
-        Context-level (not page-level) so a tab rebuild needs no re-installation, and so a second
-        registration cannot raise 'already registered'.
-        """
-        await context.expose_binding(BINDING_NAME, self._on_dom_changed)
-        await context.add_init_script(f"({OBSERVER_JS})()")
 
     async def run_on_context(self, context: BrowserContext) -> None:
         """Run until the tab cannot be rebuilt. The caller treats a return as fatal."""
@@ -137,9 +152,11 @@ class ChatWatcher:
         while True:
             try:
                 if page is None or page.is_closed():
+                    self._page = None
                     page = await new_ready_page(
                         context, self._channel_url, self._log, self.DOM_READY_TIMEOUT_MS
                     )
+                    self._page = page
                     opened_at = time.monotonic()
                     consecutive_crashes = 0
                     # A fresh tab has a fresh DOM: sweep it immediately rather than waiting for the

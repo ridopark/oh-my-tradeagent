@@ -85,7 +85,7 @@ rules:
       - cronjobs
     verbs: [get, list, watch, create, patch, update]
   # networking: Ingress (54-api-gateway) + NetworkPolicy (52-exec-alpaca-paper,
-  # 58-tenant-dashboard-bff, 62-discord-chat-mirror, 63-discord-signals-mirror).
+  # 58-tenant-dashboard-bff, 62-discord-chat-mirror).
   #
   # networkpolicies added 2026-08-16 after the workflow's FIRST-EVER run failed on it. `kubectl
   # diff` aborts on the first Forbidden, so a single missing kind meant the job reported one error

@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from ohmytradeagent_sidecar.chat_main import _channel_id_from_url
+from ohmytradeagent_sidecar.chat_main import _all_fresh, _channel_id_from_url, _channel_urls
 
 
 def test_channel_id_is_taken_from_the_url():
@@ -52,3 +52,50 @@ def test_the_chat_entrypoint_does_not_import_temporalio():
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert out.stdout.strip() == "False"
+
+
+# ---- several channels in one browser (one tab each) ----
+
+CHAT = "https://discord.com/channels/769790224921395200/786109983065505792"
+SIGNALS = "https://discord.com/channels/769790224921395200/769797179992571914"
+LOTTO = "https://discord.com/channels/769790224921395200/880503518878892143"
+
+
+def test_channel_urls_reads_the_list(monkeypatch):
+    monkeypatch.setenv("DISCORD_OPTIONS_CHAT_CHANNEL_URLS", f"{CHAT}, {SIGNALS}\n{LOTTO}")
+    monkeypatch.setenv("DISCORD_OPTIONS_CHAT_CHANNEL_URL", "https://ignored.example/")
+    assert _channel_urls() == [CHAT, SIGNALS, LOTTO]
+
+
+def test_channel_urls_falls_back_to_the_single_url(monkeypatch):
+    monkeypatch.delenv("DISCORD_OPTIONS_CHAT_CHANNEL_URLS", raising=False)
+    monkeypatch.setenv("DISCORD_OPTIONS_CHAT_CHANNEL_URL", CHAT)
+    assert _channel_urls() == [CHAT]
+
+
+def test_channel_urls_rejects_a_channel_listed_twice(monkeypatch):
+    # Two tabs on one channel would double every ingest and double the Discord load for nothing.
+    monkeypatch.setenv("DISCORD_OPTIONS_CHAT_CHANNEL_URLS", f"{CHAT},{CHAT}/")
+    with pytest.raises(SystemExit):
+        _channel_urls()
+
+
+def test_channel_urls_rejects_a_malformed_entry(monkeypatch):
+    monkeypatch.setenv(
+        "DISCORD_OPTIONS_CHAT_CHANNEL_URLS",
+        f"{CHAT},https://discord.com/channels/769790224921395200",
+    )
+    with pytest.raises(SystemExit):
+        _channel_urls()
+
+
+def test_all_fresh_needs_every_channel_heartbeat(tmp_path):
+    # The pod heartbeat is only touched while EVERY tab is alive, so one blind tab cannot hide
+    # behind the others (the 2026-07-01 renderer crash was masked by a shared heartbeat).
+    a, b = tmp_path / "heartbeat-1", tmp_path / "heartbeat-2"
+    a.touch()
+    now = a.stat().st_mtime
+    assert not _all_fresh([a, b], now=now, max_age_secs=100)  # b was never written
+    b.touch()
+    assert _all_fresh([a, b], now=now + 50, max_age_secs=100)
+    assert not _all_fresh([a, b], now=now + 500, max_age_secs=100)  # both stale

@@ -169,8 +169,8 @@ spec:
 ---
 # live-realtime-holdings P2: lets tenant-dashboard-bff read GET /healthz on the watcher above
 # (default BFF config: signal-source-discord.base-url=http://signal-source-discord:8090). Selects
-# ONLY app=signal-source-discord — the discord-chat-mirror / discord-signals-mirror pods carry their
-# own app labels. No NetworkPolicy selects these pods, so no allow rule is needed.
+# ONLY app=signal-source-discord — the discord-chat-mirror pod carries its
+# own app label. No NetworkPolicy selects these pods, so no allow rule is needed.
 apiVersion: v1
 kind: Service
 metadata:

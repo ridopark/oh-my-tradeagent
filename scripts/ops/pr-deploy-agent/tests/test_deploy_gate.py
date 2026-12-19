@@ -126,12 +126,11 @@ class TestServiceClassTable(unittest.TestCase):
             self.assertEqual(dg.SERVICE_CLASS[svc], "trading-path")
 
     def test_signal_watcher_services(self):
-        for svc in ("signal-source-discord", "discord-lotto-mirror", "flow-collector"):
+        for svc in ("signal-source-discord", "discord-chat-mirror", "flow-collector"):
             self.assertEqual(dg.SERVICE_CLASS[svc], "signal-watcher")
 
     def test_any_time_services(self):
         for svc in ("dashboard", "tenant-dashboard-bff", "api-gateway",
-                    "discord-chat-mirror", "discord-signals-mirror",
                     "darkpool-collector", "stc-intent-service"):
             self.assertEqual(dg.SERVICE_CLASS[svc], "any-time")
 
