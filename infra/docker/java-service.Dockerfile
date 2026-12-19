@@ -54,6 +54,7 @@ COPY services services
 # without it CondorDayActivitiesImpl fails closed at boot.
 COPY scripts/data/fomc-dates.txt scripts/data/fomc-dates.txt
 COPY scripts/data/econ-release-dates.txt scripts/data/econ-release-dates.txt
+COPY scripts/data/large-cap-tickers.txt scripts/data/large-cap-tickers.txt
 ARG SERVICE_MODULE
 RUN mvn -B -ntp -pl services/${SERVICE_MODULE} -am package \
         -DskipTests -Dspotless.check.skip=true

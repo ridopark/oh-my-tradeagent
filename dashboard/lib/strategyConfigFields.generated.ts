@@ -118,9 +118,24 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     description: "Per-tenant strategy on/off toggle (operator requirement). When false the strategy is loaded but admits no new entries. Absent/null treated as true, so existing tenants are unaffected.",
   },
   {
+    field: "entry_large_cap_only",
+    kind: "boolean",
+    description: "Watchlist-trigger entry: when true, only tickers on the packaged large-company list (scripts/data/large-cap-tickers.txt: companies worth roughly $50 billion or more, plus broad index funds) are traded. The list is HAND-KEPT; a ticker missing from it is rejected with reason=entry_filter, detail=not_large_cap, no order (outcome=entry_filter). Opt-in: null/absent/false trades every ticker.",
+  },
+  {
     field: "entry_max_spread_pct",
     kind: "number",
     description: "Watchlist-trigger entry veto: skip the entry when the option's quoted spread, (ask - bid) / ask, is above this fraction (0.10 = 10%). A quote with no bid or no ask also skips. WatchlistTriggerWorkflowImpl.fire rejects with reason=entry_veto and the leg completes with NO order (outcome=entry_veto). Opt-in: null/absent disables the check.",
+  },
+  {
+    field: "entry_min_avg_dollar_volume",
+    kind: "number",
+    description: "Watchlist-trigger entry: minimum average daily dollar volume of the STOCK, in dollars, over its last 20 completed sessions (today excluded). Below it the trigger is rejected with reason=entry_filter, detail=stock_volume_below_min; if the figure cannot be read, detail=stock_volume_unavailable. Either way no order (outcome=entry_filter). Opt-in: null/absent = no check. Example: 1000000000 = $1 billion a day.",
+  },
+  {
+    field: "entry_min_option_volume",
+    kind: "number",
+    description: "Watchlist-trigger entry: minimum number of contracts of the chosen option traded so far today at the moment the level is crossed. Below it the trigger is rejected with reason=entry_filter, detail=option_volume_below_min; if the figure cannot be read, detail=option_volume_unavailable. Either way no order (outcome=entry_filter). Opt-in: null/absent = no check.",
   },
   {
     field: "entry_min_premium",

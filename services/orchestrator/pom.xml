@@ -141,6 +141,7 @@
         <includes>
           <include>fomc-dates.txt</include>
           <include>econ-release-dates.txt</include>
+          <include>large-cap-tickers.txt</include>
         </includes>
       </resource>
     </resources>

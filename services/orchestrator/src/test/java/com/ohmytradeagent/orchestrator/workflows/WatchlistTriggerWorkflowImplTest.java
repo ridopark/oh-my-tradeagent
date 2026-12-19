@@ -35,10 +35,12 @@ import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.contract.SubscribeEquityResult;
 import com.ohmytradeagent.contract.WatchlistTriggerPayload;
 import com.ohmytradeagent.contract.activities.AccountSnapshotActivity;
+import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
 import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.ContractActivities;
+import com.ohmytradeagent.orchestrator.activities.EntryUniverseActivities;
 import com.ohmytradeagent.orchestrator.activities.EventDayActivities;
 import com.ohmytradeagent.orchestrator.activities.ExecActivities;
 import com.ohmytradeagent.orchestrator.activities.GetOptionQuoteActivity;
@@ -88,6 +90,8 @@ class WatchlistTriggerWorkflowImplTest {
   private AuditActivities audit;
   private MarketCalendarActivities calendar;
   private EventDayActivities eventDay;
+  private EntryUniverseActivities entryUniverse;
+  private EntryLiquidityActivity entryLiquidity;
   private RiskActivities risk;
   private ContractActivities contract;
   private TriggerFireDecider fireDecider;
@@ -112,6 +116,8 @@ class WatchlistTriggerWorkflowImplTest {
     audit = Mockito.mock(AuditActivities.class);
     calendar = Mockito.mock(MarketCalendarActivities.class);
     eventDay = Mockito.mock(EventDayActivities.class);
+    entryUniverse = Mockito.mock(EntryUniverseActivities.class);
+    entryLiquidity = Mockito.mock(EntryLiquidityActivity.class);
     risk = Mockito.mock(RiskActivities.class);
     contract = Mockito.mock(ContractActivities.class);
     fireDecider = Mockito.mock(TriggerFireDecider.class);
@@ -157,9 +163,9 @@ class WatchlistTriggerWorkflowImplTest {
     lenient().when(exec.placeOrder(any())).thenReturn(submittedResult());
 
     coreWorker.registerActivitiesImplementations(
-        audit, calendar, risk, contract, fireDecider, positionLookup, eventDay);
+        audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
     Worker mdWorker = env.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
-    mdWorker.registerActivitiesImplementations(subscribeEquity, optionQuote);
+    mdWorker.registerActivitiesImplementations(subscribeEquity, optionQuote, entryLiquidity);
     Worker brokerWorker = env.newWorker(BROKER_QUEUE);
     brokerWorker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
 
@@ -581,6 +587,98 @@ class WatchlistTriggerWorkflowImplTest {
     assertThat(rejected.getSubject()).containsEntry("cutoff_et", "15:30");
   }
 
+  private String runCross(String id, StrategyConfig c) throws Exception {
+    WatchlistTriggerWorkflow wf = newStub(id);
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), c));
+    wf.equityTick(tick(new BigDecimal("760.80"), false));
+    wf.equityTick(tick(new BigDecimal("761.40"), false));
+    return WorkflowStub.fromTyped(wf).getResult(String.class);
+  }
+
+  private void assertEntryFilterRejected(String result, String detail) throws Exception {
+    assertThat(result).endsWith(":entry_filter");
+    verify(exec, never()).placeOrder(any());
+    AuditEvent rejected = captureKind("TriggerFireRejected");
+    assertThat(rejected.getSubject()).containsEntry("reason", "entry_filter");
+    assertThat(rejected.getSubject()).containsEntry("detail", detail);
+  }
+
+  // entry_large_cap_only: a ticker that is not on the list is rejected with no order.
+  @Test
+  void largeCapOnly_tickerNotOnList_rejects_noOrder() throws Exception {
+    when(entryUniverse.isLargeCap(any())).thenReturn(false);
+    StrategyConfig c = config();
+    c.setEntryLargeCapOnly(true);
+    assertEntryFilterRejected(runCross("wl-cap-small", c), "not_large_cap");
+  }
+
+  // entry_min_avg_dollar_volume: below the minimum, and an unreadable figure, both reject.
+  @Test
+  void minStockVolume_belowMinimum_rejects_noOrder() throws Exception {
+    when(entryLiquidity.avgDailyDollarVolume(any())).thenReturn(4.0e8);
+    StrategyConfig c = config();
+    c.setEntryMinAvgDollarVolume(new BigDecimal("1000000000"));
+    assertEntryFilterRejected(runCross("wl-adv-low", c), "stock_volume_below_min");
+  }
+
+  @Test
+  void minStockVolume_noAnswer_rejects_noOrder() throws Exception {
+    when(entryLiquidity.avgDailyDollarVolume(any())).thenReturn(null);
+    StrategyConfig c = config();
+    c.setEntryMinAvgDollarVolume(new BigDecimal("1000000000"));
+    assertEntryFilterRejected(runCross("wl-adv-null", c), "stock_volume_unavailable");
+  }
+
+  @Test
+  void minStockVolume_readFails_rejects_noOrder() throws Exception {
+    when(entryLiquidity.avgDailyDollarVolume(any())).thenThrow(new IllegalStateException("down"));
+    StrategyConfig c = config();
+    c.setEntryMinAvgDollarVolume(new BigDecimal("1000000000"));
+    assertEntryFilterRejected(runCross("wl-adv-fail", c), "stock_volume_unavailable");
+  }
+
+  // entry_min_option_volume: too few contracts traded today rejects.
+  @Test
+  void minOptionVolume_belowMinimum_rejects_noOrder() throws Exception {
+    when(entryLiquidity.optionDayVolume(any())).thenReturn(120L);
+    StrategyConfig c = config();
+    c.setEntryMinOptionVolume(500L);
+    assertEntryFilterRejected(runCross("wl-optvol-low", c), "option_volume_below_min");
+  }
+
+  // All three set and passing: the order is placed. With none set, no filter activity is called.
+  @Test
+  void sizeAndVolumeFilters_allPass_placesOrder_andUnsetCallsNothing() throws Exception {
+    when(entryUniverse.isLargeCap(any())).thenReturn(true);
+    when(entryLiquidity.avgDailyDollarVolume(any())).thenReturn(3.0e10);
+    when(entryLiquidity.optionDayVolume(any())).thenReturn(500L);
+    StrategyConfig c = config();
+    c.setEntryLargeCapOnly(true);
+    c.setEntryMinAvgDollarVolume(new BigDecimal("1000000000"));
+    c.setEntryMinOptionVolume(500L);
+    WatchlistTriggerWorkflow wf = newStub("wl-filters-pass");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), c));
+    wf.equityTick(tick(new BigDecimal("760.80"), false));
+    wf.equityTick(tick(new BigDecimal("761.40"), false));
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    verify(entryUniverse, times(1)).isLargeCap(any());
+    verify(entryLiquidity, times(1)).avgDailyDollarVolume(any());
+    verify(entryLiquidity, times(1)).optionDayVolume(any());
+
+    WatchlistTriggerWorkflow off = newStub("wl-filters-unset");
+    WorkflowStub.fromTyped(off).start(input(breakoutAbovePayload(), config()));
+    off.equityTick(tick(new BigDecimal("760.80"), false));
+    off.equityTick(tick(new BigDecimal("761.40"), false));
+    waitForPlaceOrderCount(2);
+    off.onFill(fill(5L, new BigDecimal("3.15")));
+    assertThat(WorkflowStub.fromTyped(off).getResult(String.class)).endsWith(":fired");
+    verify(entryUniverse, times(1)).isLargeCap(any());
+    verify(entryLiquidity, times(1)).avgDailyDollarVolume(any());
+    verify(entryLiquidity, times(1)).optionDayVolume(any());
+  }
+
   // skip_event_days on a scheduled event day: the cross is rejected (reason=event_day) with NO
   // order.
   @Test
@@ -841,7 +939,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerWorkflowImplementationTypes(
           WatchlistTriggerWorkflowImpl.class, RecordingPositionWorkflowImpl.class);
       core.registerActivitiesImplementations(
-          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay);
+          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
       md.registerActivitiesImplementations(subscribeEquity, optionQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
@@ -1086,7 +1184,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerWorkflowImplementationTypes(
           WatchlistTriggerWorkflowImpl.class, RecordingPositionWorkflowImpl.class);
       core.registerActivitiesImplementations(
-          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay);
+          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
       md.registerActivitiesImplementations(subscribeEquity, optionQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
@@ -1212,7 +1310,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerWorkflowImplementationTypes(
           WatchlistTriggerWorkflowImpl.class, RecordingPositionWorkflowImpl.class);
       core.registerActivitiesImplementations(
-          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay);
+          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
       md.registerActivitiesImplementations(subscribeEquity, optionQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
@@ -1540,7 +1638,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerWorkflowImplementationTypes(
           WatchlistTriggerWorkflowImpl.class, RecordingPositionWorkflowImpl.class);
       core.registerActivitiesImplementations(
-          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay);
+          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
       md.registerActivitiesImplementations(subscribeEquity, optionQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);

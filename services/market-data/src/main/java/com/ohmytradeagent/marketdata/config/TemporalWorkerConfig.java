@@ -1,6 +1,7 @@
 package com.ohmytradeagent.marketdata.config;
 
 import com.ohmytradeagent.contract.activities.CondorMarketActivity;
+import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
 import com.ohmytradeagent.contract.activities.GetOptionQuoteActivity;
 import com.ohmytradeagent.contract.activities.SubscribeEquityActivity;
 import com.ohmytradeagent.contract.activities.SubscribePremiumActivity;
@@ -113,13 +114,15 @@ public class TemporalWorkerConfig {
       SubscribePremiumActivity subscribePremiumActivity,
       GetOptionQuoteActivity getOptionQuoteActivity,
       SubscribeEquityActivity subscribeEquityActivity,
-      CondorMarketActivity condorMarketActivity) {
+      CondorMarketActivity condorMarketActivity,
+      EntryLiquidityActivity entryLiquidityActivity) {
     Worker worker = factory.newWorker(taskQueue);
     worker.registerActivitiesImplementations(
         subscribePremiumActivity,
         getOptionQuoteActivity,
         subscribeEquityActivity,
-        condorMarketActivity);
+        condorMarketActivity,
+        entryLiquidityActivity);
     return worker;
   }
 }

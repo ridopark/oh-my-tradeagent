@@ -12,7 +12,7 @@ Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, secti
 
 | Account | State |
 |---|---|
-| `staging_paper` (paper) | On since 2026-12-19, settings version 8. First trading day under this rule: 2026-12-21. |
+| `staging_paper` (paper) | On since 2026-12-19, settings version 9. First trading day under this rule: 2026-12-21. |
 | `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
 
 What `staging_paper` holds, beyond the table in the next section:
@@ -22,9 +22,10 @@ What `staging_paper` holds, beyond the table in the next section:
 - **Caps, loosened so the rule is not clipped:** `max_positions` 8, `max_contracts` 200,
   `notional_cap_pct_of_capital_base` 0.35. With 8 positions at 4%, about a third of the account can be in options at once.
 - **Account daily loss cap:** 20%, unchanged.
-- **`skip_event_days` is not set yet.** The first image built with the event calendar left out one of its two files
-  (fixed in #1115). The setting goes on only after the running image is confirmed to contain both. The first event day
-  ahead is 2027-01-08.
+- **`skip_event_days` is on** (settings version 9, set after the running image was confirmed to contain both
+  calendar files; an earlier image lacked one, fixed in #1115). The first event day ahead is 2027-01-08.
+- **The size and volume filters are not set yet.** They go on after their code is deployed and the running image
+  is confirmed to contain the large-company list.
 
 Engine changes: #1112 (target-then-trail and the veto), #1113 (event days), #1115 (image fix). The previous settings
 are backed up on the homelab at `~/config-backups/staging_paper-watchlist-trigger-v1-v7-2026-12-19.json`.
@@ -77,6 +78,9 @@ settings, ranges from resampling days:
 | `entry_max_spread_pct` | 0.10 | Skip if the spread is over 10% of the ask |
 | `entry_min_premium` | 0.20 | Skip if the ask is under $0.20 |
 | `skip_event_days` | true | No entries on Fed decision, inflation-report and jobs-report days |
+| `entry_large_cap_only` | true | Only tickers on the hand-kept large-company list (about $50 billion and up, plus index funds) |
+| `entry_min_avg_dollar_volume` | 1000000000 | Skip stocks that trade under $1 billion a day (20-session average) |
+| `entry_min_option_volume` | 500 | Skip a contract that has traded fewer than 500 times today |
 | `capital_weight` | 0.04 | 4% of account cash per trade |
 
 The backtest took every trigger. A tenant's `max_positions`, `max_contracts` and
@@ -104,6 +108,42 @@ ends at $566,455 (largest fall −37.3%) without event days, against $306,515 (�
 
 This was found by looking at these same trades after several other cuts, and rests on 31 days. It is a lead that the
 days after 2026-12-19 will confirm or not; it is not a tested result.
+
+## Size and volume filters (added 2026-12-19)
+
+Three more entry filters, each its own setting and each off unless set. A trigger that fails one is recorded as
+`TriggerFireRejected` with `reason=entry_filter` and a `detail` naming the filter; no order is placed.
+
+| Filter | How the engine checks it | If it cannot be checked |
+|---|---|---|
+| Company worth about $50 billion or more | The ticker is on `scripts/data/large-cap-tickers.txt`. The list is hand-kept, written from memory with no market-cap data; index funds are on it. | A ticker not on the list is skipped (`not_large_cap`). New names must be added to the file. |
+| Stock trades $1 billion a day or more | Average of volume times volume-weighted price over the last 20 completed daily bars. | Skipped (`stock_volume_unavailable`). |
+| Option traded 500 or more contracts today | The contract's volume so far today, from its snapshot, when the level is crossed. | Skipped (`option_volume_unavailable`). |
+
+Measured on the same trades (current exit, veto on, event days skipped; 2 January to 18 December 2026):
+
+| | Veto and event days | Plus these three |
+|---|---|---|
+| Trades | 836 | 646 |
+| Average per trade | +6.5% (+0.9 to +12.4) | +9.0% (+2.4 to +15.7) |
+| $100,000 at 4% | $566,455, largest fall −37.3% | $701,636, largest fall −32.7% |
+
+**Is this curve-fitting?** Checks run on 2026-12-19 (`code/overfit_check.py` in the research folder):
+
+- Split at 26 June, each filter's gap (kept minus dropped) is positive in both halves: event days +23.5 / +12.4,
+  company size +6.8 / +20.5, stock volume +26.1 / +17.7, option volume +3.6 / +9.8. The same holds for odd and even months.
+- Random ticker lists dropping as many trades as the company-size list beat it 3.3% of the time. Several filters
+  were tried, so that is not strong on its own.
+- The $1 billion cut-off was also the best one on the first half alone and held on the second (+15.5). The 500-contract
+  cut-off was not the best on either half (2,000 was).
+- The halves are small: the company-size and stock-volume filters drop 7 to 25 trades in each.
+- Differences from the backtest: it let trades with no data pass, the engine skips them; the backtest summed
+  one-minute bars including pre-market, the engine uses daily bars; option volume could be checked for January to
+  October only.
+
+Read: the direction of each filter is steady across the year, so they are not pure noise. The size of the effect and
+the dollar figures are not reliable, because the exit, the event skip and these cut-offs were all chosen on this one
+year. Days after 2026-12-19 are the test.
 
 ## The settings chosen on 2026-12-19, and how they did
 
@@ -470,7 +510,8 @@ State on 2026-12-19:
 | Sizing against the caps | Done for paper: 4% of cash, caps loosened (see "Where it is running"). |
 | Engine: target with no partial sale, 25% trail on the whole position, no time stop | Done, #1112. |
 | Spread and minimum-premium check at entry | Done, #1112. |
-| Event-day skip | Built (#1113, #1115). Not yet set on any account. |
+| Event-day skip | Done: built (#1113, #1115) and set on `staging_paper`. |
+| Size and volume filters | Built. Not yet set on any account. |
 | Forward test `watchlist-forward-v1` | Ended by the operator on 2026-12-19. |
 | A cap on trades per day or total open exposure | Open. Today only the general caps apply. |
 | Log the gate's two signals for every trigger | Open, not built. |

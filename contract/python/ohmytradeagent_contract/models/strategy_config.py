@@ -281,6 +281,18 @@ class StrategyConfig(BaseModel):
     """
     Watchlist-trigger exit: if neither the take-profit nor the hard stop has triggered within this many seconds of the first fill, PositionWorkflow flattens the position (reason=time_stop) so a stalled breakout does not bleed theta into the -1R stop. Carried into PositionWorkflowInput.no_progress_time_stop_secs. Opt-in: null/absent disables the time stop. getVersion-gated.
     """
+    entry_large_cap_only: bool | None = None
+    """
+    Watchlist-trigger entry: when true, only tickers on the packaged large-company list (scripts/data/large-cap-tickers.txt: companies worth roughly $50 billion or more, plus broad index funds) are traded. The list is HAND-KEPT; a ticker missing from it is rejected with reason=entry_filter, detail=not_large_cap, no order (outcome=entry_filter). Opt-in: null/absent/false trades every ticker.
+    """
+    entry_min_avg_dollar_volume: Annotated[Decimal | None, Field(gt=0.0)] = None
+    """
+    Watchlist-trigger entry: minimum average daily dollar volume of the STOCK, in dollars, over its last 20 completed sessions (today excluded). Below it the trigger is rejected with reason=entry_filter, detail=stock_volume_below_min; if the figure cannot be read, detail=stock_volume_unavailable. Either way no order (outcome=entry_filter). Opt-in: null/absent = no check. Example: 1000000000 = $1 billion a day.
+    """
+    entry_min_option_volume: Annotated[int | None, Field(ge=1)] = None
+    """
+    Watchlist-trigger entry: minimum number of contracts of the chosen option traded so far today at the moment the level is crossed. Below it the trigger is rejected with reason=entry_filter, detail=option_volume_below_min; if the figure cannot be read, detail=option_volume_unavailable. Either way no order (outcome=entry_filter). Opt-in: null/absent = no check.
+    """
     skip_event_days: bool | None = None
     """
     Watchlist-trigger entry: when true, no entry is taken on a scheduled event day — a Fed decision day, the monthly inflation report (CPI) or the monthly jobs report. WatchlistTriggerWorkflowImpl.fire rejects with reason=event_day (detail = fomc | cpi | jobs) and the leg completes with NO order (outcome=event_day_skip). The calendars are packaged files (scripts/data/fomc-dates.txt, scripts/data/econ-release-dates.txt); a date past what they cover is also skipped, with detail=event_calendar_expired, so an out-of-date calendar is visible. Opt-in: null/absent/false trades every day.
