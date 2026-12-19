@@ -57,7 +57,7 @@ public class OperatorStrategyEnableController {
 
   private static final Logger log = LoggerFactory.getLogger(OperatorStrategyEnableController.class);
   private static final String TASK_QUEUE = "orchestrator-core";
-  private static final String ACTOR = "api-gateway:/admin/strategies/enable";
+  private static final String ACTOR = "api-gateway:/admin/strategies/";
   // Server-side run-timeout — same discipline as StrategyConfigController: a stub call cannot pin
   // the request thread if orchestrator-core has no live poller / the workflow wedges (→ 503).
   private static final Duration WORKFLOW_RUN_TIMEOUT = Duration.ofSeconds(30);
@@ -124,6 +124,42 @@ public class OperatorStrategyEnableController {
       return mismatch.toResponse();
     }
     config.setEnabled(true);
+    return submit(tenant, strategy, stored, operator, body, "enable");
+  }
+
+  /**
+   * {@code POST /admin/tenants/{tenant}/strategies/{strategy}/disable} flips {@code enabled →
+   * false}: the strategy takes no new entries; open positions keep running to their own exits (this
+   * is NOT the kill switch and flattens nothing). No arm-guard — turning a strategy off needs no
+   * verified account — and it shares the enable route's flag, bearer gate and operator allowlist.
+   */
+  @PostMapping("/{tenant}/strategies/{strategy}/disable")
+  public ResponseEntity<Map<String, Object>> disable(
+      HttpServletRequest req,
+      @PathVariable("tenant") String tenant,
+      @PathVariable("strategy") String strategy,
+      @RequestBody(required = false) StrategyEnableRequest body) {
+
+    String operator = ctx.requireAllowlistedOperator(req);
+
+    Optional<StrategyConfigReader.Stored> storedOpt = reader.read(tenant, strategy);
+    if (storedOpt.isEmpty()) {
+      return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("status", "NOT_FOUND"));
+    }
+    StrategyConfigReader.Stored stored = storedOpt.get();
+    stored.config().setEnabled(false);
+    return submit(tenant, strategy, stored, operator, body, "disable");
+  }
+
+  /** CAS the (already mutated) stored config through the existing update workflow. */
+  private ResponseEntity<Map<String, Object>> submit(
+      String tenant,
+      String strategy,
+      StrategyConfigReader.Stored stored,
+      String operator,
+      StrategyEnableRequest body,
+      String verb) {
+    StrategyConfig config = stored.config();
 
     String correlationId =
         (body != null && body.correlationId() != null && !body.correlationId().isBlank())
@@ -136,7 +172,7 @@ public class OperatorStrategyEnableController {
     request.setStrategyId(strategy);
     request.setConfig(config);
     request.setExpectedVersion(stored.version());
-    request.setActor(ACTOR + ":" + operator);
+    request.setActor(ACTOR + verb + ":" + operator);
     request.setCorrelationId(correlationId);
 
     WorkflowOptions opts =
@@ -156,7 +192,8 @@ public class OperatorStrategyEnableController {
       result = stub.update(request);
     } catch (WorkflowException e) {
       log.warn(
-          "operator enable workflow failed tenant={} strategy={} cause={}",
+          "operator {} workflow failed tenant={} strategy={} cause={}",
+          verb,
           tenant,
           strategy,
           e.getClass().getName());

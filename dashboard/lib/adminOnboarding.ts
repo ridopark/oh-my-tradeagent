@@ -218,3 +218,34 @@ export async function postOperatorBrokerCredential(
     return { ok: false, status: 0 };
   }
 }
+
+// Turn a strategy OFF = flip enabled=false via the operator disable route
+// (POST /admin/tenants/{tenant}/strategies/{strategy}/disable). Same operator-scoped auth as
+// enableStrategy. This is the gentle switch: no new entries, open positions run to their own exits.
+// It is NOT the kill switch and flattens nothing.
+export async function disableStrategy(
+  tenant: string,
+  strategy: string,
+): Promise<{ ok: boolean; status: number }> {
+  const session = await auth();
+  if (!session?.isOperator || !session.operatorId) {
+    return { ok: false, status: 0 };
+  }
+  const path = `/admin/tenants/${encodeURIComponent(tenant)}/strategies/${encodeURIComponent(strategy)}/disable`;
+  try {
+    const res = await fetch(`${API_GATEWAY_BASE_URL}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${API_GATEWAY_TOKEN}`,
+        "X-Operator-Id": session.operatorId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ correlation_id: crypto.randomUUID() }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(API_GATEWAY_TIMEOUT_MS),
+    });
+    return { ok: res.ok, status: res.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}

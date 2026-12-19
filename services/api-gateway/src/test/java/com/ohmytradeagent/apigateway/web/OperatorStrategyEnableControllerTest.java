@@ -101,6 +101,53 @@ class OperatorStrategyEnableControllerTest {
     return r;
   }
 
+  private void stubStoredEnabled() {
+    StrategyConfig stored = new StrategyConfig();
+    stored.setEnabled(true);
+    stored.setBrokerTarget(StrategyConfig.BrokerTarget.ALPACA_PAPER);
+    stored.setBrokerAccountId("380083820");
+    when(reader.read(TENANT, STRATEGY))
+        .thenReturn(Optional.of(new StrategyConfigReader.Stored(stored, 3L)));
+  }
+
+  // Disable flips enabled=false through the same CAS workflow, and never consults the arm-guard.
+  @Test
+  void disable_startsUpdateWorkflow_withEnabledFalse_andNoArmGuard() {
+    stubStoredEnabled();
+    when(stub.update(any(StrategyConfigUpdateRequest.class)))
+        .thenReturn(resultOf(StrategyConfigUpdateResult.Outcome.UPDATED, 4L));
+
+    var resp = controller.disable(reqWithOperator(OPERATOR), TENANT, STRATEGY, null);
+
+    assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(resp.getBody()).containsEntry("status", "UPDATED").containsEntry("new_version", 4L);
+    ArgumentCaptor<StrategyConfigUpdateRequest> captor =
+        ArgumentCaptor.forClass(StrategyConfigUpdateRequest.class);
+    verify(stub).update(captor.capture());
+    StrategyConfigUpdateRequest req = captor.getValue();
+    assertThat(req.getConfig().getEnabled()).isFalse();
+    assertThat(req.getConfig().getBrokerAccountId()).isEqualTo("380083820");
+    assertThat(req.getExpectedVersion()).isEqualTo(3L);
+    assertThat(req.getActor()).contains("disable").contains(OPERATOR);
+    verify(guard, never()).evaluate(any(), any());
+  }
+
+  @Test
+  void disable_noStoredRow_404_andNonAllowlistedOperator_403_neverStartWorkflow() {
+    when(reader.read(TENANT, STRATEGY)).thenReturn(Optional.empty());
+    assertThat(
+            controller.disable(reqWithOperator(OPERATOR), TENANT, STRATEGY, null).getStatusCode())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+
+    stubStoredEnabled();
+    assertThatThrownBy(
+            () ->
+                controllerWithAllowlist("someone-else@example.com")
+                    .disable(reqWithOperator(OPERATOR), TENANT, STRATEGY, null))
+        .isInstanceOf(TenantContext.UnauthorizedOperatorException.class);
+    verify(stub, never()).update(any());
+  }
+
   @Test
   void verifiedAccount_startsUpdateWorkflow_withEnabledTrue_andExpectedVersion() {
     stubStoredDisabled();

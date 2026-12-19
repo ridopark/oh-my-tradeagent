@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { Nav } from "@/components/Nav";
 import { ActivateButton } from "@/components/ActivateButton";
+import { StrategyOnOffButton } from "@/components/StrategyOnOffButton";
 import { DeleteTenantButton } from "@/components/DeleteTenantButton";
 import { RetryCleanupButton } from "@/components/RetryCleanupButton";
 import { InviteUserButton } from "@/components/InviteUserButton";
@@ -17,6 +18,7 @@ import {
 import { getTenantEmails, type TenantEmails } from "@/lib/db";
 import { mergeResidualTenants, type TenantGroup } from "@/lib/adminTenants";
 import { postActivation } from "@/lib/adminActivation";
+import { enableStrategy, disableStrategy } from "@/lib/adminOnboarding";
 import { postTenantDelete } from "@/lib/adminTenantDelete";
 import { postTenantResidualCleanup } from "@/lib/adminTenantResidualCleanup";
 import { EMAIL_RE, ID_RE } from "@/lib/validation";
@@ -28,6 +30,11 @@ export const dynamic = "force-dynamic";
 // activation route is itself dark (404s) until operator.activation.enabled is on, so even with this
 // true the action degrades gracefully. Activation arms REAL money — keep it off until Phase E.
 const ACTIVATION_ENABLED = process.env.OPERATOR_ACTIVATION_ENABLED === "true";
+
+// Enable / Disable buttons on PAPER strategy rows (the `enabled` setting, not the kill switch). Same
+// flag the onboard wizard's arm step uses; the gateway routes 404 without their own copy of it.
+const STRATEGY_ENABLE_ENABLED =
+  process.env.OPERATOR_STRATEGY_ENABLE_ENABLED === "true";
 
 // Dark-by-default: the per-tenant "Delete" affordance is only rendered when this flag is explicitly
 // "true" (and only for a NOT-live, all-dark tenant). Unset/anything-else => no delete affordance at
@@ -125,6 +132,8 @@ export default async function AdminTenantsPage({
     banner = { tone: "ok", msg: "Residual data cleaned." };
   } else if (searchParams.done === "invited") {
     banner = { tone: "ok", msg: "Invite created." };
+  } else if (searchParams.done === "enabled" || searchParams.done === "disabled") {
+    banner = { tone: "ok", msg: `Strategy ${searchParams.done}.` };
   } else if (searchParams.done) {
     banner = { tone: "ok", msg: `Live ${searchParams.done}.` };
   } else if (searchParams.error) {
@@ -174,6 +183,32 @@ export default async function AdminTenantsPage({
     redirect(
       result.ok
         ? `/admin/tenants?done=${intent === "activate" ? "activated" : "deactivated"}`
+        : `/admin/tenants?error=${result.status}`,
+    );
+  }
+
+  // Server action for a PAPER row's Enable / Disable: re-verify operator, flip the strategy's
+  // `enabled` setting through the operator routes, redirect with a coarse result.
+  async function strategyOnOffAction(formData: FormData) {
+    "use server";
+    const s = await auth();
+    if (!s?.isOperator) {
+      redirect("/admin/tenants?error=403");
+    }
+    const tenantId = String(formData.get("tenant_id") ?? "");
+    const strategyId = String(formData.get("strategy_id") ?? "");
+    const intent = String(formData.get("intent") ?? "");
+    if (intent !== "enable" && intent !== "disable") {
+      redirect("/admin/tenants?error=400");
+    }
+    const result =
+      intent === "enable"
+        ? await enableStrategy(tenantId, strategyId)
+        : await disableStrategy(tenantId, strategyId);
+    revalidatePath("/admin/tenants");
+    redirect(
+      result.ok
+        ? `/admin/tenants?done=${intent === "enable" ? "enabled" : "disabled"}`
         : `/admin/tenants?error=${result.status}`,
     );
   }
@@ -564,6 +599,17 @@ export default async function AdminTenantsPage({
                                       writeEnabled={ACTIVATION_ENABLED}
                                     />
                                   )}
+                                </div>
+                              )}
+                              {item.mode !== "live" && (
+                                <div className="flex justify-end gap-2">
+                                  <StrategyOnOffButton
+                                    tenantId={item.tenant_id}
+                                    strategyId={item.strategy_id}
+                                    intent={item.enabled === false ? "enable" : "disable"}
+                                    action={strategyOnOffAction}
+                                    writeEnabled={STRATEGY_ENABLE_ENABLED}
+                                  />
                                 </div>
                               )}
                             </td>
