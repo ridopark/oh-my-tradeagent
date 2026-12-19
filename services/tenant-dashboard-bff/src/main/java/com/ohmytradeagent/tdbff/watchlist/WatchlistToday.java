@@ -2,6 +2,7 @@ package com.ohmytradeagent.tdbff.watchlist;
 
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.EquityBar;
+import com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.DatedIdeas;
 import com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
@@ -45,8 +46,12 @@ public class WatchlistToday {
   public record IdeaView(
       Idea idea, String status, Instant crossedAt, BigDecimal last, BigDecimal distancePct) {}
 
-  /** {@code ideas} is null when nothing was posted for {@code etDate}. */
-  public record Today(LocalDate etDate, List<IdeaView> ideas) {}
+  /**
+   * {@code ideas} is null when nothing was posted for {@code etDate}. Then {@code previous} is the
+   * most recent earlier list, for display only (null when there is none): its ideas are NOT today's
+   * and carry no crossing status.
+   */
+  public record Today(LocalDate etDate, List<IdeaView> ideas, DatedIdeas previous) {}
 
   private record CachedBars(Instant readAt, List<EquityBar> bars) {}
 
@@ -79,7 +84,7 @@ public class WatchlistToday {
     LocalDate etDate = now.toLocalDate();
     List<Idea> ideas = reader.ideasFor(etDate);
     if (ideas == null) {
-      return new Today(etDate, null);
+      return new Today(etDate, null, reader.latestBefore(etDate));
     }
 
     Map<String, CompletableFuture<List<EquityBar>>> barsByTicker = new LinkedHashMap<>();
@@ -93,7 +98,7 @@ public class WatchlistToday {
       List<EquityBar> bars = barsByTicker.get(idea.ticker()).join();
       out.add(view(idea, bars));
     }
-    return new Today(etDate, out);
+    return new Today(etDate, out, null);
   }
 
   static IdeaView view(Idea idea, List<EquityBar> bars) {
