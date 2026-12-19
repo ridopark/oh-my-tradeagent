@@ -105,10 +105,26 @@ class AlpacaMarketDataTest {
   }
 
   @Test
-  void optionDayVolume_readsDailyBarVolume_withCompactSymbol() throws Exception {
-    server.enqueue(json("{\"snapshots\":{\"NVDA260516C00140000\":{\"dailyBar\":{\"v\":742}}}}"));
+  void optionDayVolume_readsTodaysDailyBar_withCompactSymbol() throws Exception {
+    String today = java.time.LocalDate.now(java.time.ZoneId.of("America/New_York")) + "T05:00:00Z";
+    server.enqueue(
+        json(
+            "{\"snapshots\":{\"NVDA260516C00140000\":{\"dailyBar\":{\"v\":742,\"t\":\""
+                + today
+                + "\"}}}}"));
     assertThat(provider.optionDayVolume("NVDA  260516C00140000")).contains(742L);
     assertThat(server.takeRequest().getPath()).contains("NVDA260516C00140000");
+  }
+
+  // Before the first trade of the day the snapshot still holds yesterday's bar: that is zero today.
+  @Test
+  void dayVolume_barFromAnEarlierSession_countsAsZeroToday() throws Exception {
+    java.time.LocalDate today = java.time.LocalDate.parse("2026-12-21");
+    JsonNode stale = mapper.readTree("{\"v\":9000,\"t\":\"2026-12-18T05:00:00Z\"}");
+    JsonNode fresh = mapper.readTree("{\"v\":9000,\"t\":\"2026-12-21T05:00:00Z\"}");
+    assertThat(AlpacaMarketData.dayVolume(stale, today)).contains(0L);
+    assertThat(AlpacaMarketData.dayVolume(fresh, today)).contains(9000L);
+    assertThat(AlpacaMarketData.dayVolume(mapper.readTree("{\"v\":9000}"), today)).isEmpty();
   }
 
   @Test

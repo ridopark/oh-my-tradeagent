@@ -305,6 +305,20 @@ public class AlpacaMarketData implements MarketDataProvider {
     return Optional.of(last.stream().mapToDouble(Double::doubleValue).average().orElseThrow());
   }
 
+  /**
+   * The volume in a snapshot's daily bar, as of {@code today}. Until a contract's first trade of
+   * the day the snapshot still carries the PREVIOUS session's bar, which must count as zero traded
+   * today, not as yesterday's total. Empty when there is no usable bar.
+   */
+  static Optional<Long> dayVolume(JsonNode dailyBar, LocalDate today) {
+    JsonNode volume = dailyBar.path("v");
+    if (!volume.isNumber() || !dailyBar.path("t").isTextual()) {
+      return Optional.empty();
+    }
+    LocalDate barDay = Instant.parse(dailyBar.path("t").asText()).atZone(ET_ZONE).toLocalDate();
+    return Optional.of(barDay.equals(today) ? volume.longValue() : 0L);
+  }
+
   @Override
   public Optional<Long> optionDayVolume(String occSymbol) {
     String compact = occSymbol.replace(" ", "");
@@ -317,8 +331,8 @@ public class AlpacaMarketData implements MarketDataProvider {
       if (body == null) {
         return Optional.empty();
       }
-      JsonNode volume = body.path("snapshots").path(compact).path("dailyBar").path("v");
-      return volume.isNumber() ? Optional.of(volume.longValue()) : Optional.empty();
+      return dayVolume(
+          body.path("snapshots").path(compact).path("dailyBar"), LocalDate.now(ET_ZONE));
     } catch (RuntimeException e) {
       log.warn("Alpaca optionDayVolume failed for {}: {}", occSymbol, e.getMessage());
       return Optional.empty();
