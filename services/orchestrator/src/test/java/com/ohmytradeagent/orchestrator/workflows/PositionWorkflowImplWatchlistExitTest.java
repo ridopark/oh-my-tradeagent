@@ -220,6 +220,43 @@ class PositionWorkflowImplWatchlistExitTest {
   }
 
   /**
+   * tp_partial_fraction = 0 means "sell nothing at the target": reaching +tp_ratio*R places NO
+   * order, arms the chandelier on the WHOLE position (peak = the target bid), and the trail later
+   * sells all of it in one order.
+   */
+  @Test
+  void bidCrossesTarget_zeroPartialFraction_sellsNothingAndTrailsWholePosition() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    PositionWorkflow stub = newStub("pos-wl-target-nopartial");
+    PositionWorkflowInput in = exitInput(5);
+    in.setTpPartialFraction(BigDecimal.ZERO);
+    in.setTrailGivebackPct(new BigDecimal("0.10"));
+    WorkflowStub.fromTyped(stub).start(in);
+    confirmEntry(stub, 5L, new BigDecimal("2.00"));
+
+    // Bid hits the +2R target: nothing is sold, the trail arms at peak 3.00.
+    stub.chandelierTick(bidTick(new BigDecimal("3.00")));
+    waitForKind("ChandelierArmed");
+    verify(exec, times(0)).placeOrder(any());
+
+    // Whole position trails: peak 3.00, giveback 0.10 -> threshold 2.70.
+    stub.chandelierTick(bidTick(new BigDecimal("2.70")));
+    waitForPlaceOrderCount(1);
+    stub.onFill(fill("brk-trail-all", 5L, new BigDecimal("2.70")));
+
+    String result = WorkflowStub.fromTyped(stub).getResult(String.class);
+    assertThat(result).isEqualTo("pos-wl-target-nopartial");
+
+    AuditEvent targetFired = captureKind("WatchlistExitTargetFired");
+    assertThat(asLong(targetFired.getSubject().get("qty_to_close_intended"))).isEqualTo(0L);
+    captureKind("ChandelierTrailFired");
+    AuditEvent closed = captureKind("PositionClosed");
+    assertThat(asLong(closed.getSubject().get("remaining_qty"))).isEqualTo(0L);
+    verify(exec, times(1)).placeOrder(any());
+  }
+
+  /**
    * Regression: arming the runner trail on a target fire must NOT open a second premium
    * subscription. armWatchlistExit already subscribed the exit feed and processExitTick drives the
    * chandelier off that same feed; a second subscribe double-delivers every NBBO print and lets one

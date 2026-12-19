@@ -147,9 +147,9 @@ class PositionWorkflowInput(BaseModel):
     """
     Carried from StrategyConfig.sl_pct. Hard stop as a fraction of entry premium. R = sl_pct * entry_premium; the -1R stop triggers when the live bid falls to entry_premium * (1 - sl_pct) and routes a MARKETABLE flatten (reason=stop_loss). Opt-in: null/absent disables the premium TP/SL/trail exit (see tp_ratio). getVersion-gated.
     """
-    tp_partial_fraction: Annotated[float | None, Field(gt=0.0, le=1.0)] = None
+    tp_partial_fraction: Annotated[float | None, Field(ge=0.0, le=1.0)] = None
     """
-    Carried from StrategyConfig.tp_partial_fraction. Fraction of the remaining position closed when the +tp_ratio*R take-profit first triggers; the unclosed remainder moves its stop to breakeven (entry_premium) and arms the chandelier trail (trail_giveback_pct) on the runner. Optional/null treated as 0.5 in PositionWorkflowImpl when tp_ratio is set.
+    0 sells nothing at the target: the whole position stays on and goes on the trail. Carried from StrategyConfig.tp_partial_fraction. Fraction of the remaining position closed when the +tp_ratio*R take-profit first triggers; the unclosed remainder moves its stop to breakeven (entry_premium) and arms the chandelier trail (trail_giveback_pct) on the runner. Optional/null treated as 0.5 in PositionWorkflowImpl when tp_ratio is set.
     """
     trail_giveback_pct: Annotated[float | None, Field(gt=0.0, le=0.5)] = None
     """

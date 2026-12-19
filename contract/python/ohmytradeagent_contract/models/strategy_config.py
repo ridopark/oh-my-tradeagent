@@ -273,13 +273,21 @@ class StrategyConfig(BaseModel):
     """
     Watchlist-trigger exit: hard stop as a fraction of entry premium. R = sl_pct * entry_premium; the -1R stop triggers when the live bid falls to entry_premium * (1 - sl_pct) and routes a MARKETABLE flatten (reason=stop_loss). Carried into PositionWorkflowInput.sl_pct. Opt-in: null/absent disables the premium TP/SL/trail exit (see tp_ratio). getVersion-gated.
     """
-    tp_partial_fraction: Annotated[float | None, Field(gt=0.0, le=1.0)] = None
+    tp_partial_fraction: Annotated[float | None, Field(ge=0.0, le=1.0)] = None
     """
-    Watchlist-trigger exit: fraction of the remaining position closed when the +tp_ratio*R take-profit first triggers. The unclosed remainder moves its stop to breakeven (entry_premium) and arms the chandelier trail (trail_giveback_pct) on the runner. Carried into PositionWorkflowInput.tp_partial_fraction. Default 0.5 in PositionWorkflowImpl when null and tp_ratio is set.
+    0 sells nothing at the target: the whole position stays on and goes on the trail. Watchlist-trigger exit: fraction of the remaining position closed when the +tp_ratio*R take-profit first triggers. The unclosed remainder moves its stop to breakeven (entry_premium) and arms the chandelier trail (trail_giveback_pct) on the runner. Carried into PositionWorkflowInput.tp_partial_fraction. Default 0.5 in PositionWorkflowImpl when null and tp_ratio is set.
     """
     no_progress_time_stop_secs: Annotated[int | None, Field(ge=1)] = None
     """
     Watchlist-trigger exit: if neither the take-profit nor the hard stop has triggered within this many seconds of the first fill, PositionWorkflow flattens the position (reason=time_stop) so a stalled breakout does not bleed theta into the -1R stop. Carried into PositionWorkflowInput.no_progress_time_stop_secs. Opt-in: null/absent disables the time stop. getVersion-gated.
+    """
+    entry_max_spread_pct: Annotated[float | None, Field(gt=0.0, le=1.0)] = None
+    """
+    Watchlist-trigger entry veto: skip the entry when the option's quoted spread, (ask - bid) / ask, is above this fraction (0.10 = 10%). A quote with no bid or no ask also skips. WatchlistTriggerWorkflowImpl.fire rejects with reason=entry_veto and the leg completes with NO order (outcome=entry_veto). Opt-in: null/absent disables the check.
+    """
+    entry_min_premium: Annotated[Decimal | None, Field(gt=0.0)] = None
+    """
+    Watchlist-trigger entry veto: skip the entry when the option's ask is below this many dollars per contract premium (0.20 = $0.20). A quote with no ask also skips. Same rejection as entry_max_spread_pct (reason=entry_veto, outcome=entry_veto, NO order). Opt-in: null/absent disables the check.
     """
     no_entry_within_close_minutes: Annotated[int | None, Field(ge=0)] = None
     """

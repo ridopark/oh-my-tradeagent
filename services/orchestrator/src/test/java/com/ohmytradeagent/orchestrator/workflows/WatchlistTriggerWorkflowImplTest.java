@@ -578,6 +578,67 @@ class WatchlistTriggerWorkflowImplTest {
     assertThat(rejected.getSubject()).containsEntry("cutoff_et", "15:30");
   }
 
+  // Entry veto: the default test quote is bid 3.10 / ask 3.20 (spread 3.1% of the ask). A 2% spread
+  // limit rejects it (reason=entry_veto) with NO order.
+  @Test
+  void entryVeto_spreadAboveLimit_rejects_noOrder() throws Exception {
+    StrategyConfig c = config();
+    c.setEntryMaxSpreadPct(new BigDecimal("0.02"));
+    WatchlistTriggerWorkflow wf = newStub("wl-entry-veto-spread");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), c));
+
+    wf.equityTick(tick(new BigDecimal("760.80"), false));
+    wf.equityTick(tick(new BigDecimal("761.40"), false));
+
+    String result = WorkflowStub.fromTyped(wf).getResult(String.class);
+    assertThat(result).endsWith(":entry_veto");
+    verify(exec, never()).placeOrder(any());
+    AuditEvent rejected = captureKind("TriggerFireRejected");
+    assertThat(rejected.getSubject()).containsEntry("reason", "entry_veto");
+    assertThat(rejected.getSubject()).containsEntry("detail", "spread_too_wide");
+  }
+
+  // Entry veto: the same quote passes a 10% spread limit and a $0.20 minimum, so entry proceeds.
+  @Test
+  void entryVeto_quoteWithinLimits_placesOrder() throws Exception {
+    StrategyConfig c = config();
+    c.setEntryMaxSpreadPct(new BigDecimal("0.10"));
+    c.setEntryMinPremium(new BigDecimal("0.20"));
+    WatchlistTriggerWorkflow wf = newStub("wl-entry-veto-pass");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), c));
+
+    wf.equityTick(tick(new BigDecimal("760.80"), false));
+    wf.equityTick(tick(new BigDecimal("761.40"), false));
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+  }
+
+  @Test
+  void entryVeto_rules() {
+    StrategyConfig c = config();
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote("0.10", "0.15"))).isNull();
+    c.setEntryMinPremium(new BigDecimal("0.20"));
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote("0.10", "0.15")))
+        .isEqualTo("premium_below_min");
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote("0.19", "0.20"))).isNull();
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote("1.00", null))).isEqualTo("no_ask");
+    c.setEntryMaxSpreadPct(new BigDecimal("0.10"));
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote("0.90", "1.00"))).isNull();
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote("0.89", "1.00")))
+        .isEqualTo("spread_too_wide");
+    assertThat(WatchlistTriggerWorkflowImpl.entryVeto(c, quote(null, "1.00"))).isEqualTo("no_bid");
+  }
+
+  private static OptionQuoteResult quote(String bid, String ask) {
+    OptionQuoteResult r = new OptionQuoteResult();
+    r.setStatus(OptionQuoteResult.Status.OK);
+    r.setBid(bid == null ? null : new BigDecimal(bid));
+    r.setAsk(ask == null ? null : new BigDecimal(ask));
+    return r;
+  }
+
   // Phase 1: cutoff configured but the calendar reports plenty of time before the close (toClose
   // minutes >= no_entry_within_close_minutes) -> the guard is inert and entry proceeds as today.
   @Test

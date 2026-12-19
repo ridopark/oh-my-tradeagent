@@ -3990,10 +3990,12 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     // Default to half (book the 2:1 tier, trail the runner) when tp_partial_fraction is unset —
     // matches the StrategyConfig.tp_partial_fraction schema default. ONE would close the entire
     // position at the target and never arm the runner/trail.
+    // An explicit 0 means "sell nothing at the target": the whole position goes on the trail.
     BigDecimal fraction =
-        (exitTpPartialFraction != null && exitTpPartialFraction.signum() > 0)
-            ? exitTpPartialFraction
-            : new BigDecimal("0.5");
+        exitTpPartialFraction == null
+            ? new BigDecimal("0.5")
+            : exitTpPartialFraction.signum() > 0 ? exitTpPartialFraction : BigDecimal.ZERO;
+    boolean sellAtTarget = fraction.signum() > 0;
 
     long qtyToClose =
         Math.min(remainingQty, (long) Math.ceil(remainingQty * fraction.doubleValue()));
@@ -4008,19 +4010,9 @@ public class PositionWorkflowImpl implements PositionWorkflow {
             "fraction", fraction,
             "breakeven", breakeven));
 
-    // Partial-close via the existing exit path. A synthetic STC request anchored on the target bid.
-    PartialExitRequest req = new PartialExitRequest();
-    req.setSchemaVersion(1L);
-    req.setTenantId(input.getTenantId());
-    req.setStrategyId(input.getStrategyId());
-    req.setSignalId(Workflow.getInfo().getWorkflowId() + ":watchlist-target");
-    req.setPositionWorkflowId(Workflow.getInfo().getWorkflowId());
-    req.setFraction(fraction);
-    req.setRefPremium(targetBid);
-    req.setReason("watchlist_target");
-    req.setOccurredAt(workflowNow());
-    processedSignalIds.add(req.getSignalId());
-    processOne(req);
+    if (sellAtTarget) {
+      sellTargetPartial(fraction, targetBid);
+    }
 
     if (remainingQty <= 0) {
       // The partial took the whole lot (e.g. fraction=1.0 or a 1-contract runner): nothing to
@@ -4060,6 +4052,22 @@ public class PositionWorkflowImpl implements PositionWorkflow {
               "peak_premium", targetBid,
               "giveback_pct", exitTrailGiveback));
     }
+  }
+
+  /** Partial-close via the existing exit path: a synthetic STC anchored on the target bid. */
+  private void sellTargetPartial(BigDecimal fraction, BigDecimal targetBid) {
+    PartialExitRequest req = new PartialExitRequest();
+    req.setSchemaVersion(1L);
+    req.setTenantId(input.getTenantId());
+    req.setStrategyId(input.getStrategyId());
+    req.setSignalId(Workflow.getInfo().getWorkflowId() + ":watchlist-target");
+    req.setPositionWorkflowId(Workflow.getInfo().getWorkflowId());
+    req.setFraction(fraction);
+    req.setRefPremium(targetBid);
+    req.setReason("watchlist_target");
+    req.setOccurredAt(workflowNow());
+    processedSignalIds.add(req.getSignalId());
+    processOne(req);
   }
 
   /** Main-loop chandelier fire handler. Emits the audit then flattens the remaining quantity. */

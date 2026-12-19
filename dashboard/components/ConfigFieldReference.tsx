@@ -193,8 +193,22 @@ const CONFIG_FIELDS: ConfigField[] = [
     field: "tp_partial_fraction",
     what: "Watchlist-trigger exit: the fraction of the remaining position closed when the take-profit first triggers.",
     effect:
-      "At the +tp_ratio·R target this fraction is sold; the unclosed remainder moves its stop to breakeven and arms the chandelier trail (trail_giveback_pct) on the runner. Defaults to 0.5 when null and tp_ratio is set.",
-    example: "0.5 — sell half at the take-profit target and trail the rest.",
+      "At the +tp_ratio·R target this fraction is sold; the unclosed remainder moves its stop to breakeven and arms the chandelier trail (trail_giveback_pct) on the runner. 0 sells nothing: the whole position goes on the trail. Defaults to 0.5 when null and tp_ratio is set.",
+    example: "0.5 — sell half at the take-profit target and trail the rest. 0 — sell nothing and trail everything.",
+  },
+  {
+    field: "entry_max_spread_pct",
+    what: "Watchlist-trigger entry veto: the widest quoted spread, as a fraction of the ask, at which an entry is still taken.",
+    effect:
+      "When (ask − bid) / ask is above this, or the quote has no bid or ask, the trigger is rejected (reason=entry_veto, outcome=entry_veto) and no order is placed. Opt-in: null/absent disables the check.",
+    example: "0.10 — skip an entry whose spread is more than 10% of the ask.",
+  },
+  {
+    field: "entry_min_premium",
+    what: "Watchlist-trigger entry veto: the lowest ask, in dollars per contract premium, at which an entry is still taken.",
+    effect:
+      "When the ask is below this, or the quote has no ask, the trigger is rejected (reason=entry_veto, outcome=entry_veto) and no order is placed. Opt-in: null/absent disables the check.",
+    example: "0.20 — skip an entry on a contract asking less than $0.20.",
   },
   {
     field: "trail_giveback_pct",

@@ -118,6 +118,16 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     description: "Per-tenant strategy on/off toggle (operator requirement). When false the strategy is loaded but admits no new entries. Absent/null treated as true, so existing tenants are unaffected.",
   },
   {
+    field: "entry_max_spread_pct",
+    kind: "number",
+    description: "Watchlist-trigger entry veto: skip the entry when the option's quoted spread, (ask - bid) / ask, is above this fraction (0.10 = 10%). A quote with no bid or no ask also skips. WatchlistTriggerWorkflowImpl.fire rejects with reason=entry_veto and the leg completes with NO order (outcome=entry_veto). Opt-in: null/absent disables the check.",
+  },
+  {
+    field: "entry_min_premium",
+    kind: "number",
+    description: "Watchlist-trigger entry veto: skip the entry when the option's ask is below this many dollars per contract premium (0.20 = $0.20). A quote with no ask also skips. Same rejection as entry_max_spread_pct (reason=entry_veto, outcome=entry_veto, NO order). Opt-in: null/absent disables the check.",
+  },
+  {
     field: "entry_mode",
     kind: "string",
     options: [
@@ -348,7 +358,7 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
   {
     field: "tp_partial_fraction",
     kind: "number",
-    description: "Watchlist-trigger exit: fraction of the remaining position closed when the +tp_ratio*R take-profit first triggers. The unclosed remainder moves its stop to breakeven (entry_premium) and arms the chandelier trail (trail_giveback_pct) on the runner. Carried into PositionWorkflowInput.tp_partial_fraction. Default 0.5 in PositionWorkflowImpl when null and tp_ratio is set.",
+    description: "0 sells nothing at the target: the whole position stays on and goes on the trail. Watchlist-trigger exit: fraction of the remaining position closed when the +tp_ratio*R take-profit first triggers. The unclosed remainder moves its stop to breakeven (entry_premium) and arms the chandelier trail (trail_giveback_pct) on the runner. Carried into PositionWorkflowInput.tp_partial_fraction. Default 0.5 in PositionWorkflowImpl when null and tp_ratio is set.",
   },
   {
     field: "tp_ratio",
