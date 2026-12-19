@@ -648,13 +648,29 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
                 payload.getRight().value()));
 
     // 4. Option quote -> premium (fail-closed if no quote).
-    BigDecimal premium = fetchPremium(payload, resolved.optionSymbol());
+    OptionQuoteResult quote = fetchQuote(payload, resolved.optionSymbol());
+    BigDecimal premium = premiumOf(quote);
     if (premium == null || premium.signum() <= 0) {
       logAudit(
           payload,
           KIND_TRIGGER_FIRE_REJECTED,
           subject("ticker", payload.getTicker(), "reason", "no_option_quote"));
       return outcome(payload, "no_option_quote");
+    }
+    // 4b. Entry veto (opt-in: both settings null = no check, no command, so histories recorded
+    // before the settings existed replay unchanged without a version marker).
+    String veto = entryVeto(config, quote);
+    if (veto != null) {
+      logAudit(
+          payload,
+          KIND_TRIGGER_FIRE_REJECTED,
+          subject(
+              "ticker", payload.getTicker(),
+              "reason", "entry_veto",
+              "detail", veto,
+              "bid", quote.getBid(),
+              "ask", quote.getAsk()));
+      return outcome(payload, "entry_veto");
     }
     // Penny-tick the quote midpoint before it threads to the risk gate, sizing, and the BTO limit:
     // Alpaca rejects a >2dp option limit with a non-retryable 422 (issues #263/#266 round once at
@@ -1050,13 +1066,46 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
     return ExpirySelector.resolveNearestWeekly(reference, false, oracle);
   }
 
-  private BigDecimal fetchPremium(WatchlistTriggerPayload payload, String occSymbol) {
+  /**
+   * The entry veto: null when the entry may proceed, else why it is skipped. A check that is
+   * configured but cannot be evaluated (no bid or no ask) skips the entry.
+   */
+  static String entryVeto(StrategyConfig config, OptionQuoteResult quote) {
+    BigDecimal maxSpread = config.getEntryMaxSpreadPct();
+    BigDecimal minPremium = config.getEntryMinPremium();
+    if (maxSpread == null && minPremium == null) {
+      return null;
+    }
+    BigDecimal bid = quote.getBid();
+    BigDecimal ask = quote.getAsk();
+    if (ask == null || ask.signum() <= 0) {
+      return "no_ask";
+    }
+    if (minPremium != null && ask.compareTo(minPremium) < 0) {
+      return "premium_below_min";
+    }
+    if (maxSpread != null) {
+      if (bid == null || bid.signum() <= 0) {
+        return "no_bid";
+      }
+      if (ask.subtract(bid).compareTo(ask.multiply(maxSpread)) > 0) {
+        return "spread_too_wide";
+      }
+    }
+    return null;
+  }
+
+  private OptionQuoteResult fetchQuote(WatchlistTriggerPayload payload, String occSymbol) {
     GetOptionQuoteRequest req =
         new GetOptionQuoteRequest()
             .withTenantId(payload.getTenantId())
             .withStrategyId(payload.getStrategyId())
             .withContractSymbol(occSymbol);
     OptionQuoteResult quote = optionQuote.getOptionQuote(req);
+    return quote;
+  }
+
+  private static BigDecimal premiumOf(OptionQuoteResult quote) {
     if (quote == null || quote.getStatus() != OptionQuoteResult.Status.OK) {
       return null;
     }

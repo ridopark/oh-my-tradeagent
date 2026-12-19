@@ -1,0 +1,405 @@
+# Watchlist: safety veto, 3-to-1 target, then trailing stop
+
+Status: **engine support built; not yet switched on for any tenant.** The engine can run this rule from settings alone
+(see "Settings that express this rule"). Each tenant's stored settings are unchanged until an operator edits them.
+Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, sections 27u and the account simulation).
+
+> **Updated 2026-12-19 after a check on new days (round 27w).** On 201 days the rule had never been tested on
+> (2 January to 22 October 2026), the exit roughly broke even and the two-signal gate showed no benefit. Read the next
+> section before the rest of this document: everything below it describes results from October to December only.
+
+## Settings that express this rule
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `sl_pct` | 0.30 | Stop at −30% |
+| `tp_ratio` | 3.0 | Target at +90% |
+| `tp_partial_fraction` | 0 | Sell nothing at the target |
+| `trail_giveback_pct` | 0.25 | After the target, sell when the bid is 25% below its peak |
+| `no_progress_time_stop_secs` | absent | No time stop |
+| `force_close_eod_et` | "15:30" | Flat at 15:30 ET |
+| `entry_max_spread_pct` | 0.10 | Skip if the spread is over 10% of the ask |
+| `entry_min_premium` | 0.20 | Skip if the ask is under $0.20 |
+| `capital_source` / `capital_weight` | `account_equity` / 0.04 | 4% of the account per trade |
+
+The backtest took every trigger. A tenant's `max_positions`, `max_contracts` and
+`notional_cap_pct_of_capital_base` still apply and will take fewer and smaller trades than the backtest did.
+
+## The settings chosen on 2026-12-19, and how they did
+
+The operator set: 3-to-1 target (+90%), 25% trailing stop after the target, −30% stop, 4% position size, safety veto
+only. The table in "What it is" shows these. Sections further down that describe the two-signal gate, the 2-to-1
+target and 5% size are kept as the record of what was tested before.
+
+| These settings | New days, 2 Jan – 22 Oct | 23 Oct – 18 Dec | Both |
+|---|---|---|---|
+| Triggers / vetoed / taken | 767 / 5 / 762 | 225 / 23 / 202 | 992 / 28 / 964 |
+| Days | 201 | 38 | 239 |
+| Average per trade | +1.4% | +14.4% | +4.1% |
+| 95% range of the average | −3.7% to +6.7% | +2.0% to +29.4% | −0.8% to +9.4% |
+| Median trade | −30.3% | −10.0% | −30.2% |
+| Trades that made money | 34% | 42% | 36% |
+| Stopped at −30% | 55% | 46% | 53% |
+| Reached the target (their average) | 16% (+101%) | 20% (+122%) | 17% (+106%) |
+| Current exit, same trades | −0.4% | +5.1% | +0.8% |
+| This rule minus current (95% range) | +1.8 (−1.3 to +5.0) | +9.3 (+2.4 to +17.0) | +3.4 (+0.5 to +6.3) |
+| $100,000 at 4% per trade, end | $111,265 | $275,482 | $306,515 |
+| Lowest account total | $81,382 | $91,262 | $81,382 |
+| Largest fall from a peak | −41.0% | −25.7% | −41.0% |
+| Current exit: end / largest fall | $77,224 / −40.0% | $140,833 / −29.4% | $108,758 / −40.0% |
+
+How to read this:
+
+- **The settings were picked while looking at the October to December trades**, so that column is not a test. The
+  new-days column is the test, and there the average (+1.4%) is not distinguishable from zero.
+- **Most of the combined result comes from 38 days.** Of the +$206,515 combined gain, the new 201 days contribute about
+  $11,000 when run alone.
+- **The trades the engine actually took from June to October point the other way**: 91 trades, −10.5% per trade under
+  this rule against +0.8% realized (difference −11.3, 95% range −17.0 to −6.2). Those days are inside the new-days
+  column, where every list trigger is priced from trade bars; the engine's own fills on its own selection did worse.
+- **Up to eight trades opened on one day.** At 4% each that is 32% of the account in options at once.
+- **On new days the veto checks only the $0.20 minimum**, because those days have no bid and ask.
+
+## Check on new days: 2 January to 22 October 2026
+
+The daily lists for these days were supplied by hand on 2026-12-19 and were not used in any earlier test. Of 1,590 ideas,
+782 crossed their level and 767 could be priced; they fall on 201 days.
+
+| −30% stop, 25% trail, no filter | 2-to-1 target | 3-to-1 target | Current exit |
+|---|---|---|---|
+| Average per trade | +0.7% | +1.2% | −0.6% |
+| 95% range of the average | −3.9% to +5.6% | −3.9% to +6.5% | |
+| Median trade | −30.2% | −30.3% | −7.0% |
+| Trades that made money | 37% | 34% | |
+| Reached the target | 24% | 16% | |
+| $100,000 at 5% per trade, end | $87,252 | $95,766 | $64,033 |
+| Largest fall from a peak | −47.5% | −49.1% | −51.6% |
+
+- **Exit rule against the current exit:** +1.4 points per trade at 2-to-1 (95% range −1.1 to +4.0), +1.8 at 3-to-1
+  (−1.2 to +5.0). Both ranges include zero.
+- **Two-signal gate:** 143 trades on 88 days averaged +1.2%; the trades it skipped averaged +0.6%. The difference is
+  +0.6 points (95% range −11.6 to +13.7). The October to December difference of +36.8 did not repeat.
+- **Safety veto:** only the $0.20 minimum could be applied (5 trades). The spread check needs bid and ask, which these
+  days do not have.
+- **Size:** at 5% per trade the account fell by almost half from a peak under every version.
+
+How these days were priced: the stock's first one-minute close across the level between 09:30 and 15:00 ET sets the
+entry time. The contract is the listed strike in that week's last expiry. Prices are one-minute option trade bars from
+Alpaca: entry at the first trade within three minutes of the crossing plus 0.61%, exits at each minute's last trade
+minus 0.61%. There are no quotes for these days, so thin contracts are probably flattered. Nine contracts had no price
+data and six had no trade within three minutes; those fifteen are left out.
+
+**What this meant for the proposal.** The evidence did not support the two-signal gate, so it was dropped. The exit
+was the better of the two on these days by a small margin that could be chance. The 5% size produced falls near 50%
+on a rule that broke even; the size was lowered to 4%.
+
+## What it is
+
+An entry filter, exit rule and position size for the watchlist option triggers (`watchlist-trigger-v1`). The trigger is
+unchanged: the engine buys the listed contract when the stock crosses the listed level. The filter decides whether that
+trigger is taken.
+
+| Part | Rule |
+|---|---|
+| Entry filter | Safety veto only: skip if the spread is over 10% of the ask or the ask is under $0.20. The two-signal gate is dropped (it failed on new days) |
+| Position size | 4% of the account total at the start of the day, per trade |
+| Stop | Sell everything if the option's bid falls 30% below the entry price |
+| Target | +90% (three times the stop distance). Reaching it sells nothing |
+| After the target | Sell everything when the bid falls 25% below its highest value since the target was reached |
+| End of day | Sell everything at 15:30 ET |
+| Time stop | None |
+
+## How it differs from the current exit
+
+| | Current | This rule |
+|---|---|---|
+| At +60% | Sell half, move the stop to breakeven | Nothing happens |
+| At +90% | (already trailing the remaining half) | Sell nothing; the trailing stop starts |
+| Trail | 30% below the peak, on the remaining half | 25% below the peak, on the whole position |
+| No-progress stop | Exit after 45 minutes | Removed |
+| Stop before the target | −30% | −30% |
+| End of day | 15:30 ET | 15:30 ET |
+
+## Entry filter
+
+The idea is borrowed from the PumpGrok repository: score each candidate with a few bounded checks, let code make the
+decision, and let a safety check veto regardless of the score. Six variants were tested (section "Filters that were tested").
+Two were kept.
+
+### 1. Safety veto
+
+Skip the trigger if, at the moment the level is crossed, either is true:
+
+- the option's bid-ask spread is more than 10% of the ask, or
+- the ask is below $0.20.
+
+Reason: the position is bought at the ask and sold at the bid, so a wide spread is a loss taken at entry, and a −30% stop
+sits inside the spread.
+
+### 2. Two-signal gate
+
+Take the trigger only if both hold:
+
+| Signal | Definition | Computed when |
+|---|---|---|
+| The list leans the same way | Among that day's single-name items listed on one side only, count calls as +1 and puts as −1 and average. A call item passes when the average is zero or positive; a put item passes when it is zero or negative. SPY, QQQ and IWM are left out of the average because they are listed on both sides | Once, when the list is posted |
+| Opening volume is unusual | The stock's volume in the first five minutes (09:30–09:35 ET) is at least 1.25 times its average first-five-minute volume over the previous 14 sessions | At 09:35 ET |
+
+If either number cannot be computed, the trigger is skipped. Missing information counts against a trade, never as neutral.
+In the test window every item had volume history, so this rule changed nothing there.
+
+Note: some triggers fire before 09:35. The test used the full first-five-minute volume for those, which is a few minutes
+of look-ahead. A live version must either wait until 09:35 or use volume to date.
+
+### Result of the filter with this exit (Oct–Dec 2026, 225 level-entry triggers)
+
+| Group | Trades | Days | Average per trade | Typical trade | Winners | $100k at 5%: end | Lowest | Largest fall |
+|---|---|---|---|---|---|---|---|---|
+| No filter | 225 | 38 | +9.3% | −10.1% | 42% | $228k | $84k | −39.9% |
+| Veto only | 202 | 37 | +12.2% | −8.4% | 44% | $277k | $89k | −35.1% |
+| Gate only | 33 | 14 | +40.8% | +18.3% | 55% | $180k | $97k | −8.2% |
+| **Veto and gate (proposed)** | **28** | **13** | **+46.7%** | **+12.2%** | **54%** | **$177k** | **$97k** | **−6.7%** |
+
+- The veto passed its test: skipped trades averaged −16.0%, a gap of +28.2 points (95% range +10.1 to +46.1), in both halves of the window.
+- The gate did not pass: the gap to skipped trades is +36.8 points with a range of −5.8 to +86.3. It was positive in both halves (+57.9% and +20.2%) and is +22.4% without 5 November.
+- The filter takes about one trigger in eight. It ended lower than no filter over these 38 days and fell much less along the way.
+- The dollar figures cover only Oct–Dec, the period in which this exit did well. They are not an expected result.
+
+### Why the volume signal is taken seriously
+
+Raising the volume threshold raised the result at every step (list lean agreeing in all rows):
+
+| Opening volume against normal | Trades | Average per trade | Winners |
+|---|---|---|---|
+| 0.75 times or more | 112 | +14.9% | 47% |
+| 1.0 times or more | 62 | +22.1% | 48% |
+| 1.25 times or more (chosen) | 33 | +40.8% | 55% |
+| 1.5 times or more | 21 | +47.5% | 62% |
+| 2.0 times or more | 13 | +55.7% | 69% |
+
+It also separated trades in the other period. The Jun–Oct trades have no stored lists, so only volume can be checked there:
+
+| Jun–Oct trades actually taken | Trades | Current exit (realized) | This exit |
+|---|---|---|---|
+| Opening volume 1.0 times or more | 40 | +10.5% | −1.1% |
+| Opening volume below 1.0 times | 51 | −6.8% | −16.6% |
+
+The threshold stays at 1.25. Choosing 1.5 or 2.0 because it scored highest would be fitting to 13–21 trades.
+
+## Worked examples
+
+Prices are recorded bid and ask quotes. Entry is at the ask, exit at the bid. Dollar amounts assume a $100,000 account, so
+5% is $5,000 per trade, rounded down to whole contracts. "News" is what was published before the open that day, from
+Alpaca's news feed, Google News and the mirrored Discord chat; it is summarised here, not quoted. "Claude's read" is the
+blind pre-open score from test 27t (0 to 1 for the up case and the down case).
+
+### Example 1: SPY call, 17 December 2026 — target reached, held to the close (+258%)
+
+| | |
+|---|---|
+| Listed idea | SPY above 706.00, 707 call expiring 18 December |
+| Filter | Opening volume 2.36 times normal; every one-sided single name on the list was a call. Spread 1.0% |
+| Entry | 09:31 ET, bid $2.98 / ask $3.01. 16 contracts, $4,816 |
+| +60% target ($4.82) | Reached 09:47 |
+| Highest bid | $11.28. Trailing stop at $8.46 was never touched |
+| Exit | 15:30 ET close, bid $10.77. Proceeds $17,232, profit $12,416 |
+| Under the current exit | Half would have been sold at about +60% and the rest trailed or timed out |
+
+News before the open: the previous day was reported as the market's strongest in weeks, led by AI chip stocks (AP,
+Reuters, Bloomberg), alongside several cautionary pieces about valuations. Chat was bullish and the watchlist author had
+bought a SPY call swing at the prior close; Micron's earnings were pending. Claude's read: up 0.5, down 0.2.
+
+### Example 2: NVDA put, 5 November 2026 — target reached, trailing stop exit (+186%)
+
+| | |
+|---|---|
+| Listed idea | NVDA below 194.00, 190 put expiring 6 November |
+| Filter | Opening volume 2.04 times normal; every one-sided single name on the list was a put. Spread 0.6% |
+| Entry | 09:34 ET, bid $1.79 / ask $1.80. 27 contracts, $4,860 |
+| +60% target ($2.88) | Reached 09:48 |
+| Highest bid | $7.10, which put the trailing stop at $5.33 |
+| Exit | 10:31 ET, bid $5.15. Proceeds $13,905, profit $9,045 |
+
+News before the open: reports over the prior two days that Nvidia was requiring cloud clients to limit business with
+Chinese customers and faced supply constraints on Chinese chip orders; a Barron's piece on a data-center crackdown; a
+price-target cut from Melius earlier in the week; a note that the stock had failed to hold premarket gains the day before.
+Claude's read: up 0.25, down 0.30. The news read was lukewarm; the list's all-put lean and the volume were what marked it.
+Five trades passed the filter this day and averaged +143%, so this day carries a large share of the result.
+
+### Example 3: MU call, 11 November 2026 — a higher-priced contract (+96%)
+
+| | |
+|---|---|
+| Listed idea | MU above 782.00, 800 call expiring 13 November |
+| Filter | Opening volume 1.28 times normal, just over the bar; list lean all calls. Spread 1.1% |
+| Entry | 09:51 ET, bid $14.10 / ask $14.25. 3 contracts, $4,275 |
+| +60% target ($22.80) | Reached 10:27 |
+| Highest bid | $37.40, which put the trailing stop at $28.05 |
+| Exit | 15:11 ET, bid $27.95. Proceeds $8,385, profit $4,110 |
+
+News before the open: Micron had fallen sharply over the prior weeks; coverage was split between "buy the dip" calls
+(Goldman Sachs, Bank of America's longer-term view) and its removal from a Bank of America top list; Micron was reported
+to be taking part in the Anthropic IPO; the prior day's inflation report was hot. Claude's read: up 0.3, down 0.2.
+
+### Example 4: QQQ put, 25 November 2026 — everything agreed and it lost (−31%)
+
+| | |
+|---|---|
+| Listed idea | QQQ below 612.00, 610 put expiring 27 November |
+| Filter | Opening volume 1.32 times normal; list lean all puts. Spread 1.0% |
+| Entry | 09:35 ET, bid $7.09 / ask $7.16. 6 contracts, $4,296 |
+| +60% target ($11.46) | Not reached |
+| Exit | 10:00 ET, stop at −30%, bid $4.94. Proceeds $2,964, loss $1,332 |
+
+News before the open: the prior day was a tech sell-off, with Nvidia and AMD each down about 9% and the S&P 500 reported
+to have entered a correction; chat noted that QQQ had given back its recent rally and that futures were weak. Claude's
+read: up 0.2, down 0.5. The filter, the news and the model all pointed down; the index bounced and the stop was hit in 25
+minutes. Three trades passed the filter this day and all three were stopped.
+
+### Example 5: AAPL same-day call, 18 December 2026 — stopped, then the contract ran (−40%)
+
+| | |
+|---|---|
+| Listed idea | AAPL above 331.00, 332.50 call expiring the same day |
+| Filter | Opening volume 5.80 times normal; list lean all calls. Spread 5.3% |
+| Entry | 09:30 ET, bid $0.54 / ask $0.57. 87 contracts, $4,959 |
+| Exit | 09:34 ET, stop at −30%, bid $0.34. Proceeds $2,958, loss $2,001 |
+| Afterwards | The same contract's bid later reached $5.80 that day |
+
+News before the open: an $8.5 billion Apple–Micron agreement for US-made memory two days earlier, on which Apple had
+risen the prior day; a report of new iOS malware; otherwise routine items. Claude's read: up 0.3, down 0.3. This is the
+cost of a fixed stop on a cheap same-day option: a 20-cent move takes it out, and the rule does not re-enter.
+
+### Example 6: RDDT call, 18 December 2026 — blocked by the veto (would have been −68%)
+
+| | |
+|---|---|
+| Listed idea | RDDT above 106.50, 110 call expiring the same day |
+| Gate | Passed: opening volume 9.14 times normal; list lean all calls |
+| Veto | Bid $0.42 / ask $0.77, a spread of 45%. Blocked |
+| If taken | Bought at $0.77, stopped three minutes later at $0.25 |
+
+News before the open: thin. An analyst price-target reset two days earlier and one chart comment in chat. Claude's read:
+up 0.35, down 0.2. Buying at $0.77 a contract whose bid is $0.42 starts the trade 45% down, below the stop.
+
+### Example 7: HOOD put, 29 October 2026 — skipped by the gate (would have been −31%)
+
+Listed idea: HOOD below 89.00, 88 put expiring 30 October. Opening volume was 0.66 times normal, so the gate skipped it.
+Taken, it would have been bought at $1.04 at 09:38 and stopped at $0.72 three minutes later.
+
+## All 28 trades the filter took
+
+| Date | Contract | In | Ask | Target hit | Out | Bid | Exit | Result | Vol × |
+|---|---|---|---|---|---|---|---|---|---|
+| 10-26 | TSLA 390C 10/30 | 09:38 | 8.95 | — | 15:29 | 9.50 | close | +6.2% | 2.08 |
+| 10-29 | SPY 766P 10/30 | 09:35 | 2.08 | — | 10:02 | 1.42 | stop | −31.7% | 1.89 |
+| 10-29 | QQQ 714P 10/30 | 09:32 | 5.24 | — | 10:02 | 3.54 | stop | −32.4% | 1.39 |
+| 10-30 | QQQ 688P 10/30 | 12:51 | 1.02 | 13:36 | 14:56 | 3.30 | trail | +223.5% | 1.78 |
+| 10-30 | NVDA 205P 10/30 | 09:32 | 0.92 | — | 09:38 | 0.58 | stop | −37.0% | 1.39 |
+| 10-30 | SPY 755P 10/30 | 10:17 | 0.68 | — | 10:38 | 0.40 | stop | −41.2% | 1.65 |
+| 11-02 | TSM 405P 11/06 | 09:36 | 7.00 | 14:48 | 15:30 | 11.00 | close | +57.1% | 1.30 |
+| 11-04 | SPY 766C 11/06 | 09:37 | 4.16 | — | 15:30 | 4.92 | close | +18.3% | 1.56 |
+| 11-04 | AMZN 265C 11/06 | 09:33 | 5.00 | — | 15:30 | 4.95 | close | −1.0% | 3.56 |
+| 11-04 | META 640C 11/06 | 09:31 | 7.20 | — | 11:26 | 4.70 | stop | −34.7% | 1.88 |
+| 11-05 | SPCX 127P 11/06 | 09:31 | 1.34 | 09:40 | 10:35 | 4.05 | trail | +202.2% | 1.41 |
+| 11-05 | NVDA 190P 11/06 | 09:34 | 1.80 | 09:48 | 10:31 | 5.15 | trail | +186.1% | 2.04 |
+| 11-05 | PLTR 160P 11/06 | 09:33 | 2.32 | 09:40 | 11:09 | 5.75 | trail | +147.8% | 1.55 |
+| 11-05 | AMD 440P 11/06 | 09:31 | 8.60 | 09:37 | 11:24 | 18.75 | trail | +118.0% | 2.45 |
+| 11-05 | DELL 330P 11/06 | 09:48 | 6.80 | 10:22 | 11:13 | 11.10 | trail | +63.2% | 2.32 |
+| 11-11 | MU 800C 11/13 | 09:51 | 14.25 | 10:27 | 15:11 | 27.95 | trail | +96.1% | 1.28 |
+| 11-25 | QQQ 610P 11/27 | 09:35 | 7.16 | — | 10:00 | 4.94 | stop | −31.0% | 1.32 |
+| 11-25 | MU 545P 11/27 | 09:41 | 13.05 | — | 09:56 | 8.60 | stop | −34.1% | 1.36 |
+| 11-25 | SPY 697P 11/27 | 09:40 | 6.58 | — | 09:58 | 4.04 | stop | −38.6% | 1.28 |
+| 11-30 | TSLA 420C 12/04 | 09:31 | 6.70 | — | 09:53 | 4.60 | stop | −31.3% | 1.91 |
+| 12-09 | MU 700C 12/11 | 09:36 | 27.00 | 10:22 | 14:31 | 35.80 | trail | +32.6% | 1.27 |
+| 12-14 | SPCX 150C 12/18 | 09:36 | 3.55 | — | 10:13 | 2.40 | stop | −32.4% | 1.37 |
+| 12-17 | SPY 707C 12/18 | 09:31 | 3.01 | 09:47 | 15:31 | 10.77 | close | +257.8% | 2.36 |
+| 12-17 | QQQ 655C 12/18 | 09:33 | 4.23 | 09:56 | 15:31 | 12.60 | close | +197.9% | 1.29 |
+| 12-18 | AMZN 265C 12/18 | 10:10 | 0.50 | 10:23 | 10:34 | 0.83 | trail | +66.0% | 3.88 |
+| 12-18 | SPY 719C 12/18 | 09:39 | 1.27 | 09:46 | 09:55 | 1.54 | trail | +21.3% | 1.84 |
+| 12-18 | QQQ 667C 12/18 | 09:30 | 2.13 | 09:50 | 09:55 | 2.10 | trail | −1.4% | 2.02 |
+| 12-18 | AAPL 332.5C 12/18 | 09:30 | 0.57 | — | 09:34 | 0.34 | stop | −40.4% | 5.80 |
+
+Fifteen of the 28 made money. Fourteen reached the +60% target; eleven of those finished above +50%, two finished with
+smaller gains, and one (QQQ on 18 December) gave the whole gain back to the trail. Eleven were stopped at about −30% to −41%.
+
+## Filters that were tested
+
+Each was tested alone on the 225 Oct–Dec level-entry triggers with this exit.
+
+| Filter | Trades taken | Taken | Skipped | Gap (95% range) | Kept |
+|---|---|---|---|---|---|
+| Safety veto | 202 | +12.2% | −16.0% | +28.2 (+10.1 to +46.1) | Yes |
+| Two-signal gate | 33 | +40.8% | +3.9% | +36.8 (−5.8 to +86.3) | Yes, as unproven |
+| Four-part weighted score at 0.65 or above | 124 | +15.1% | +2.3% | +12.8 (−11.6 to +36.1) | No. Two of its four parts added nothing |
+| Claude's pre-open read of news and chat, 0.30 or above | 138 | +14.1% | +1.7% | +12.4 (−4.4 to +31.3) | No. No relation to results in test 27t |
+| Missing data counts against | 33 | same as the gate | | | Yes, as a design rule; no effect in this data |
+| Momentum entry in place of the level cross | 298 | +6.8% | | +4.4 against level entry (−1.2 to +10.3) | No. A different entry, and an earlier test pointed the other way |
+
+Adding the news read, the weighted score or a market-direction check on top of the gate changed the result by less than
+the noise. About 25 combinations were tried on this one window.
+
+## Backtest (exit rule alone, no filter)
+
+Simulated on recorded option quotes, buying at the ask and selling at the bid. Commissions and fees are not included.
+
+### Per trade
+
+| Trades | This rule, average per trade | Typical trade | Current rule | Difference (95% range) |
+|---|---|---|---|---|
+| Jun–Oct 2026, trades actually taken (91) | −9.8% | −30.7% | +0.8% | −10.6 (−15.7 to −5.5) |
+| Oct–Dec 2026, every list trigger (225) | +9.3% | −10.1% | +2.9% | +6.4 (+0.4 to +13.1) |
+| Both periods together (316) | +3.8% | −30.1% | +2.3% | +1.5 (−3.3 to +6.8) |
+| Same-day SPY and QQQ, Oct–Dec (105) | +6.1% | −33.1% | +3.1% | +2.9 (−3.7 to +12.2) |
+
+- The target was reached on 14% of Jun–Oct trades and 29% of Oct–Dec trades. Trades that reached it finished +82% to +93% on average.
+- Between 23% and 42% of trades made money, depending on the sample.
+- Over both periods together the rule is not distinguishable from the current rule. It was better in Oct–Dec and worse in Jun–Oct.
+
+### $100,000 account, 24 June to 18 December 2026
+
+| Size per trade | This rule: end | This rule: lowest | Largest fall from a peak | Current rule: end | Current rule: lowest |
+|---|---|---|---|---|---|
+| 1% | $111,618 | $88,339 | −12.8% | $106,958 | $97,836 |
+| 2% | $122,005 | $77,814 | −24.2% | $113,041 | $95,532 |
+| **5% (chosen)** | **$142,284** | **$52,250** | **−50.9%** | $124,906 | $87,927 |
+
+At 5% the simulated account fell to about half its starting value by late October before recovering. Most of the gain came in
+three weeks of November and on one day in December.
+
+## Known limits of the evidence
+
+- **The gate failed its first check on new days.** See "Check on new days" at the top: +0.6 points on 143 trades, against +36.8 on the 33 trades it was chosen on.
+- **The gate rests on 33 trades over 14 days.** Two days (5 November and 17 December) supply much of its result. It has not passed a formal test.
+- **The filter was tested only on Oct–Dec.** Only its volume half could be checked on Jun–Oct, where this exit still lost money on the high-volume trades (−1.1%).
+- **The filter was chosen after looking.** It is the best-looking of several variants on one window, so part of its result is selection.
+
+- **One good period, one bad period.** The result depends on which kind of period comes next, and that cannot be known in advance.
+- **Many rules were tried on the same trades.** This is one of more than thirty exit rules tested on these samples, so some look good by chance.
+- **Oct–Dec uses every trigger.** The engine would have taken fewer trades than the 225 simulated, because of its caps.
+- **Concurrent exposure.** Up to nine trades opened on one day in the data. At 5% each that is 45% of the account in options at once.
+- **Quote spacing.** Oct–Dec quotes are snapshots about 104 seconds apart, so stops and trails are checked at that spacing, not continuously.
+
+## Before this could go live
+
+These are open decisions, not done work.
+
+1. Run it on the paper tenant (`staging_paper`) alongside the current rule first, and compare on new days.
+2. Decide how 5% sizing interacts with the existing per-strategy notional cap and the account loss cap.
+3. Decide whether a cap on trades per day or total open exposure is wanted.
+4. Engine changes: target at +90% with no partial sale, a 25% trail on the full position, and removal of the 45-minute time stop for this strategy.
+5. Filter change: a spread and minimum-premium check at entry. (The lean and volume signals are no longer part of the proposal.)
+6. Log the two signals and the filter's decision for every trigger from now on, taken or not, so the filter can be judged on new days.
+7. The watchlist forward test (`watchlist-forward-v1`, single look on 2027-04-23) is frozen on the current rule; changing the paper tenant's exit affects it.
+
+## Reproduce
+
+New days (27w): `python3 code/c_triggers.py` then `python3 code/c_build.py` in `~/research/watchlist-ai/r27/`, with the lists in `qc/watchlist_posts.txt`. The same days are in `orchestrator.watchlist_daily`, marked `manual-backfill-2026-12-19`.
+
+- Plan and hash: `PREREG27u.md`, `PREREG27.sha256`
+- Per-trade results: `code/score_trail.py` → `stdout_trail.txt`
+- Account simulation: `code/equity.py`; chart at 2% sizing: `equity_100k.html`
+- Filters: `PREREG27v.md`, `code/score_addons.py` → `stdout_addons.txt`; gate breakdown `code/score_b.py` → `stdout_b.txt`
+- Per-trade detail for the examples: `data/gate_examples.csv`; pre-open news and chat per day: `data/llm_in/`; Claude's scores: `data/llm_out/`
+
+This document records measurements and a proposed rule. It is not investment advice.
