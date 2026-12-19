@@ -109,11 +109,6 @@ public interface MarketDataProvider {
   }
 
   /**
-   * The listed expirations for {@code underlying} from today on, with the spot they were probed
-   * around, for the /live chain picker. Display-only. Empty means unavailable, exactly as for
-   * {@link #optionChain}.
-   */
-  /**
    * Average daily dollar volume (volume × volume-weighted price) of {@code ticker} over its last
    * {@code sessions} completed sessions, today excluded. Empty when fewer than half that many
    * sessions are available or the read fails.
@@ -127,6 +122,11 @@ public interface MarketDataProvider {
     return Optional.empty();
   }
 
+  /**
+   * The listed expirations for {@code underlying} from today on, with the spot they were probed
+   * around, for the /live chain picker. Display-only. Empty means unavailable, exactly as for
+   * {@link #optionChain}.
+   */
   default Optional<OptionExpirations> optionExpirations(String underlying) {
     return Optional.empty();
   }
