@@ -1,6 +1,6 @@
 # Lotto signal poller (PLAN-2026-10-26-copytrade-lotto-v1, phase 5; issue #987). Turns new
 # TradingTheTrend posts in #lotto-alerts — already mirrored into the BFF's options_chat_message
-# table by 64-discord-lotto-mirror.yaml — into CopytradeSignalWorkflow starts for the
+# table by the lotto tab of 62-discord-chat-mirror.yaml — into CopytradeSignalWorkflow starts for the
 # `copytrade-lotto-v1` strategy on EVERY tenant that enables it (registry fan-out), exactly as the
 # Discord sidecar does for copytrade-v1.
 #
@@ -20,7 +20,7 @@
 #
 # FIRST-TIME CREATE IS MANUAL. deploy.yml's "Verify :latest is current" step runs `kubectl get
 # deployment/<service>` BEFORE the apply step, so a Deployment that does not exist yet fails the
-# roll job and is never created by CI (64-discord-lotto-mirror.yaml was hand-applied the same way).
+# roll job and is never created by CI (the mirror manifests were hand-applied the same way).
 # Operator, once, after the phase-4 sidecar image has been built (lotto_main must be in the image):
 #   kubectl -n copytrade apply -f infra/k8s/65-lotto-signal.yaml
 # Every later change rolls through deploy.yml normally.

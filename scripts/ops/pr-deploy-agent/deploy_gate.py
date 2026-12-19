@@ -51,7 +51,8 @@ from _shared import _gh, _parse_claude_json
 SERVICE_CLASS: dict[str, str] = {
     # signal-watcher: safe only while the market is CLOSED
     "signal-source-discord": "signal-watcher",
-    "discord-lotto-mirror": "signal-watcher",
+    # carries the #lotto-alerts tab that lotto-signal trades from (one pod, three channel tabs)
+    "discord-chat-mirror": "signal-watcher",
     # flow-collector: a mid-session restart leaves a permanent gap in the OPRA tape archive (#1018)
     "flow-collector": "signal-watcher",
     # trading-path: see is_trading_path_unsafe() below — THE ONE PLACE for that rule
@@ -63,8 +64,6 @@ SERVICE_CLASS: dict[str, str] = {
     "dashboard": "any-time",
     "tenant-dashboard-bff": "any-time",
     "api-gateway": "any-time",
-    "discord-chat-mirror": "any-time",
-    "discord-signals-mirror": "any-time",
     "darkpool-collector": "any-time",
     "stc-intent-service": "any-time",
 }

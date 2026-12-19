@@ -1,5 +1,18 @@
 # /options-chat Discord mirror — PLAN-2026-08-12 Phase 2.
 #
+# ONE POD, ONE BROWSER, ONE TAB PER MIRRORED CHANNEL (2026-12-18). The options-chat room, the
+# trading-signal channel and #lotto-alerts used to be three pods (62/63/64), each paying ~450-500Mi
+# of browser/Playwright/Python overhead on top of its ~375Mi tab; the node is memory-bound, so they
+# now share one browser. The trade accepted: they share a failure domain — an OOM or a tab that
+# cannot be rebuilt restarts all three mirrors (each tab still has its own rebuild budget and its
+# own heartbeat file). TO ADD A CHANNEL: add its URL key to sidecar-config, one env entry plus one
+# term in DISCORD_OPTIONS_CHAT_CHANNEL_URLS below, the channel id to the BFF allow-list
+# (options-chat.channel-ids), and ~400Mi to the memory limit.
+#
+# THE LOTTO TAB FEEDS TRADING ON staging_paper: lotto-signal (65) reads the lotto channel's rows
+# from the BFF, so a restart of this pod during market hours delays lotto entries. Roll it only
+# while the market is closed (deploy_gate.py classes it signal-watcher for this reason).
+#
 # The SAME image as 55-signal-source-discord.yaml with an overridden `command`: one artifact, two
 # processes. Display-only — no Temporal, no tenant/strategy scope, nothing on the trading path. An
 # OOM or crash here makes the mirror stale; it can never drop a trading signal.
@@ -88,11 +101,31 @@ spec:
             # different path from STATE_DIR so the heartbeat stays writable.
             - name: CHAT_STORAGE_STATE_PATH
               value: /app/session/storage_state.json
-            - name: DISCORD_OPTIONS_CHAT_CHANNEL_URL
+            # One tab per channel. The three URLs stay in the Secret; the list is composed from
+            # them with $(VAR) expansion, which needs the referenced entries to come FIRST.
+            - name: CHAT_URL_OPTIONS_CHAT
               valueFrom:
                 secretKeyRef:
                   name: sidecar-config
                   key: DISCORD_OPTIONS_CHAT_CHANNEL_URL
+            # The channel signal-source-discord reads for BTO/STC. Stored for display only here.
+            - name: CHAT_URL_SIGNALS
+              valueFrom:
+                secretKeyRef:
+                  name: sidecar-config
+                  key: DISCORD_SIGNALS_MIRROR_CHANNEL_URL
+            # #lotto-alerts. lotto-signal (65) reads these rows back from the BFF.
+            - name: CHAT_URL_LOTTO
+              valueFrom:
+                secretKeyRef:
+                  name: sidecar-config
+                  key: DISCORD_LOTTO_MIRROR_CHANNEL_URL
+            - name: DISCORD_OPTIONS_CHAT_CHANNEL_URLS
+              value: "$(CHAT_URL_OPTIONS_CHAT),$(CHAT_URL_SIGNALS),$(CHAT_URL_LOTTO)"
+            # Tabs open one at a time, this far apart: one shared Discord account, and three tabs
+            # loading at once is what CPU-throttled signal-source-discord into a crash loop.
+            - name: CHAT_TAB_STAGGER_SECS
+              value: "30"
             - name: BFF_INTERNAL_URL
               value: http://tenant-dashboard-bff:8083
             # Route-scoped ingest credential — NOT BFF_SHARED_TOKEN. ServiceTokenFilter accepts
@@ -114,6 +147,8 @@ spec:
               mountPath: /app/session
               readOnly: true
           # Same contract as 55-signal-source-discord.yaml: heartbeat present and mtime within 120s.
+          # The process touches this file only while EVERY tab's own heartbeat-<channel> is fresh,
+          # so one blind tab fails the probe even if the others are healthy.
           livenessProbe:
             exec:
               command:
@@ -124,26 +159,28 @@ spec:
             # already completed by then — so it does NOT need to cover the 45s stagger, contrary
             # to what an earlier version of this comment claimed. What it must cover is what happens
             # INSIDE the container before the first heartbeat is written:
-            #   CHAT_STARTUP_DELAY_SECS (15s) + Chromium launch + Discord load (~40s) ~= 55s.
-            # 120s leaves margin for a slow Discord render without letting a genuinely dead tab sit
+            #   CHAT_STARTUP_DELAY_SECS (15s) + the last tab's stagger (2 x 30s) + Chromium launch
+            #   + Discord load (~40s) ~= 115s.
+            # 240s leaves margin for a slow Discord render without letting a genuinely dead tab sit
             # undetected for long.
-            initialDelaySeconds: 120
+            initialDelaySeconds: 240
             periodSeconds: 30
             failureThreshold: 3
           resources:
             requests:
-              cpu: 100m
-              # 512Mi, not 384: 55-signal-source-discord.yaml records that 384 under-requested even
-              # the old single-tab sidecar.
-              memory: 512Mi
-            limits:
-              cpu: 500m
-              # Half the trading sidecar's 2Gi: ONE tab, with image loading disabled in Blink and
-              # media/font aborted at the route interceptor. Measured expectation is ~550-750Mi
-              # steady with an ~800-900Mi startup peak. If it OOMKills in week one, go to 1.5Gi
-              # rather than lowering --max-old-space-size (that trades pod memory for renderer
-              # crashes, and a crash burns this pod's rebuild budget).
+              cpu: 200m
               memory: 1Gi
+            limits:
+              # The three one-tab pods had 500m each. Keep the same total: Chromium start-up is
+              # CPU-bound and a throttled tab misses its DOM-ready timeout (2026-12-18 crash loop).
+              cpu: 1500m
+              # THREE tabs, image loading disabled in Blink, media/font aborted at the route
+              # interceptor. Measured on the one-tab pods (2026-12-18): ~375Mi per renderer plus
+              # ~450-500Mi of browser/Playwright/Python, peaking ~0.8-0.9Gi per pod. EXPECTED here
+              # (not yet measured): ~1.6Gi steady, ~2Gi at start-up. If it OOMKills, raise this
+              # rather than lowering --max-old-space-size (that trades pod memory for renderer
+              # crashes, and a crash burns a tab's rebuild budget).
+              memory: 2560Mi
       volumes:
         - name: state
           emptyDir: {}
