@@ -53,6 +53,7 @@ COPY services services
 # The orchestrator packages the FOMC calendar (gated-condor event-day skip) from here into its jar;
 # without it CondorDayActivitiesImpl fails closed at boot.
 COPY scripts/data/fomc-dates.txt scripts/data/fomc-dates.txt
+COPY scripts/data/econ-release-dates.txt scripts/data/econ-release-dates.txt
 ARG SERVICE_MODULE
 RUN mvn -B -ntp -pl services/${SERVICE_MODULE} -am package \
         -DskipTests -Dspotless.check.skip=true
