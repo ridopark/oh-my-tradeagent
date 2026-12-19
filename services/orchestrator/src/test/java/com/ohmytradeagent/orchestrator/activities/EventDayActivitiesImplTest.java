@@ -19,6 +19,34 @@ class EventDayActivitiesImplTest {
     assertThat(impl.scheduledEventReason(LocalDate.parse("2026-12-21"))).isNull();
   }
 
+  /**
+   * A month missing from the file would trade its event day as an ordinary day, and the expiry
+   * guard cannot see that. Every month up to `through` must carry one cpi and one jobs date.
+   */
+  @Test
+  void packagedEconCalendar_hasOneCpiAndOneJobsDateInEveryCoveredMonth() throws Exception {
+    List<String> lines;
+    try (var in = getClass().getResourceAsStream(EventDayActivitiesImpl.ECON_RESOURCE)) {
+      lines =
+          new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+    }
+    EventDayActivitiesImpl.Calendar c = EventDayActivitiesImpl.load(Set.of(), lines);
+    java.time.YearMonth last = java.time.YearMonth.from(c.through());
+    for (java.time.YearMonth m = java.time.YearMonth.of(2026, 1);
+        !m.isAfter(last);
+        m = m.plusMonths(1)) {
+      java.time.YearMonth month = m;
+      for (String kind : List.of("cpi", "jobs")) {
+        long n =
+            c.kinds().entrySet().stream()
+                .filter(e -> e.getValue().equals(kind))
+                .filter(e -> java.time.YearMonth.from(e.getKey()).equals(month))
+                .count();
+        assertThat(n).as("%s dates in %s", kind, month).isEqualTo(1);
+      }
+    }
+  }
+
   @Test
   void dateAfterThrough_isReportedAsExpired_notAsNoEvent() {
     EventDayActivitiesImpl.Calendar c =
