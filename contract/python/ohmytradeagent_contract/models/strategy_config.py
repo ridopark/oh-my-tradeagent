@@ -281,6 +281,10 @@ class StrategyConfig(BaseModel):
     """
     Watchlist-trigger exit: if neither the take-profit nor the hard stop has triggered within this many seconds of the first fill, PositionWorkflow flattens the position (reason=time_stop) so a stalled breakout does not bleed theta into the -1R stop. Carried into PositionWorkflowInput.no_progress_time_stop_secs. Opt-in: null/absent disables the time stop. getVersion-gated.
     """
+    skip_event_days: bool | None = None
+    """
+    Watchlist-trigger entry: when true, no entry is taken on a scheduled event day — a Fed decision day, the monthly inflation report (CPI) or the monthly jobs report. WatchlistTriggerWorkflowImpl.fire rejects with reason=event_day (detail = fomc | cpi | jobs) and the leg completes with NO order (outcome=event_day_skip). The calendars are packaged files (scripts/data/fomc-dates.txt, scripts/data/econ-release-dates.txt); a date past what they cover is also skipped, with detail=event_calendar_expired, so an out-of-date calendar is visible. Opt-in: null/absent/false trades every day.
+    """
     entry_max_spread_pct: Annotated[float | None, Field(gt=0.0, le=1.0)] = None
     """
     Watchlist-trigger entry veto: skip the entry when the option's quoted spread, (ask - bid) / ask, is above this fraction (0.10 = 10%). A quote with no bid or no ask also skips. WatchlistTriggerWorkflowImpl.fire rejects with reason=entry_veto and the leg completes with NO order (outcome=entry_veto). Opt-in: null/absent disables the check.

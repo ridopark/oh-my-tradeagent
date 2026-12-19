@@ -197,6 +197,13 @@ const CONFIG_FIELDS: ConfigField[] = [
     example: "0.5 — sell half at the take-profit target and trail the rest. 0 — sell nothing and trail everything.",
   },
   {
+    field: "skip_event_days",
+    what: "Watchlist-trigger entry: sit out scheduled event days — a Fed decision day, the monthly inflation report or the monthly jobs report.",
+    effect:
+      "On those days a trigger is rejected (reason=event_day, outcome=event_day_skip) and no order is placed. A date past what the packaged calendars cover is also skipped (detail=event_calendar_expired) so an out-of-date calendar is noticed. Opt-in: null/false trades every day.",
+    example: "true — no watchlist entries on Fed, inflation-report and jobs-report days.",
+  },
+  {
     field: "entry_max_spread_pct",
     what: "Watchlist-trigger entry veto: the widest quoted spread, as a fraction of the ask, at which an entry is still taken.",
     effect:

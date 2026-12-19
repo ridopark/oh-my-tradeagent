@@ -336,6 +336,11 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     description: "If true, AVG (average-down) actions are skipped by the workflow. Default true per PLAN.md Open Question #10.",
   },
   {
+    field: "skip_event_days",
+    kind: "boolean",
+    description: "Watchlist-trigger entry: when true, no entry is taken on a scheduled event day — a Fed decision day, the monthly inflation report (CPI) or the monthly jobs report. WatchlistTriggerWorkflowImpl.fire rejects with reason=event_day (detail = fomc | cpi | jobs) and the leg completes with NO order (outcome=event_day_skip). The calendars are packaged files (scripts/data/fomc-dates.txt, scripts/data/econ-release-dates.txt); a date past what they cover is also skipped, with detail=event_calendar_expired, so an out-of-date calendar is visible. Opt-in: null/absent/false trades every day.",
+  },
+  {
     field: "sl_pct",
     kind: "number",
     description: "Watchlist-trigger exit: hard stop as a fraction of entry premium. R = sl_pct * entry_premium; the -1R stop triggers when the live bid falls to entry_premium * (1 - sl_pct) and routes a MARKETABLE flatten (reason=stop_loss). Carried into PositionWorkflowInput.sl_pct. Opt-in: null/absent disables the premium TP/SL/trail exit (see tp_ratio). getVersion-gated.",

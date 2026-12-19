@@ -20,10 +20,34 @@ Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, secti
 | `force_close_eod_et` | "15:30" | Flat at 15:30 ET |
 | `entry_max_spread_pct` | 0.10 | Skip if the spread is over 10% of the ask |
 | `entry_min_premium` | 0.20 | Skip if the ask is under $0.20 |
+| `skip_event_days` | true | No entries on Fed decision, inflation-report and jobs-report days |
 | `capital_source` / `capital_weight` | `account_equity` / 0.04 | 4% of the account per trade |
 
 The backtest took every trigger. A tenant's `max_positions`, `max_contracts` and
 `notional_cap_pct_of_capital_base` still apply and will take fewer and smaller trades than the backtest did.
+
+## Scheduled event days (added 2026-12-19)
+
+The strategy sits out days with a Fed rate decision, the monthly inflation report (CPI) or the monthly jobs report.
+The dates are packaged files: `scripts/data/fomc-dates.txt` and `scripts/data/econ-release-dates.txt`, which is
+filled through October 2027. After its `through` date the engine skips every day and says so in the audit log
+(`event_calendar_expired`), so the file has to be extended before then.
+
+Why: with the settings below, on all 964 trades from January to December 2026:
+
+| Day type | Days | Trades | Stopped | Average per trade | 2 Jan – 22 Oct | 23 Oct – 18 Dec |
+|---|---|---|---|---|---|---|
+| Fed decision | 8 | 30 | 43% | −4.7% | −1.2% | −10.7% |
+| Inflation report | 12 | 56 | 70% | −9.8% | −14.1% | +3.0% |
+| Jobs report | 11 | 42 | 81% | −17.4% | −12.3% | −39.1% |
+| No event | 207 | 836 | 51% | +6.5% | +3.1% | +19.5% |
+
+Event days minus other days: −17.6 points per trade (95% range −29.4 to −4.5, resampling days). The gap holds among
+same-day-expiry trades (−20.9% against −3.1%) and among the rest (−6.0% against +8.6%). $100,000 at 4% per trade
+ends at $566,455 (largest fall −37.3%) without event days, against $306,515 (−41.0%) with them.
+
+This was found by looking at these same trades after several other cuts, and rests on 31 days. It is a lead that the
+days after 2026-12-19 will confirm or not; it is not a tested result.
 
 ## The settings chosen on 2026-12-19, and how they did
 

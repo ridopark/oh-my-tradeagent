@@ -50,6 +50,8 @@ tp_partial_fraction: 0
 trail_giveback_pct: 0.25
 entry_max_spread_pct: 0.10
 entry_min_premium: 0.20
+# Sit out Fed decision, inflation-report and jobs-report days (calendars in scripts/data).
+skip_event_days: true
 force_close_eod_et: "15:30"
 no_entry_within_close_minutes: 30
 eod_force_flatten: true
