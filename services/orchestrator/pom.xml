@@ -140,6 +140,7 @@
         <directory>${project.basedir}/../../scripts/data</directory>
         <includes>
           <include>fomc-dates.txt</include>
+          <include>econ-release-dates.txt</include>
         </includes>
       </resource>
     </resources>

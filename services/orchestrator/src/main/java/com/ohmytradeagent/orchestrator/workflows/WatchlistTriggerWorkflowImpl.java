@@ -18,6 +18,7 @@ import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.ContractActivities;
+import com.ohmytradeagent.orchestrator.activities.EventDayActivities;
 import com.ohmytradeagent.orchestrator.activities.ExecActivities;
 import com.ohmytradeagent.orchestrator.activities.GetOptionQuoteActivity;
 import com.ohmytradeagent.orchestrator.activities.MarketCalendarActivities;
@@ -193,6 +194,8 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
       Workflow.newActivityStub(MarketCalendarActivities.class, DEFAULT_OPTIONS);
   private final RiskActivities risk =
       Workflow.newActivityStub(RiskActivities.class, DEFAULT_OPTIONS);
+  private final EventDayActivities eventDay =
+      Workflow.newActivityStub(EventDayActivities.class, DEFAULT_OPTIONS);
   private final ContractActivities contract =
       Workflow.newActivityStub(ContractActivities.class, DEFAULT_OPTIONS);
   private final TriggerFireDecider fireDecider =
@@ -608,6 +611,19 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
                   toClose == null ? null : toClose.toMinutes()));
           return outcome(payload, "eod_skip");
         }
+      }
+    }
+
+    // 0b. Scheduled event days (opt-in: with skip_event_days unset there is no activity call, so
+    // histories recorded before the setting existed replay unchanged without a version marker).
+    if (Boolean.TRUE.equals(config.getSkipEventDays())) {
+      String event = eventDay.scheduledEventReason(payload.getEtDate());
+      if (event != null) {
+        logAudit(
+            payload,
+            KIND_TRIGGER_FIRE_REJECTED,
+            subject("ticker", payload.getTicker(), "reason", "event_day", "detail", event));
+        return outcome(payload, "event_day_skip");
       }
     }
 

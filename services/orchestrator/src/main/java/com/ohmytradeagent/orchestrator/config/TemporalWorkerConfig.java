@@ -12,6 +12,7 @@ import com.ohmytradeagent.orchestrator.activities.ContractActivities;
 import com.ohmytradeagent.orchestrator.activities.DailyPnlActivities;
 import com.ohmytradeagent.orchestrator.activities.DefaultTriggerFireDecider;
 import com.ohmytradeagent.orchestrator.activities.DefaultWatchlistEntryDecider;
+import com.ohmytradeagent.orchestrator.activities.EventDayActivities;
 import com.ohmytradeagent.orchestrator.activities.KillSwitchCascadeActivities;
 import com.ohmytradeagent.orchestrator.activities.LiveActivationGateActivities;
 import com.ohmytradeagent.orchestrator.activities.LivePromotionActivities;
@@ -142,7 +143,8 @@ public class TemporalWorkerConfig {
       AccountSnapshotMetricsActivities accountSnapshotMetrics,
       WatchlistMirrorActivities watchlistMirror,
       WatchlistTriggerActivities watchlistTrigger,
-      CondorDayActivities condorDay) {
+      CondorDayActivities condorDay,
+      EventDayActivities eventDay) {
     Worker worker = factory.newWorker(taskQueue);
     // Issue #239/#285: AdoptionWorkflow is the operator-triggered orphan-adoption entry point. It
     // runs as a workflow (not an in-process Activity) so its broker-truth
@@ -299,7 +301,9 @@ public class TemporalWorkerConfig {
         new DefaultWatchlistEntryDecider(),
         new DefaultTriggerFireDecider(),
         // Gated-condor day filter (half-day rules + the packaged FOMC calendar).
-        condorDay);
+        condorDay,
+        // Scheduled event days (Fed, inflation, jobs) for strategies that sit them out.
+        eventDay);
     return worker;
   }
 }

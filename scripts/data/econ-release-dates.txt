@@ -1,0 +1,52 @@
+# Scheduled US economic releases the watchlist strategy can sit out (StrategyConfig.skip_event_days):
+# the monthly inflation report (cpi) and the monthly jobs report (jobs), both 08:30 ET.
+# Fed decision days are NOT here; they come from fomc-dates.txt.
+# Source: Bureau of Labor Statistics release schedules (bls.gov/schedule), read 2026-12-19.
+#
+# `through` is the last date this file is known to cover. EventDayActivitiesImpl reports
+# event_calendar_expired for any later date, so an out-of-date file is seen and not silently
+# treated as "no events". Extend the list and move `through` when BLS publishes more dates.
+through 2027-10-31
+2026-01-09 jobs
+2026-01-13 cpi
+2026-02-11 jobs
+2026-02-13 cpi
+2026-03-06 jobs
+2026-03-11 cpi
+2026-04-10 cpi
+2026-05-08 jobs
+2026-05-12 cpi
+2026-06-05 jobs
+2026-06-10 cpi
+2026-07-02 jobs
+2026-07-14 cpi
+2026-08-07 jobs
+2026-08-12 cpi
+2026-09-04 jobs
+2026-09-11 cpi
+2026-10-02 jobs
+2026-10-14 cpi
+2026-11-06 jobs
+2026-11-10 cpi
+2026-12-04 jobs
+2026-12-10 cpi
+2027-01-08 jobs
+2027-01-13 cpi
+2027-02-05 jobs
+2027-02-11 cpi
+2027-03-05 jobs
+2027-03-10 cpi
+2027-04-02 jobs
+2027-04-13 cpi
+2027-05-07 jobs
+2027-05-12 cpi
+2027-06-04 jobs
+2027-06-10 cpi
+2027-07-02 jobs
+2027-07-14 cpi
+2027-08-06 jobs
+2027-08-11 cpi
+2027-09-03 jobs
+2027-09-14 cpi
+2027-10-08 jobs
+2027-10-14 cpi

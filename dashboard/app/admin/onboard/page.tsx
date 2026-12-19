@@ -186,6 +186,7 @@ const watchlistConfig = (brokerTarget: string) =>
       trail_giveback_pct: 0.25,
       entry_max_spread_pct: 0.1,
       entry_min_premium: 0.2,
+      skip_event_days: true,
       force_close_eod_et: "15:30",
       no_entry_within_close_minutes: 30,
       eod_force_flatten: true,
