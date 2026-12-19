@@ -13,6 +13,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class EntryUniverseActivitiesImpl implements EntryUniverseActivities {
 
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger(EntryUniverseActivitiesImpl.class);
+
   static final String RESOURCE = "/large-cap-tickers.txt";
 
   private volatile Set<String> largeCaps;
@@ -30,7 +33,12 @@ public class EntryUniverseActivitiesImpl implements EntryUniverseActivities {
   static Set<String> load(String resource) {
     try (InputStream in = EntryUniverseActivitiesImpl.class.getResourceAsStream(resource)) {
       if (in == null) {
-        throw new IllegalStateException("classpath resource " + resource + " is missing");
+        // An image built without the file must not hold every trigger in activity retry: with no
+        // list nothing is large, so each entry is skipped and audited as not_large_cap.
+        log.error(
+            "classpath resource {} is missing: every ticker will be treated as not large",
+            resource);
+        return Set.of();
       }
       return new String(in.readAllBytes(), StandardCharsets.UTF_8)
           .lines()

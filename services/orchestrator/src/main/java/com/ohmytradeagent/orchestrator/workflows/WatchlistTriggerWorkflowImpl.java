@@ -1123,10 +1123,6 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
   }
 
   /**
-   * The entry veto: null when the entry may proceed, else why it is skipped. A check that is
-   * configured but cannot be evaluated (no bid or no ask) skips the entry.
-   */
-  /**
    * Why the underlying fails the company-size or stock-volume filter, or null when it passes (or
    * neither is set). A volume read that fails or has no answer rejects: the filter cannot be
    * checked, so the entry is not taken.
@@ -1170,6 +1166,10 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
     return volume < config.getEntryMinOptionVolume() ? "option_volume_below_min" : null;
   }
 
+  /**
+   * The entry veto: null when the entry may proceed, else why it is skipped. A check that is
+   * configured but cannot be evaluated (no bid or no ask) skips the entry.
+   */
   static String entryVeto(StrategyConfig config, OptionQuoteResult quote) {
     BigDecimal maxSpread = config.getEntryMaxSpreadPct();
     BigDecimal minPremium = config.getEntryMinPremium();

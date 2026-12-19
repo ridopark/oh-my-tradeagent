@@ -17,6 +17,11 @@ class EntryUniverseActivitiesImplTest {
   }
 
   @Test
+  void missingFile_isAnEmptyList_notAnError() {
+    assertThat(EntryUniverseActivitiesImpl.load("/no-such-list.txt")).isEmpty();
+  }
+
+  @Test
   void commentsAndBlankLines_areNotTickers() {
     assertThat(EntryUniverseActivitiesImpl.load(EntryUniverseActivitiesImpl.RESOURCE))
         .noneMatch(t -> t.startsWith("#") || t.isBlank() || t.contains(" "));
