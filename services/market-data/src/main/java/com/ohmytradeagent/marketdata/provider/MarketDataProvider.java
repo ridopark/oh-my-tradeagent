@@ -109,6 +109,20 @@ public interface MarketDataProvider {
   }
 
   /**
+   * Average daily dollar volume (volume × volume-weighted price) of {@code ticker} over its last
+   * {@code sessions} completed sessions, today excluded. Empty when fewer than half that many
+   * sessions are available or the read fails.
+   */
+  default Optional<Double> avgDailyDollarVolume(String ticker, int sessions) {
+    return Optional.empty();
+  }
+
+  /** Contracts of {@code occSymbol} traded so far today. Empty when unknown or the read fails. */
+  default Optional<Long> optionDayVolume(String occSymbol) {
+    return Optional.empty();
+  }
+
+  /**
    * The listed expirations for {@code underlying} from today on, with the spot they were probed
    * around, for the /live chain picker. Display-only. Empty means unavailable, exactly as for
    * {@link #optionChain}.

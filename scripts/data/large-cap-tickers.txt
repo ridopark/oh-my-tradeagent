@@ -1,0 +1,57 @@
+# Tickers the watchlist may trade when StrategyConfig.entry_large_cap_only is true: companies worth
+# roughly $50 billion or more, plus broad index and commodity funds (which have no market cap).
+# HAND-KEPT, assigned from memory on 2026-12-19 with no market-cap data source. A ticker missing
+# from this file is treated as not large and is skipped (audit reason not_large_cap), so add new
+# names here. Names near $50B or not verified are marked.
+# Funds
+SPY
+QQQ
+IWM
+GLD
+DRAM
+# Companies
+AAPL
+ABBV
+ABNB
+AMD
+AMZN
+ARM
+AVGO
+BABA
+CAT
+COIN
+COST
+CRM
+CRWD
+DELL
+GE
+GOOGL
+HD
+HOOD
+IBM
+INTC
+LRCX
+META
+MRVL
+MSFT
+MU
+NOW
+NVDA
+ORCL
+PANW
+PLTR
+QCOM
+SNOW
+TSLA
+TSM
+UNH
+UPS
+# Near $50B or not verified
+CRWV
+DDOG
+NET
+SKHY
+SNDK
+SPCX
+TGT
+WDC

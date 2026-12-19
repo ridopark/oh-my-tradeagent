@@ -197,6 +197,27 @@ const CONFIG_FIELDS: ConfigField[] = [
     example: "0.5 — sell half at the take-profit target and trail the rest. 0 — sell nothing and trail everything.",
   },
   {
+    field: "entry_large_cap_only",
+    what: "Watchlist-trigger entry: trade only tickers on the packaged large-company list (roughly $50 billion and up, plus broad index funds).",
+    effect:
+      "A ticker missing from the list is rejected (reason=entry_filter, detail=not_large_cap) and no order is placed. The list is hand-kept in scripts/data/large-cap-tickers.txt, so a new name must be added there. Opt-in: null/false trades every ticker.",
+    example: "true — RDDT or SMCI triggers are skipped; SPY, NVDA and AAPL trade.",
+  },
+  {
+    field: "entry_min_avg_dollar_volume",
+    what: "Watchlist-trigger entry: minimum average daily dollar volume of the stock over its last 20 completed sessions, in dollars.",
+    effect:
+      "Below it the trigger is rejected (reason=entry_filter, detail=stock_volume_below_min). If the figure cannot be read the trigger is also rejected (detail=stock_volume_unavailable). Opt-in: null = no check.",
+    example: "1000000000 — skip stocks that trade under $1 billion a day.",
+  },
+  {
+    field: "entry_min_option_volume",
+    what: "Watchlist-trigger entry: minimum contracts of the chosen option traded so far today when the level is crossed.",
+    effect:
+      "Below it the trigger is rejected (reason=entry_filter, detail=option_volume_below_min). If the figure cannot be read the trigger is also rejected (detail=option_volume_unavailable). Opt-in: null = no check.",
+    example: "500 — skip a contract that has traded fewer than 500 times today.",
+  },
+  {
     field: "skip_event_days",
     what: "Watchlist-trigger entry: sit out scheduled event days — a Fed decision day, the monthly inflation report or the monthly jobs report.",
     effect:

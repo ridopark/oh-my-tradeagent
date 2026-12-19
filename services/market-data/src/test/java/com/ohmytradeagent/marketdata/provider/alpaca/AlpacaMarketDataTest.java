@@ -105,6 +105,62 @@ class AlpacaMarketDataTest {
   }
 
   @Test
+  void optionDayVolume_readsTodaysDailyBar_withCompactSymbol() throws Exception {
+    String today = java.time.LocalDate.now(java.time.ZoneId.of("America/New_York")) + "T05:00:00Z";
+    server.enqueue(
+        json(
+            "{\"snapshots\":{\"NVDA260516C00140000\":{\"dailyBar\":{\"v\":742,\"t\":\""
+                + today
+                + "\"}}}}"));
+    assertThat(provider.optionDayVolume("NVDA  260516C00140000")).contains(742L);
+    assertThat(server.takeRequest().getPath()).contains("NVDA260516C00140000");
+  }
+
+  // Before the first trade of the day the snapshot still holds yesterday's bar: that is zero today.
+  @Test
+  void dayVolume_barFromAnEarlierSession_countsAsZeroToday() throws Exception {
+    java.time.LocalDate today = java.time.LocalDate.parse("2026-12-21");
+    JsonNode stale = mapper.readTree("{\"v\":9000,\"t\":\"2026-12-18T05:00:00Z\"}");
+    JsonNode fresh = mapper.readTree("{\"v\":9000,\"t\":\"2026-12-21T05:00:00Z\"}");
+    assertThat(AlpacaMarketData.dayVolume(stale, today)).contains(0L);
+    assertThat(AlpacaMarketData.dayVolume(fresh, today)).contains(9000L);
+    assertThat(AlpacaMarketData.dayVolume(mapper.readTree("{\"v\":9000}"), today)).isEmpty();
+  }
+
+  @Test
+  void optionDayVolume_noDailyBar_orHttpError_isEmpty() {
+    server.enqueue(json("{\"snapshots\":{\"NVDA260516C00140000\":{}}}"));
+    assertThat(provider.optionDayVolume("NVDA  260516C00140000")).isEmpty();
+    server.enqueue(new MockResponse().setResponseCode(503).setBody("{}"));
+    assertThat(provider.optionDayVolume("NVDA  260516C00140000")).isEmpty();
+  }
+
+  @Test
+  void avgDollarVolume_averagesLastSessions_excludesToday_andNeedsHalfTheSessions()
+      throws Exception {
+    java.time.LocalDate today = java.time.LocalDate.parse("2026-12-18");
+    StringBuilder bars = new StringBuilder("[");
+    // 12 earlier sessions of $100 x 1,000,000 shares, then today's partial bar (must be ignored).
+    for (int d = 1; d <= 12; d++) {
+      bars.append(
+          String.format("{\"t\":\"2026-12-%02dT05:00:00Z\",\"v\":1000000,\"vw\":100.0},", d));
+    }
+    bars.append("{\"t\":\"2026-12-18T05:00:00Z\",\"v\":999999999,\"vw\":100.0}]");
+    JsonNode node = mapper.readTree(bars.toString());
+    assertThat(AlpacaMarketData.avgDollarVolume(node, today, 20)).contains(1.0e8);
+    // Only the last `sessions` bars count.
+    assertThat(AlpacaMarketData.avgDollarVolume(node, today, 4)).contains(1.0e8);
+    // Fewer than half the sessions asked for: no answer.
+    assertThat(AlpacaMarketData.avgDollarVolume(node, today, 30)).isEmpty();
+  }
+
+  @Test
+  void avgDailyDollarVolume_httpError_isEmpty() {
+    server.enqueue(new MockResponse().setResponseCode(503).setBody("{}"));
+    assertThat(provider.avgDailyDollarVolume("NVDA", 20)).isEmpty();
+  }
+
+  @Test
   void snapshotQuote_missingLatestQuote_returnsEmpty() {
     server.enqueue(
         new MockResponse()

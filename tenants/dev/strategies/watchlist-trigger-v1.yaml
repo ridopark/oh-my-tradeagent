@@ -52,6 +52,10 @@ entry_max_spread_pct: 0.10
 entry_min_premium: 0.20
 # Sit out Fed decision, inflation-report and jobs-report days (calendars in scripts/data).
 skip_event_days: true
+# Size and volume filters (see docs/strategies/watchlist-target-then-trail-exit.md).
+entry_large_cap_only: true
+entry_min_avg_dollar_volume: 1000000000
+entry_min_option_volume: 500
 force_close_eod_et: "15:30"
 no_entry_within_close_minutes: 30
 eod_force_flatten: true

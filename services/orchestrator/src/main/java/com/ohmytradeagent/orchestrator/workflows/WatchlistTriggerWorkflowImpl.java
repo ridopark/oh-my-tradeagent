@@ -14,10 +14,12 @@ import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.contract.SubscribeEquityRequest;
 import com.ohmytradeagent.contract.SubscribeEquityResult;
 import com.ohmytradeagent.contract.WatchlistTriggerPayload;
+import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
 import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.ContractActivities;
+import com.ohmytradeagent.orchestrator.activities.EntryUniverseActivities;
 import com.ohmytradeagent.orchestrator.activities.EventDayActivities;
 import com.ohmytradeagent.orchestrator.activities.ExecActivities;
 import com.ohmytradeagent.orchestrator.activities.GetOptionQuoteActivity;
@@ -39,6 +41,7 @@ import com.ohmytradeagent.orchestrator.domain.TradingCalendar;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.api.enums.v1.ParentClosePolicy;
 import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
 import io.temporal.workflow.Async;
 import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Promise;
@@ -188,8 +191,24 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
           .setStartToCloseTimeout(Duration.ofSeconds(10))
           .build();
 
+  /**
+   * Liquidity reads for the entry filters: bounded (two attempts, 30s overall) so a market-data
+   * outage rejects the entry as "unavailable" instead of holding the trigger in retry.
+   */
+  private static final ActivityOptions LIQUIDITY_OPTIONS =
+      ActivityOptions.newBuilder()
+          .setTaskQueue(MARKET_DATA_TASK_QUEUE)
+          .setStartToCloseTimeout(Duration.ofSeconds(10))
+          .setScheduleToCloseTimeout(Duration.ofSeconds(30))
+          .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
+          .build();
+
   private final AuditActivities audit =
       Workflow.newActivityStub(AuditActivities.class, DEFAULT_OPTIONS);
+  private final EntryUniverseActivities entryUniverse =
+      Workflow.newActivityStub(EntryUniverseActivities.class, DEFAULT_OPTIONS);
+  private final EntryLiquidityActivity entryLiquidity =
+      Workflow.newActivityStub(EntryLiquidityActivity.class, LIQUIDITY_OPTIONS);
   private final MarketCalendarActivities calendar =
       Workflow.newActivityStub(MarketCalendarActivities.class, DEFAULT_OPTIONS);
   private final RiskActivities risk =
@@ -627,6 +646,18 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
       }
     }
 
+    // 0c. Company-size and stock-volume filters (each opt-in: unset = no activity call, so
+    // histories recorded before the settings existed replay unchanged without a version marker).
+    String underlyingFilter = underlyingFilter(payload, config);
+    if (underlyingFilter != null) {
+      logAudit(
+          payload,
+          KIND_TRIGGER_FIRE_REJECTED,
+          subject(
+              "ticker", payload.getTicker(), "reason", "entry_filter", "detail", underlyingFilter));
+      return outcome(payload, "entry_filter");
+    }
+
     // 1. Fire decider.
     // cash is null here: the account snapshot is fetched in step 2 below, after the fire decider
     // runs, so the ArmContext cannot carry a cash figure at this point.
@@ -687,6 +718,15 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
               "bid", quote.getBid(),
               "ask", quote.getAsk()));
       return outcome(payload, "entry_veto");
+    }
+    // 4c. Option-volume filter (opt-in like 0c).
+    String optionFilter = optionVolumeFilter(config, resolved.optionSymbol());
+    if (optionFilter != null) {
+      logAudit(
+          payload,
+          KIND_TRIGGER_FIRE_REJECTED,
+          subject("ticker", payload.getTicker(), "reason", "entry_filter", "detail", optionFilter));
+      return outcome(payload, "entry_filter");
     }
     // Penny-tick the quote midpoint before it threads to the risk gate, sizing, and the BTO limit:
     // Alpaca rejects a >2dp option limit with a non-retryable 422 (issues #263/#266 round once at
@@ -1080,6 +1120,50 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
     TradingCalendar oracle = tradingDays::contains;
     // afterClose=false: the trigger date is the session day; EOD cancel handles after-close legs.
     return ExpirySelector.resolveNearestWeekly(reference, false, oracle);
+  }
+
+  /**
+   * Why the underlying fails the company-size or stock-volume filter, or null when it passes (or
+   * neither is set). A volume read that fails or has no answer rejects: the filter cannot be
+   * checked, so the entry is not taken.
+   */
+  private String underlyingFilter(WatchlistTriggerPayload payload, StrategyConfig config) {
+    String ticker = payload.getTicker();
+    if (Boolean.TRUE.equals(config.getEntryLargeCapOnly()) && !entryUniverse.isLargeCap(ticker)) {
+      return "not_large_cap";
+    }
+    if (config.getEntryMinAvgDollarVolume() != null) {
+      Double adv;
+      try {
+        adv = entryLiquidity.avgDailyDollarVolume(ticker);
+      } catch (ActivityFailure e) {
+        adv = null;
+      }
+      if (adv == null) {
+        return "stock_volume_unavailable";
+      }
+      if (BigDecimal.valueOf(adv).compareTo(config.getEntryMinAvgDollarVolume()) < 0) {
+        return "stock_volume_below_min";
+      }
+    }
+    return null;
+  }
+
+  /** Same contract as {@link #underlyingFilter}, for the contract's volume so far today. */
+  private String optionVolumeFilter(StrategyConfig config, String occSymbol) {
+    if (config.getEntryMinOptionVolume() == null) {
+      return null;
+    }
+    Long volume;
+    try {
+      volume = entryLiquidity.optionDayVolume(occSymbol);
+    } catch (ActivityFailure e) {
+      volume = null;
+    }
+    if (volume == null) {
+      return "option_volume_unavailable";
+    }
+    return volume < config.getEntryMinOptionVolume() ? "option_volume_below_min" : null;
   }
 
   /**

@@ -261,6 +261,84 @@ public class AlpacaMarketData implements MarketDataProvider {
     return pool;
   }
 
+  private static final java.time.ZoneId ET_ZONE = java.time.ZoneId.of("America/New_York");
+
+  @Override
+  public Optional<Double> avgDailyDollarVolume(String ticker, int sessions) {
+    // Daily bars for a window wide enough to hold `sessions` trading days; today's partial bar is
+    // dropped so the figure does not move during the session.
+    LocalDate today = LocalDate.now(ET_ZONE);
+    try {
+      JsonNode body =
+          rest.get()
+              .uri(
+                  u ->
+                      u.path("/v2/stocks/{s}/bars")
+                          .queryParam("timeframe", "1Day")
+                          .queryParam("start", today.minusDays(sessions * 2L + 10).toString())
+                          .queryParam("feed", "sip")
+                          .queryParam("adjustment", "raw")
+                          .queryParam("limit", 1000)
+                          .build(ticker))
+              .retrieve()
+              .body(JsonNode.class);
+      return body == null ? Optional.empty() : avgDollarVolume(body.path("bars"), today, sessions);
+    } catch (RuntimeException e) {
+      log.warn("Alpaca avgDailyDollarVolume failed for {}: {}", ticker, e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  /** Mean of v × vw over the last {@code sessions} daily bars dated before {@code today}. */
+  static Optional<Double> avgDollarVolume(JsonNode bars, LocalDate today, int sessions) {
+    List<Double> days = new ArrayList<>();
+    for (JsonNode b : bars) {
+      LocalDate day = Instant.parse(b.path("t").asText()).atZone(ET_ZONE).toLocalDate();
+      if (day.isBefore(today) && b.path("v").isNumber() && b.path("vw").isNumber()) {
+        days.add(b.path("v").asDouble() * b.path("vw").asDouble());
+      }
+    }
+    if (days.size() < Math.max(1, sessions / 2)) {
+      return Optional.empty();
+    }
+    List<Double> last = days.subList(Math.max(0, days.size() - sessions), days.size());
+    return Optional.of(last.stream().mapToDouble(Double::doubleValue).average().orElseThrow());
+  }
+
+  /**
+   * The volume in a snapshot's daily bar, as of {@code today}. Until a contract's first trade of
+   * the day the snapshot still carries the PREVIOUS session's bar, which must count as zero traded
+   * today, not as yesterday's total. Empty when there is no usable bar.
+   */
+  static Optional<Long> dayVolume(JsonNode dailyBar, LocalDate today) {
+    JsonNode volume = dailyBar.path("v");
+    if (!volume.isNumber() || !dailyBar.path("t").isTextual()) {
+      return Optional.empty();
+    }
+    LocalDate barDay = Instant.parse(dailyBar.path("t").asText()).atZone(ET_ZONE).toLocalDate();
+    return Optional.of(barDay.equals(today) ? volume.longValue() : 0L);
+  }
+
+  @Override
+  public Optional<Long> optionDayVolume(String occSymbol) {
+    String compact = occSymbol.replace(" ", "");
+    try {
+      JsonNode body =
+          rest.get()
+              .uri("/v1beta1/options/snapshots?symbols={s}", compact)
+              .retrieve()
+              .body(JsonNode.class);
+      if (body == null) {
+        return Optional.empty();
+      }
+      return dayVolume(
+          body.path("snapshots").path(compact).path("dailyBar"), LocalDate.now(ET_ZONE));
+    } catch (RuntimeException e) {
+      log.warn("Alpaca optionDayVolume failed for {}: {}", occSymbol, e.getMessage());
+      return Optional.empty();
+    }
+  }
+
   @Override
   public Optional<Quote> snapshotQuote(String occSymbol) {
     // Alpaca's options data API requires the COMPACT OCC (regex ^[A-Z]{1,5}\d{6,7}[CP]\d{8}$ — no
