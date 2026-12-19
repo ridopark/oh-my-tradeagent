@@ -1,12 +1,68 @@
 # Watchlist: safety veto, 3-to-1 target, then trailing stop
 
-Status: **engine support built; not yet switched on for any tenant.** The engine can run this rule from settings alone
-(see "Settings that express this rule"). Each tenant's stored settings are unchanged until an operator edits them.
+Status: **running on the paper account `staging_paper` since 2026-12-19; unproven; not for a real-money account.**
+See "Where it is running" and "Independent review" below.
 Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, sections 27u and the account simulation).
 
 > **Updated 2026-12-19 after a check on new days (round 27w).** On 201 days the rule had never been tested on
 > (2 January to 22 October 2026), the exit roughly broke even and the two-signal gate showed no benefit. Read the next
 > section before the rest of this document: everything below it describes results from October to December only.
+
+## Where it is running
+
+| Account | State |
+|---|---|
+| `staging_paper` (paper) | On since 2026-12-19, settings version 8. First trading day under this rule: 2026-12-21. |
+| `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
+
+What `staging_paper` holds, beyond the table in the next section:
+
+- **Size:** `capital_source` `account_cash`, `capital_weight` 0.04. The watchlist sizes from account cash times the
+  weight, whatever `capital_source` says.
+- **Caps, loosened so the rule is not clipped:** `max_positions` 8, `max_contracts` 200,
+  `notional_cap_pct_of_capital_base` 0.35. With 8 positions at 4%, about a third of the account can be in options at once.
+- **Account daily loss cap:** 20%, unchanged.
+- **`skip_event_days` is not set yet.** The first image built with the event calendar left out one of its two files
+  (fixed in #1115). The setting goes on only after the running image is confirmed to contain both. The first event day
+  ahead is 2027-01-08.
+
+Engine changes: #1112 (target-then-trail and the veto), #1113 (event days), #1115 (image fix). The previous settings
+are backed up on the homelab at `~/config-backups/staging_paper-watchlist-trigger-v1-v7-2026-12-19.json`.
+
+This replaced the frozen forward test `watchlist-forward-v1`, which the operator ended on 2026-12-19. The days from
+2026-12-21 on are this rule's forward test.
+
+## Independent review (2026-12-19)
+
+A review of the earlier proposal (veto, two-signal gate, 2-to-1 target; 28 trades from 23 October to 18 December)
+concluded that only the veto survives. Its numbers were rechecked against the trade data.
+
+| Review claim | Recheck |
+|---|---|
+| The gate judged early entries on volume from after the entry | True in substance. 11 of 28 entries came before 09:35 (the review says 13); they averaged +54% against +42% for the rest (the review says +72% against +25%). AMD and SPCX on 5 November reached their targets at 09:37 and 09:40. |
+| The gate is not significant once trades are grouped by day | Reproduced: 13 days, average day +37.5%, median +11.4%, standard error 21.9, t 1.71. Without 5 November and 17 December the average day is +10.5%. |
+| The doc's ranges may come from resampling single trades | Not so: the gate range (−5.8 to +86.3) matches resampling by day. |
+| Too many variants were tried on one window | True. The round has 22 pre-registration files on this window. |
+| The gate and the exit are one bet; it failed June to October | True: −1.1% on high-volume trades in that period (section "Why the volume signal is taken seriously"). |
+| Risk is understated; prices are checked about every 104 seconds | True: median gap 108 seconds on those trades; stopped trades averaged −35.0% against a −30% stop; QQQ on 18 December exited 45% below its peak against a 25% trail. |
+
+**What it means for the rule now running.** The gate is already dropped. The exit is the same idea with a 3-to-1
+target, so the review's points about many variants, trend-day dependence and risk still apply. With the current
+settings, ranges from resampling days:
+
+| Trades | Average per trade | This rule minus the old rule |
+|---|---|---|
+| 2 Jan – 22 Oct (762, never used to choose the rule) | +1.4% (−3.7 to +6.9) | +1.8 (−1.3 to +5.1) |
+| 23 Oct – 18 Dec (202, the window it was chosen on) | +14.4% (+1.8 to +29.6) | +9.3 (+2.6 to +16.8) |
+| Both (964) | +4.1% (−0.8 to +9.4) | +3.4 (+0.6 to +6.4) |
+
+- **The exit is not proven.** On the days it was not chosen on, its edge over the old rule is small and the range
+  includes zero.
+- **The event-day skip is weaker still.** It was found on these same trades and has no independent check.
+- **The veto holds up.** On the window with bid and ask, vetoed trades averaged −18.5% against +14.4% for kept ones.
+  For January to October only the $0.20 minimum could be checked.
+- **Not built:** logging of the gate's two signals on each trigger, which the review asks for as the only way to get
+  clean evidence on the gate.
 
 ## Settings that express this rule
 
@@ -21,7 +77,7 @@ Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, secti
 | `entry_max_spread_pct` | 0.10 | Skip if the spread is over 10% of the ask |
 | `entry_min_premium` | 0.20 | Skip if the ask is under $0.20 |
 | `skip_event_days` | true | No entries on Fed decision, inflation-report and jobs-report days |
-| `capital_source` / `capital_weight` | `account_equity` / 0.04 | 4% of the account per trade |
+| `capital_weight` | 0.04 | 4% of account cash per trade |
 
 The backtest took every trigger. A tenant's `max_positions`, `max_contracts` and
 `notional_cap_pct_of_capital_base` still apply and will take fewer and smaller trades than the backtest did.
@@ -404,17 +460,21 @@ three weeks of November and on one day in December.
 - **Concurrent exposure.** Up to nine trades opened on one day in the data. At 5% each that is 45% of the account in options at once.
 - **Quote spacing.** Oct–Dec quotes are snapshots about 104 seconds apart, so stops and trails are checked at that spacing, not continuously.
 
-## Before this could go live
+## Before this could go to a real-money account
 
-These are open decisions, not done work.
+State on 2026-12-19:
 
-1. Run it on the paper tenant (`staging_paper`) alongside the current rule first, and compare on new days.
-2. Decide how 5% sizing interacts with the existing per-strategy notional cap and the account loss cap.
-3. Decide whether a cap on trades per day or total open exposure is wanted.
-4. Engine changes: target at +90% with no partial sale, a 25% trail on the full position, and removal of the 45-minute time stop for this strategy.
-5. Filter change: a spread and minimum-premium check at entry. (The lean and volume signals are no longer part of the proposal.)
-6. Log the two signals and the filter's decision for every trigger from now on, taken or not, so the filter can be judged on new days.
-7. The watchlist forward test (`watchlist-forward-v1`, single look on 2027-04-23) is frozen on the current rule; changing the paper tenant's exit affects it.
+| Item | State |
+|---|---|
+| Run it on `staging_paper` | Done 2026-12-19. It replaced the old rule; the two do not run side by side. |
+| Sizing against the caps | Done for paper: 4% of cash, caps loosened (see "Where it is running"). |
+| Engine: target with no partial sale, 25% trail on the whole position, no time stop | Done, #1112. |
+| Spread and minimum-premium check at entry | Done, #1112. |
+| Event-day skip | Built (#1113, #1115). Not yet set on any account. |
+| Forward test `watchlist-forward-v1` | Ended by the operator on 2026-12-19. |
+| A cap on trades per day or total open exposure | Open. Today only the general caps apply. |
+| Log the gate's two signals for every trigger | Open, not built. |
+| Evidence on days after 2026-12-19 | Open. Nothing here supports real money yet. |
 
 ## Reproduce
 
