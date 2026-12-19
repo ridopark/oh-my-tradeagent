@@ -156,7 +156,10 @@ spec:
               # memory-hungry; 384Mi under-requested the real footprint.
               memory: 512Mi
             limits:
-              cpu: 1000m
+              # 1 core could not load the two Discord tabs inside the 30s startup
+              # wait: on 2026-12-18 the pod crash-looped after a deploy, throttled
+              # for the whole attempt. With 2 cores the channel was read in 18s.
+              cpu: 2000m
               # 1Gi OOMKilled the 2-tab Discord Chromium intermittently (~2.5x/day).
               # Discord is a heavy SPA; 2Gi gives the startup spike + runtime-growth
               # headroom. Paired with the --disable-dev-shm-usage / heap-cap launch
