@@ -573,13 +573,16 @@ export default async function LivePage() {
       // the mobile cards already show, and the full padded OCC stays in the link target and its
       // hover title. /trades and /orders keep the full symbol — they have room.
       render: (v, row) => (
-        <span className="flex items-center gap-2">
-          {typeof v === "string" && v.trim() ? (
-            <ContractLink occ={v} compact />
-          ) : (
-            <span className="text-slate-500">—</span>
-          )}
-          <FloorBreachBadge workflowId={String(row.workflow_id)} />
+        <span className="flex flex-col gap-0.5">
+          <span className="flex items-center gap-2">
+            {typeof v === "string" && v.trim() ? (
+              <ContractLink occ={v} compact />
+            ) : (
+              <span className="text-slate-500">—</span>
+            )}
+            <FloorBreachBadge workflowId={String(row.workflow_id)} />
+          </span>
+          <StrategyTag row={row} />
         </span>
       ),
     },
@@ -862,6 +865,30 @@ export default async function LivePage() {
   );
 }
 
+// Which strategy holds a position. The BFF sends strategy_id on each row; a row from an older BFF
+// falls back to the "/s-<strategy>/" segment of its workflow id. Nothing is shown when neither is
+// there.
+function strategyOf(row: Record<string, unknown>): string | null {
+  if (typeof row.strategy_id === "string" && row.strategy_id.trim()) {
+    return row.strategy_id;
+  }
+  const m = /\/s-([^/]+)\//.exec(String(row.workflow_id ?? ""));
+  return m ? m[1] : null;
+}
+
+function StrategyTag({ row }: { row: Record<string, unknown> }) {
+  const id = strategyOf(row);
+  if (!id) return null;
+  return (
+    <span
+      className="text-[11px] leading-tight text-slate-500"
+      title="Strategy that holds this position"
+    >
+      {id}
+    </span>
+  );
+}
+
 // One open position as a card, for widths where the Holdings table cannot fit. Carries every number
 // the table does: the pairs that cost the table its width (entry premium / current mark, and cost /
 // value) read naturally as "x -> y" on their own line, so nothing is dropped to gain the fit.
@@ -880,6 +907,7 @@ function HoldingCard({
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <ContractLink occ={symbol} compact stack={false} />
           <FloorBreachBadge workflowId={String(row.workflow_id)} />
+          <StrategyTag row={row} />
         </span>
         <span className="shrink-0 font-medium text-slate-200">
           &times;{qtyCell(null, row)}
