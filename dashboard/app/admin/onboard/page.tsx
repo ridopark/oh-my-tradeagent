@@ -166,7 +166,29 @@ const copytradeLottoConfig = (brokerTarget: string) =>
 // injected or supplied per-tenant), enabled:false so the row is created dormant. NOTE: a watchlist
 // row alone does NOT arm the strategy — it also needs the Discord sidecar WATCHLIST_MIRROR_ADDITIONAL_
 // TARGETS mapping + a real-time stock feed, both out-of-band. The form surfaces that advisory.
-const watchlistConfig = (brokerTarget: string) =>
+// The exit rule differs by mode. PAPER gets the rule under forward test on staging_paper (3:1
+// target, 25% trail on the whole position, entry veto, event-day skip, size and volume filters;
+// docs/strategies/watchlist-target-then-trail-exit.md). LIVE keeps the previous rule: the new one
+// is unproven and must not become a real-money default by being in a template.
+const WATCHLIST_PAPER_RULE = {
+  tp_ratio: 3.0,
+  tp_partial_fraction: 0,
+  trail_giveback_pct: 0.25,
+  entry_max_spread_pct: 0.1,
+  entry_min_premium: 0.2,
+  skip_event_days: true,
+  entry_large_cap_only: true,
+  entry_min_avg_dollar_volume: 1000000000,
+  entry_min_option_volume: 500,
+};
+const WATCHLIST_LIVE_RULE = {
+  tp_ratio: 2.0,
+  tp_partial_fraction: 0.5,
+  trail_giveback_pct: 0.3,
+  no_progress_time_stop_secs: 2700,
+};
+
+const watchlistConfig = (brokerTarget: string, live: boolean) =>
   JSON.stringify(
     {
       schema_version: 1,
@@ -181,22 +203,13 @@ const watchlistConfig = (brokerTarget: string) =>
       gap_tolerance_pct: 0.005,
       equity_emit_delta_pct: 0.0005,
       sl_pct: 0.3,
-      tp_ratio: 3.0,
-      tp_partial_fraction: 0,
-      trail_giveback_pct: 0.25,
-      entry_max_spread_pct: 0.1,
-      entry_min_premium: 0.2,
-      skip_event_days: true,
-      entry_large_cap_only: true,
-      entry_min_avg_dollar_volume: 1000000000,
-      entry_min_option_volume: 500,
+      ...(live ? WATCHLIST_LIVE_RULE : WATCHLIST_PAPER_RULE),
       force_close_eod_et: "15:30",
       no_entry_within_close_minutes: 30,
       eod_force_flatten: true,
       exit_floor_abs: 0.05,
       exit_floor_pct: 0.5,
       expiry_day_floor: 0.01,
-      exit_market_fallback_secs: 30,
       max_signal_age_bto_secs: 30,
       max_signal_age_stc_secs: 60,
       enabled: false,
@@ -216,8 +229,8 @@ const STRATEGY_TEMPLATES: Record<string, { paper: string; live: string }> = {
     live: copytradeLottoConfig("alpaca-live"),
   },
   "watchlist-trigger-v1": {
-    paper: watchlistConfig("alpaca-paper"),
-    live: watchlistConfig("alpaca-live"),
+    paper: watchlistConfig("alpaca-paper", false),
+    live: watchlistConfig("alpaca-live", true),
   },
 };
 const CATALOG_STRATEGY_IDS = Object.keys(STRATEGY_TEMPLATES);

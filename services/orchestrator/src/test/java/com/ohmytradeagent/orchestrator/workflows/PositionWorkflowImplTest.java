@@ -815,6 +815,7 @@ class PositionWorkflowImplTest {
       throws Exception {
     when(calendar.durationUntilEodEt()).thenReturn(Duration.ofMillis(100));
     when(exec.placeOrder(any())).thenReturn(submittedResult());
+    when(calendar.isMarketOpen()).thenReturn(true);
     PositionWorkflow stub = newStub(id);
     PositionWorkflowInput in = input(5);
     in.setContractSymbol(FUTURE_OCC_SYMBOL);
@@ -853,10 +854,94 @@ class PositionWorkflowImplTest {
         .isEqualTo(sells.get(0).getIntentKey() + ":market")
         .as("a distinct key, so the broker sees a new order");
 
-    stub.onFill(fill("brk-mkt", 5L, new BigDecimal("1.90")));
+    stub.onFill(fill("brk-exit", 5L, new BigDecimal("1.90")));
     WorkflowStub.fromTyped(stub).getResult(String.class);
     assertThat(captureAll("PositionClosed")).hasSize(1);
     assertThat(captureAll("EodForceFlattenFailed")).isEmpty();
+  }
+
+  // The limit sells 2 of 5 before the wait ends: only the other 3 go to market.
+  @Test
+  void marketFallback_limitPartlyFilled_sellsOnlyTheResidualAtMarket() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback-partial", 30L);
+    // Fills are booked per broker order (cumulative), so the market order needs its own id.
+    OrderIntentResult marketOrder = submittedResult();
+    marketOrder.setBrokerOrderId("brk-mkt");
+    when(exec.placeOrder(any())).thenReturn(submittedResult()).thenReturn(marketOrder);
+
+    waitForPlaceOrderCount(1);
+    stub.onFill(fill("brk-exit", 2L, new BigDecimal("2.40")));
+    env.sleep(Duration.ofMinutes(1));
+    waitForPlaceOrderCount(2);
+
+    List<OrderIntent> sells = placedSells();
+    assertThat(sells.get(1).getLimitPrice()).isNull();
+    assertThat(sells.get(1).getQty()).isEqualTo(3L);
+
+    stub.onFill(fill("brk-mkt", 3L, new BigDecimal("1.90")));
+    WorkflowStub.fromTyped(stub).getResult(String.class);
+    assertThat(captureAll("PositionClosed")).hasSize(1);
+  }
+
+  // A market order sent to a closed market is rejected (half days, holidays, a late timer).
+  @Test
+  void marketFallback_marketClosed_placesNoMarketOrder_andStaysOpen() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback-closed", 30L);
+    when(calendar.isMarketOpen()).thenReturn(false);
+
+    env.sleep(Duration.ofMinutes(1));
+    waitForAuditKind("EodForceFlattenFailed");
+
+    assertThat(placedSells()).hasSize(1);
+    assertThat(captureKind("EodForceFlattenFailed").getSubject())
+        .containsEntry("note", "market_closed_no_market_order");
+    assertThat(stub.positionState().remainingQty()).isEqualTo(5L);
+  }
+
+  // A rejected market order must not fail the workflow with the lot still held.
+  @Test
+  void marketFallback_marketOrderRejected_workflowStaysAlive() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback-rejected", 30L);
+    when(exec.placeOrder(any()))
+        .thenReturn(submittedResult())
+        .thenThrow(
+            io.temporal.failure.ApplicationFailure.newNonRetryableFailure(
+                "Alpaca rejected order (422, non-duplicate)", "InvalidRequestError"));
+
+    env.sleep(Duration.ofMinutes(1));
+    waitForAuditKind("EodForceFlattenFailed");
+
+    assertThat(captureKind("EodForceFlattenFailed").getSubject())
+        .containsEntry("note", "market_order_rejected");
+    assertThat(stub.positionState().remainingQty()).as("still running, still held").isEqualTo(5L);
+    assertThat(captureAll("PositionClosed")).isEmpty();
+  }
+
+  // An operator take-profit that touched and fell back stays a limit; it is never market-sold.
+  @Test
+  void marketFallback_operatorTarget_neverGoesToMarket() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    when(calendar.isMarketOpen()).thenReturn(true);
+    PositionWorkflow stub = newStub("pos-mkt-fallback-target");
+    PositionWorkflowInput in = futureInput(5);
+    in.setExitFloorAbs(new BigDecimal("0.05"));
+    in.setExitFillTtlSecs(2L);
+    in.setExitMarketFallbackSecs(30L);
+    WorkflowStub.fromTyped(stub).start(in);
+    confirmEntry(stub, 5L);
+    stub.setTarget(setTargetRequest("ops-1", new BigDecimal("0.50")));
+
+    stub.chandelierTick(tickWithBid(new BigDecimal("3.45"), new BigDecimal("3.60")));
+    waitForPlaceOrderCount(1);
+    env.sleep(Duration.ofMinutes(2));
+
+    assertThat(placedSells()).hasSize(1);
+    assertThat(placedSells().get(0).getLimitPrice()).isNotNull();
+    assertThat(captureAll("FlattenMarketFallback")).isEmpty();
   }
 
   // A cancel the broker did not confirm may leave the limit resting: a market sell beside it could

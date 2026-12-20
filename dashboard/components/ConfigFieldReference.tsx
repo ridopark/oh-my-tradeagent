@@ -99,7 +99,7 @@ const CONFIG_FIELDS: ConfigField[] = [
     field: "exit_market_fallback_secs",
     what: "Limit, then market: how long a scheduled whole-position sell waits as a limit before the rest is sold at market.",
     effect:
-      "Applies to the sells placed as a limit at the bid: end of day, expiry, trailing stop and operator target. If the limit has not filled after this many seconds and the broker confirms it cancelled with nothing filled, the remainder is sold with a market order. If the cancel is not confirmed, no market order is sent and the usual alert fires. Stop-loss and force-close sells are already market orders. Unset: limit only.",
+      "Applies to the sells placed as a limit at the bid: end of day, expiry and trailing stop (an operator target is excluded and stays a limit). The limit waits this many seconds; whatever has not filled is cancelled and sold with a market order. The market order is sent only if the cancel is confirmed, the market is open and the order is accepted; otherwise nothing more is sent and the usual alert fires. Stop-loss and force-close sells are already market orders. Unset: limit only.",
     example:
       "30 — the 15:30 ET sell rests at the bid for 30 seconds, then anything unsold goes at market.",
   },

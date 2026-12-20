@@ -6,6 +6,7 @@ import com.ohmytradeagent.contract.OrderIntentResult;
 import com.ohmytradeagent.exec.alert.BrokerRejectionAlerter;
 import com.ohmytradeagent.exec.broker.BrokerClientRegistry;
 import com.ohmytradeagent.exec.broker.BrokerFillDetail;
+import com.ohmytradeagent.exec.broker.BrokerOrderStatus;
 import com.ohmytradeagent.exec.broker.CancelResponse;
 import com.ohmytradeagent.exec.broker.ClientOrderId;
 import com.ohmytradeagent.exec.broker.OptionsBroker;
@@ -218,6 +219,10 @@ public class ExecActivitiesImpl implements ExecActivities {
     CancelResponse cancel = broker.cancelOrder(row.brokerOrderId());
     switch (cancel.outcome()) {
       case CANCELLED -> {
+        // The broker acknowledges a cancel while the order is still pending-cancel and can still
+        // fill. Give it a moment to reach a terminal state before reading the fill, so the snapshot
+        // below is not taken ahead of a late fill.
+        awaitTerminalAfterCancel(broker, row.brokerOrderId(), intentKey);
         // #819: a cancelled order may have PARTIALLY — or, in the stale-cancel-response race,
         // FULLY — filled first. Pull broker truth (the ALREADY_FILLED branch's proven read; works
         // post-cancel) and route by quantity: a FULL fill reconciles to FILLED exactly like
@@ -265,6 +270,41 @@ public class ExecActivitiesImpl implements ExecActivities {
       }
     }
     return journal.findByIntentKey(intentKey).map(ExecActivitiesImpl::result).orElseThrow();
+  }
+
+  static final int CANCEL_CONFIRM_ATTEMPTS = 8;
+  static final long CANCEL_CONFIRM_POLL_MS = 250L;
+
+  /**
+   * Poll the broker until the just-cancelled order is no longer OPEN, for at most {@link
+   * #CANCEL_CONFIRM_ATTEMPTS} x {@link #CANCEL_CONFIRM_POLL_MS}. Best-effort: a failed or absent
+   * status read ends the wait, and an order still OPEN after the last attempt is logged and handled
+   * as before (the fill snapshot that follows is then only a point-in-time read).
+   */
+  private static void awaitTerminalAfterCancel(
+      OptionsBroker broker, String brokerOrderId, String intentKey) {
+    for (int attempt = 0; attempt < CANCEL_CONFIRM_ATTEMPTS; attempt++) {
+      BrokerOrderStatus status;
+      try {
+        status = broker.getOrderStatus(brokerOrderId);
+      } catch (RuntimeException e) {
+        return;
+      }
+      if (status != BrokerOrderStatus.OPEN) {
+        return;
+      }
+      try {
+        Thread.sleep(CANCEL_CONFIRM_POLL_MS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+    log.warn(
+        "cancelOrder: order still pending-cancel after {} ms intent_key={} broker_order_id={}",
+        CANCEL_CONFIRM_ATTEMPTS * CANCEL_CONFIRM_POLL_MS,
+        intentKey,
+        brokerOrderId);
   }
 
   @Override

@@ -179,7 +179,7 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
   {
     field: "exit_market_fallback_secs",
     kind: "number",
-    description: "Limit, then market. When set, a scheduled whole-position sell that is placed as a bounded limit (end of day, expiry, trailing stop, operator target) waits this many seconds for a fill instead of the exit-fill TTL; if it has not filled and the broker confirms the limit order cancelled with nothing filled, the remaining quantity is sold with a market order. Stop-loss, time-stop, kill-switch and force-close sells are already market orders and are unaffected. Opt-in: absent keeps the limit-only behaviour (alert and stay open).",
+    description: "Limit, then market. When set, a scheduled whole-position sell that is placed as a bounded limit (end of day, expiry, trailing stop) waits this many seconds, booking any fill; what is left is then cancelled and sold with a market order. The market order is sent only if the cancel is confirmed, the market is open and the order is accepted; otherwise the position stays open on the failure-alert path. An operator target is excluded and stays a limit. Stop-loss, time-stop, kill-switch and force-close sells are already market orders and are unaffected. Opt-in: absent keeps the limit-only behaviour (alert and stay open).",
   },
   {
     field: "exit_reprice_steps",

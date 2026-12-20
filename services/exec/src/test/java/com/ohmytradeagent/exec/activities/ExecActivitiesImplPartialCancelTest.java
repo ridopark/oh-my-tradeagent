@@ -128,6 +128,26 @@ class ExecActivitiesImplPartialCancelTest {
     verify(journal).markFilled("wf-1:entry", 21L, new BigDecimal("2.79"), T, "cancel_reconcile");
   }
 
+  // The broker acknowledges a cancel while the order is still pending-cancel. The fill must be read
+  // only after the order reaches a terminal state, or a fill that lands in between is missed.
+  @Test
+  void cancelAcknowledgedWhileStillOpen_waitsForTerminalBeforeReadingTheFill() {
+    when(broker.cancelOrder("brk-1")).thenReturn(CancelResponse.ok());
+    when(broker.getOrderStatus("brk-1"))
+        .thenReturn(
+            com.ohmytradeagent.exec.broker.BrokerOrderStatus.OPEN,
+            com.ohmytradeagent.exec.broker.BrokerOrderStatus.CANCELLED);
+    when(broker.getPartialFillSnapshot("brk-1"))
+        .thenReturn(new BrokerFillDetail(2L, new BigDecimal("2.805"), T));
+
+    exec.cancelOrder("wf-1:entry");
+
+    org.mockito.InOrder order = org.mockito.Mockito.inOrder(broker);
+    order.verify(broker, org.mockito.Mockito.times(2)).getOrderStatus("brk-1");
+    order.verify(broker).getPartialFillSnapshot("brk-1");
+    verify(journal).markCancelledWithFill("wf-1:entry", 2L, new BigDecimal("2.805"), T);
+  }
+
   @Test
   void cancelledWithZeroFill_byteIdenticalPlainCancel() {
     when(broker.cancelOrder("brk-1")).thenReturn(CancelResponse.ok());
