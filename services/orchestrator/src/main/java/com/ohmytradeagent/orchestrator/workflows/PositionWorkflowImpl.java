@@ -1244,6 +1244,13 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   private boolean flattenAwaitingLateFill;
 
   /**
+   * Limit-then-market only: the intent key of the flatten order placed last (the limit, or its
+   * {@code :market} follow-up). Null otherwise, so the next-session retry loop reconstructs the key
+   * exactly as before.
+   */
+  private String lastFlattenPlacedKey;
+
+  /**
    * Phase 4 (PLAN-2026-06-24-trading-remediation): latched true by the one-shot next-session timer
    * armed in the run()-tail alive-block under {@link #VERSION_FLATTEN_RETRY_NEXT_SESSION} v&gt;=1.
    * On wake the loop re-attempts the bounded flatten and resets the latch. {@code
@@ -2397,10 +2404,12 @@ public class PositionWorkflowImpl implements PositionWorkflow {
             // the shared booked ledger; getting it wrong would reconcile the WRONG key while a live
             // SELL still rests → double SELL → naked short.
             String restingKey =
-                Workflow.getInfo().getWorkflowId()
-                    + ":exit:flatten-"
-                    + reason
-                    + (flattenRetrySessions > 0 ? ":retry-" + flattenRetrySessions : "");
+                lastFlattenPlacedKey != null
+                    ? lastFlattenPlacedKey
+                    : Workflow.getInfo().getWorkflowId()
+                        + ":exit:flatten-"
+                        + reason
+                        + (flattenRetrySessions > 0 ? ":retry-" + flattenRetrySessions : "");
             // Wake on either a late fill of the resting order OR the next-session retry timer.
             Workflow.await(() -> lastFillEvent != null || retryFlattenArmed);
             if (lastFillEvent != null) {
@@ -4994,12 +5003,19 @@ public class PositionWorkflowImpl implements PositionWorkflow {
       return remainingQty == 0;
     }
 
-    // Limit-then-market (StrategyConfig.exit_market_fallback_secs): a bounded LIMIT waits the
-    // configured seconds instead of the exit-fill TTL. No getVersion marker: this is reached only
-    // when the input carries the field, which no history recorded before it existed does.
-    Long marketFallbackSecs = flattenLimit == null ? null : input.getExitMarketFallbackSecs();
-    boolean marketFallback = marketFallbackSecs != null && marketFallbackSecs > 0;
-    long ttl = marketFallback ? marketFallbackSecs : resolveExitFillTtlSecs();
+    // Limit-then-market (StrategyConfig.exit_market_fallback_secs) owns the rest of a bounded
+    // LIMIT's life when configured. No getVersion marker: this is reached only when the input
+    // carries the field, which no history recorded before it existed does. operator_target is
+    // excluded: a take-profit that touched and fell back must stay a limit, not sell at any price.
+    lastFlattenPlacedKey = null; // set again only by the limit-then-market path below
+    Long marketFallbackSecs = input.getExitMarketFallbackSecs();
+    if (flattenLimit != null
+        && marketFallbackSecs != null
+        && marketFallbackSecs > 0
+        && !"operator_target".equals(reason)) {
+      return flattenLimitThenMarket(reason, kindDone, flattenIntentKey, marketFallbackSecs);
+    }
+    long ttl = resolveExitFillTtlSecs();
     Workflow.await(Duration.ofSeconds(ttl), () -> lastFillEvent != null);
 
     if (lastFillEvent != null) {
@@ -5112,15 +5128,6 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         return false;
       }
     }
-    // Limit-then-market: sell the remainder at MARKET, but ONLY when the broker confirmed the limit
-    // CANCELLED with nothing filled (no terminalFill reached here). A cancel that was rejected or
-    // threw may leave the limit resting; a market sell beside it could sell the lot twice, so that
-    // case keeps the stay-alive path below.
-    if (marketFallback
-        && cancelled != null
-        && cancelled.getState() == OrderIntentResult.State.CANCELLED) {
-      return flattenAtMarketAfterLimit(reason, kindDone, flattenIntentKey + ":market");
-    }
     // Guardrail #7: ONLY a genuine unfilled rest (terminalFill == null) reaches here. Emit the loud
     // failure audit and stay ALIVE (never zero remainingQty, never emit PositionClosed). The caller
     // re-arms / the main loop applies a late fill of the resting order.
@@ -5142,13 +5149,77 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   }
 
   /**
-   * Limit-then-market, second leg: the bounded limit was confirmed cancelled unfilled, so place the
-   * remaining quantity at MARKET under its own intent key and wait the normal exit-fill TTL. A fill
-   * is booked through the shared exit-fill path. No fill within the TTL: best-effort cancel, book
-   * whatever the broker reports for this key, and otherwise fall back to the loud failure audit and
-   * the stay-alive path, exactly as an unfilled limit does.
+   * Limit, then market (StrategyConfig.exit_market_fallback_secs). The bounded limit {@code
+   * limitKey} is already placed. Wait {@code limitSecs}, booking every fill that arrives; cancel
+   * what is left; book any fill the cancel reports; then sell the residual at MARKET under {@code
+   * limitKey + ":market"}.
+   *
+   * <p>The market order is sent only when all of these hold, and otherwise the lot stays open on
+   * the existing failure-audit path (which pages and re-attempts at the next session):
+   *
+   * <ul>
+   *   <li>the cancel came back CANCELLED — a rejected or thrown cancel may leave the limit resting,
+   *       and a market sell beside it could sell the lot twice. Exec waits up to about two seconds
+   *       for the broker's terminal state; an order still pending-cancel after that comes back as
+   *       not cancelled, so it lands here too;
+   *   <li>the market is open — a market order sent to a closed market is rejected;
+   *   <li>the market order is accepted — a rejection is caught here, never thrown out of the
+   *       workflow.
+   * </ul>
+   *
+   * <p>A partial fill of the limit is booked and only the residual goes to market. A late fill of
+   * the cancelled limit that arrives during the market leg's wait is booked too; if that leaves
+   * nothing to sell, the market order is cancelled.
    */
-  private boolean flattenAtMarketAfterLimit(String reason, String kindDone, String marketKey) {
+  private boolean flattenLimitThenMarket(
+      String reason, String kindDone, String limitKey, long limitSecs) {
+    lastFlattenPlacedKey = limitKey;
+    awaitAndBookFlattenFills(reason, limitSecs, null);
+    if (remainingQty > 0) {
+      OrderIntentResult cancelled = null;
+      try {
+        cancelled = exec.cancelOrder(limitKey);
+      } catch (RuntimeException ignored) {
+        // Treated as an unconfirmed cancel below.
+      }
+      FillSignalPayload terminalFill = terminalFillFrom(cancelled);
+      if (terminalFill == null) {
+        try {
+          terminalFill = terminalFillFrom(exec.getOrderStatus(limitKey));
+        } catch (RuntimeException ignored) {
+          // No broker truth available; a late onFill still drains the lot.
+        }
+      }
+      if (terminalFill != null) {
+        bookFlattenDelta(reason, limitKey, terminalFill);
+      }
+      if (remainingQty > 0) {
+        boolean cancelConfirmed =
+            cancelled != null && cancelled.getState() == OrderIntentResult.State.CANCELLED;
+        if (!cancelConfirmed) {
+          return flattenStaysOpen(reason, "limit_cancel_unconfirmed_no_market_order", null);
+        }
+        if (!calendar.isMarketOpen()) {
+          return flattenStaysOpen(reason, "market_closed_no_market_order", null);
+        }
+        sellResidualAtMarket(reason, limitKey + ":market");
+      }
+    }
+    if (remainingQty > 0) {
+      return false; // sellResidualAtMarket already audited why
+    }
+    flattenAwaitingLateFill = false;
+    auditLog(
+        kindDone,
+        subject(
+            "entry_signal_id", input.getEntrySignalId(),
+            "contract_symbol", input.getContractSymbol(),
+            "reason", reason));
+    return true;
+  }
+
+  /** Second leg of {@link #flattenLimitThenMarket}: the residual at MARKET, then its fill. */
+  private void sellResidualAtMarket(String reason, String marketKey) {
     auditLog(
         KIND_FLATTEN_MARKET_FALLBACK,
         subject(
@@ -5160,58 +5231,101 @@ public class PositionWorkflowImpl implements PositionWorkflow {
             reason,
             "remaining_qty",
             remainingQty));
-    discardStaleFill();
-    OrderIntentResult placed = exec.placeOrder(flattenIntent(marketKey, reason, null));
+    OrderIntentResult placed;
+    try {
+      placed = exec.placeOrder(flattenIntent(marketKey, reason, null));
+    } catch (RuntimeException e) {
+      // A rejected market order must not fail the workflow with the lot still held.
+      flattenStaysOpen(reason, "market_order_rejected", e.getMessage());
+      return;
+    }
+    lastFlattenPlacedKey = marketKey;
     if (placed.getState() == OrderIntentResult.State.CANCELLED) {
       handleBenignAlreadyFlatExit("flatten-" + reason, marketKey);
       flattenAwaitingLateFill = false;
-      return remainingQty == 0;
+      return;
     }
-    Workflow.await(Duration.ofSeconds(resolveExitFillTtlSecs()), () -> lastFillEvent != null);
-    if (lastFillEvent != null) {
+    boolean onlyMarketFills =
+        awaitAndBookFlattenFills(reason, resolveExitFillTtlSecs(), placed.getBrokerOrderId());
+    if (remainingQty == 0 && onlyMarketFills) {
+      return;
+    }
+    // Either the market order did not (fully) fill in time, or a late fill of the cancelled limit
+    // emptied the lot while the market order may still be working: cancel it and book what the
+    // broker reports for it.
+    OrderIntentResult cancelled = null;
+    try {
+      cancelled = exec.cancelOrder(marketKey);
+    } catch (RuntimeException ignored) {
+      // Best-effort; the status read below is the fallback.
+    }
+    FillSignalPayload terminalFill = terminalFillFrom(cancelled);
+    if (terminalFill == null) {
+      try {
+        terminalFill = terminalFillFrom(exec.getOrderStatus(marketKey));
+      } catch (RuntimeException ignored) {
+        // No broker truth available; a late onFill still drains the lot.
+      }
+    }
+    if (terminalFill != null && remainingQty > 0) {
+      bookFlattenDelta(reason, marketKey, terminalFill);
+    } else if (terminalFill != null && terminalFill.getFilledQty() > 0) {
+      // Both the cancelled limit and the market order sold: more was sold than was held here.
+      auditLog(
+          KIND_EOD_FORCE_FLATTEN_FAILED,
+          subject(
+              "entry_signal_id", input.getEntrySignalId(),
+              "contract_symbol", input.getContractSymbol(),
+              "reason", reason,
+              "market_filled_qty", terminalFill.getFilledQty(),
+              "note", "market_order_filled_after_limit_already_sold_the_lot"));
+    }
+    if (remainingQty > 0) {
+      flattenStaysOpen(reason, "market_after_limit_unfilled_workflow_stays_alive", null);
+    }
+  }
+
+  /**
+   * Wait up to {@code secs} for fills, booking each as it arrives, until the lot is flat. Returns
+   * false when a booked fill belonged to an order other than {@code expectedBrokerOrderId} (null =
+   * do not check).
+   */
+  private boolean awaitAndBookFlattenFills(String reason, long secs, String expectedBrokerOrderId) {
+    long deadline = Workflow.currentTimeMillis() + secs * 1000L;
+    boolean onlyExpected = true;
+    while (remainingQty > 0) {
+      long left = deadline - Workflow.currentTimeMillis();
+      if (left <= 0) {
+        break;
+      }
+      Workflow.await(Duration.ofMillis(left), () -> lastFillEvent != null);
+      if (lastFillEvent == null) {
+        break;
+      }
       FillSignalPayload drained = lastFillEvent;
+      if (expectedBrokerOrderId != null
+          && !expectedBrokerOrderId.equals(drained.getBrokerOrderId())) {
+        onlyExpected = false;
+      }
       emitExitFill("flatten-" + reason, drained);
       clearDrainedFill(drained);
-    } else {
-      OrderIntentResult cancelled = null;
-      try {
-        cancelled = exec.cancelOrder(marketKey);
-      } catch (RuntimeException ignored) {
-        // Best-effort; reconciliation closes the loop on the real broker-side state.
-      }
-      FillSignalPayload terminalFill = terminalFillFrom(cancelled);
-      if (terminalFill != null) {
-        bookFlattenDelta(reason, marketKey, terminalFill);
-      }
     }
-    if (remainingQty == 0) {
-      flattenAwaitingLateFill = false;
-      auditLog(
-          kindDone,
-          subject(
-              "entry_signal_id",
-              input.getEntrySignalId(),
-              "contract_symbol",
-              input.getContractSymbol(),
-              "reason",
-              reason,
-              "note",
-              "market_after_limit"));
-      return true;
-    }
-    auditLog(
-        KIND_EOD_FORCE_FLATTEN_FAILED,
+    return onlyExpected;
+  }
+
+  /** The lot is still held: loud failure audit, stay alive for a late fill or the next session. */
+  private boolean flattenStaysOpen(String reason, String note, String error) {
+    Map<String, Object> subject =
         subject(
-            "entry_signal_id",
-            input.getEntrySignalId(),
-            "contract_symbol",
-            input.getContractSymbol(),
-            "reason",
-            reason,
-            "remaining_qty",
-            remainingQty,
-            "note",
-            "market_after_limit_unfilled_workflow_stays_alive"));
+            "entry_signal_id", input.getEntrySignalId(),
+            "contract_symbol", input.getContractSymbol(),
+            "reason", reason,
+            "remaining_qty", remainingQty,
+            "note", note);
+    if (error != null) {
+      subject.put("error", error);
+    }
+    auditLog(KIND_EOD_FORCE_FLATTEN_FAILED, subject);
     flattenAwaitingLateFill = true;
     return false;
   }

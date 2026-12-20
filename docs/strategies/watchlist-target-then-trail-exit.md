@@ -3,7 +3,7 @@
 Status: **running on the paper account `staging_paper` since 2026-12-19; unproven; not for a real-money account.**
 See "Where it is running" and "Independent review" below.
 Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, sections 27u and the account simulation).
-Last brought up to date 2026-12-20 (UTC), after limit-then-market was switched on (settings version 11).
+Last brought up to date 2026-12-20 (UTC), after limit-then-market was switched on again (settings version 13).
 
 **The rule in one paragraph.** When a stock on the day's list crosses its level, the engine buys the listed option,
 unless one of five entry checks says no: an event day, a company not on the large-company list, a stock trading
@@ -20,7 +20,7 @@ gate described further down was tested and dropped; it is not part of what runs.
 
 | Account | State |
 |---|---|
-| `staging_paper` (paper) | On since 2026-12-19, settings version 11. First trading day under this rule: 2026-12-21. |
+| `staging_paper` (paper) | On since 2026-12-19, settings version 13. First trading day under this rule: 2026-12-21. |
 | `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
 
 Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `watchlist-trigger-v1`):
@@ -32,6 +32,8 @@ Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `w
 | 9 | 2026-12-19 | `skip_event_days` on. |
 | 10 | 2026-12-19 | The three size and volume filters on. |
 | 11 | 2026-12-20 (UTC) | `exit_market_fallback_secs` 30: limit, then market (#1121). |
+| 12 | 2026-12-20 (UTC) | `exit_market_fallback_secs` removed again, pending the fixes from the review. |
+| 13 | 2026-12-20 (UTC) | `exit_market_fallback_secs` 30 again, at the operator's instruction, ahead of the fix (#1123) being deployed. |
 
 What `staging_paper` holds, beyond the table in "Settings that express this rule":
 
@@ -123,13 +125,20 @@ settings, ranges from resampling days:
 
 - The limit is the bid read from the quote just before the order, never below a floor (`exit_floor_abs` 0.05 or
   `exit_floor_pct` 0.5 of the bid, whichever is higher). If the quote cannot be read it is a market order.
-- After the wait the engine cancels the limit. It sends the market order only if the broker confirms the cancel
-  with nothing filled (audit kind `FlattenMarketFallback`). If the cancel is not confirmed it sends nothing more,
-  because a market order beside a resting limit could sell the position twice; it records
-  `EodForceFlattenFailed`, which raises an alert, and keeps the position.
-- Not covered: if the limit fills only part of the position, the rest is not sent to market; it stays open on the
-  alert path. An unfilled market order is picked up only from the broker's fill notification. Neither path has a test,
-  and no order had gone through limit-then-market when it was switched on.
+- **Limit, then market is on at 30 seconds, and needs the rebuilt code (#1123) running.** It was switched on on
+  2026-12-20 (settings version 11), switched off the same day (version 12) after a review found that a rejected
+  market order would have failed the position's workflow with the position still held, and that a cancel was
+  treated as final before the broker had finished it, and switched on again at the operator's instruction
+  (version 13) while #1123 was in review. If #1123 is not deployed before a session opens, switch it off.
+- As rebuilt: the limit waits the configured seconds and any fill is booked. What is left is cancelled and sold
+  with a market order (audit kind `FlattenMarketFallback`), but only if the cancel is confirmed, the market is open
+  and the order is accepted. Otherwise nothing more is sent; `EodForceFlattenFailed` raises an alert and the position
+  stays open for the next session. An operator target is excluded and stays a limit.
+- The order service waits up to two seconds for a cancel to become final. A limit still pending after that is
+  reported as not cancelled, so no market order is sent and the alert path takes over.
+- Remaining risk when it is on: a market order has no price floor. After an alert on the trailing-stop path the
+  trail stays armed and re-fires on the next tick under the same order key, which the broker may reject (this is
+  also true of the limit-only path and is not fixed). No real order has gone through limit-then-market.
 - Without the setting the wait is the exit-fill time-out (90 seconds by default) and an unfilled limit is not
   followed by a market order.
 - The backtest sold at the recorded bid with no delay, so it does not show what a market order costs on a thin contract.
@@ -190,7 +199,8 @@ Three more entry filters, each its own setting and each off unless set. A trigge
 
 **The list** (2026-12-19): funds SPY, QQQ, IWM, GLD, DRAM; companies AAPL, ABBV, ABNB, AMD, AMZN, ARM, AVGO, BABA,
 CAT, COIN, COST, CRM, CRWD, DELL, GE, GOOGL, HD, HOOD, IBM, INTC, LRCX, META, MRVL, MSFT, MU, NOW, NVDA, ORCL, PANW,
-PLTR, QCOM, SNOW, TSLA, TSM, UNH, UPS. Eight names are in the file's "near $50 billion or not verified" group:
+PLTR, QCOM, SNOW, TSLA, TSM, UNH, UPS. On 2026-12-20 another 39 well-known large companies that the first
+version left out were added (among them NFLX, GOOG, JPM, LLY, WMT, V, MA, XOM); the file is the reference. Eight names are in the file's "near $50 billion or not verified" group:
 CRWV, DDOG, NET, SKHY, SNDK, SPCX, TGT, WDC. Being in the file, they are treated as large and may trade; the
 backtest's main figure also counted them as large. Any ticker not in the file is skipped.
 
@@ -227,6 +237,14 @@ Each filter alone, on the 836 trades (ranges from resampling days):
 - By stock, on the 836: the largest totals came from SPY (175 trades, +8.1% each) and QQQ (186 trades), then TSLA,
   AAPL and HOOD (5 trades). The largest losses came from META (18 trades), RDDT (6), INTC and SMCI. The best single
   trade was a SPY call on 18 December (+419%); the worst a SNOW put on 25 June (−63%).
+
+Two things the table above overstates, found in review on 2026-12-20:
+
+- The October to December trades have no option-volume data, so in the backtest they passed the 500-contract
+  filter unchecked. They supply the best part of the 646-trade figure (167 trades at +19.2%). The engine checks
+  every trade.
+- The engine reads "contracts traded so far today" once, when the level is crossed, and a rejected trigger is not
+  looked at again. A breakout in the first minutes on a contract that has not yet traded 500 is skipped for the day.
 
 **Is this curve-fitting?** Yes, in part. Checks run on 2026-12-19 (`code/overfit_check.py` in the research folder):
 

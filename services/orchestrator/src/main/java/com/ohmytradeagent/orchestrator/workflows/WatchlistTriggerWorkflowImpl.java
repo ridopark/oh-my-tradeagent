@@ -192,14 +192,14 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
           .build();
 
   /**
-   * Liquidity reads for the entry filters: bounded (two attempts, 30s overall) so a market-data
+   * Liquidity reads for the entry filters: bounded (two attempts, 8s overall) so a market-data
    * outage rejects the entry as "unavailable" instead of holding the trigger in retry.
    */
   private static final ActivityOptions LIQUIDITY_OPTIONS =
       ActivityOptions.newBuilder()
           .setTaskQueue(MARKET_DATA_TASK_QUEUE)
-          .setStartToCloseTimeout(Duration.ofSeconds(10))
-          .setScheduleToCloseTimeout(Duration.ofSeconds(30))
+          .setStartToCloseTimeout(Duration.ofSeconds(3))
+          .setScheduleToCloseTimeout(Duration.ofSeconds(8))
           .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
           .build();
 
@@ -694,6 +694,17 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
                 payload.getStrike(),
                 payload.getRight().value()));
 
+    // 3b. Option-volume filter (opt-in like 0c). It runs BEFORE the quote so the order is never
+    // priced from a quote that aged while this read was in flight.
+    String optionFilter = optionVolumeFilter(config, resolved.optionSymbol());
+    if (optionFilter != null) {
+      logAudit(
+          payload,
+          KIND_TRIGGER_FIRE_REJECTED,
+          subject("ticker", payload.getTicker(), "reason", "entry_filter", "detail", optionFilter));
+      return outcome(payload, "entry_filter");
+    }
+
     // 4. Option quote -> premium (fail-closed if no quote).
     OptionQuoteResult quote = fetchQuote(payload, resolved.optionSymbol());
     BigDecimal premium = premiumOf(quote);
@@ -718,15 +729,6 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
               "bid", quote.getBid(),
               "ask", quote.getAsk()));
       return outcome(payload, "entry_veto");
-    }
-    // 4c. Option-volume filter (opt-in like 0c).
-    String optionFilter = optionVolumeFilter(config, resolved.optionSymbol());
-    if (optionFilter != null) {
-      logAudit(
-          payload,
-          KIND_TRIGGER_FIRE_REJECTED,
-          subject("ticker", payload.getTicker(), "reason", "entry_filter", "detail", optionFilter));
-      return outcome(payload, "entry_filter");
     }
     // Penny-tick the quote midpoint before it threads to the risk gate, sizing, and the BTO limit:
     // Alpaca rejects a >2dp option limit with a non-retryable 422 (issues #263/#266 round once at
