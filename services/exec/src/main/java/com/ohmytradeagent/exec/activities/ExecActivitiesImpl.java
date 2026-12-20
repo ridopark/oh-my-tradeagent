@@ -220,9 +220,18 @@ public class ExecActivitiesImpl implements ExecActivities {
     switch (cancel.outcome()) {
       case CANCELLED -> {
         // The broker acknowledges a cancel while the order is still pending-cancel and can still
-        // fill. Give it a moment to reach a terminal state before reading the fill, so the snapshot
-        // below is not taken ahead of a late fill.
-        awaitTerminalAfterCancel(broker, row.brokerOrderId(), intentKey);
+        // fill. Give it a moment to reach a terminal state before reading the fill. If it is still
+        // open after that, it is NOT journaled CANCELLED: the row stays live so a later fill is
+        // still recorded, and the caller sees a cancel that did not complete.
+        if (!awaitTerminalAfterCancel(broker, row.brokerOrderId())) {
+          log.warn(
+              "cancelOrder: order still pending-cancel after {} ms intent_key={} broker_order_id={}",
+              CANCEL_CONFIRM_BUDGET_MS,
+              intentKey,
+              row.brokerOrderId());
+          journal.markCancelFailed(intentKey, "still_pending_cancel");
+          return journal.findByIntentKey(intentKey).map(ExecActivitiesImpl::result).orElseThrow();
+        }
         // #819: a cancelled order may have PARTIALLY — or, in the stale-cancel-response race,
         // FULLY — filled first. Pull broker truth (the ALREADY_FILLED branch's proven read; works
         // post-cancel) and route by quantity: a FULL fill reconciles to FILLED exactly like
@@ -272,39 +281,37 @@ public class ExecActivitiesImpl implements ExecActivities {
     return journal.findByIntentKey(intentKey).map(ExecActivitiesImpl::result).orElseThrow();
   }
 
-  static final int CANCEL_CONFIRM_ATTEMPTS = 8;
+  static final long CANCEL_CONFIRM_BUDGET_MS = 2_000L;
   static final long CANCEL_CONFIRM_POLL_MS = 250L;
 
   /**
    * Poll the broker until the just-cancelled order is no longer OPEN, for at most {@link
-   * #CANCEL_CONFIRM_ATTEMPTS} x {@link #CANCEL_CONFIRM_POLL_MS}. Best-effort: a failed or absent
-   * status read ends the wait, and an order still OPEN after the last attempt is logged and handled
-   * as before (the fill snapshot that follows is then only a point-in-time read).
+   * #CANCEL_CONFIRM_BUDGET_MS} of wall clock including the reads themselves. Returns false only
+   * when the order was still OPEN at the deadline (pending-cancel: it can still fill). A failed or
+   * absent status read ends the wait and returns true, which keeps the pre-existing behaviour.
    */
-  private static void awaitTerminalAfterCancel(
-      OptionsBroker broker, String brokerOrderId, String intentKey) {
-    for (int attempt = 0; attempt < CANCEL_CONFIRM_ATTEMPTS; attempt++) {
+  private static boolean awaitTerminalAfterCancel(OptionsBroker broker, String brokerOrderId) {
+    long deadline = System.nanoTime() + CANCEL_CONFIRM_BUDGET_MS * 1_000_000L;
+    while (true) {
       BrokerOrderStatus status;
       try {
         status = broker.getOrderStatus(brokerOrderId);
       } catch (RuntimeException e) {
-        return;
+        return true;
       }
       if (status != BrokerOrderStatus.OPEN) {
-        return;
+        return true;
+      }
+      if (System.nanoTime() + CANCEL_CONFIRM_POLL_MS * 1_000_000L > deadline) {
+        return false;
       }
       try {
         Thread.sleep(CANCEL_CONFIRM_POLL_MS);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        return;
+        return false;
       }
     }
-    log.warn(
-        "cancelOrder: order still pending-cancel after {} ms intent_key={} broker_order_id={}",
-        CANCEL_CONFIRM_ATTEMPTS * CANCEL_CONFIRM_POLL_MS,
-        intentKey,
-        brokerOrderId);
   }
 
   @Override

@@ -71,6 +71,7 @@ class PositionWorkflowCarryForwardClassificationTest {
           "currentInFlightIntentKey",
           "lastFillEvent",
           "flattenAwaitingLateFill",
+          "lastFlattenPlacedKey", // only meaningful while a flatten is pending, which blocks a roll
           "retryFlattenArmed",
           "partialPlaceRetryPending",
           "partialPlaceRetryArmed",

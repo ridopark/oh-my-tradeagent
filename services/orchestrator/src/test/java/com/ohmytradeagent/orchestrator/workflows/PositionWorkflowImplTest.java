@@ -884,7 +884,24 @@ class PositionWorkflowImplTest {
     assertThat(captureAll("PositionClosed")).hasSize(1);
   }
 
-  // A market order sent to a closed market is rejected (half days, holidays, a late timer).
+  // The market order does not fill in time: it is cancelled and the lot stays open with an alert.
+  @Test
+  void marketFallback_marketOrderUnfilled_isCancelledAndStaysOpen() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    when(exec.getOrderStatus(anyString())).thenReturn(cancelledResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback-unfilled", 30L);
+
+    env.sleep(Duration.ofMinutes(15)); // 30s limit wait + the helper's 600s exit-fill time-out
+    waitForAuditKind("EodForceFlattenFailed");
+
+    assertThat(placedSells()).hasSize(2);
+    assertThat(captureKind("EodForceFlattenFailed").getSubject())
+        .containsEntry("note", "market_after_limit_unfilled_workflow_stays_alive");
+    Mockito.verify(exec, Mockito.atLeastOnce()).cancelOrder(Mockito.endsWith(":market"));
+    assertThat(stub.positionState().remainingQty()).isEqualTo(5L);
+  }
+
+  // A market order sent outside regular hours is rejected (a late timer, a next-session retry).
   @Test
   void marketFallback_marketClosed_placesNoMarketOrder_andStaysOpen() throws Exception {
     when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());

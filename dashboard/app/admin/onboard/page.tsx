@@ -160,7 +160,7 @@ const copytradeLottoConfig = (brokerTarget: string) =>
     2,
   );
 
-// Watchlist-trigger StrategyConfig template. Mirrors tenants/dev/strategies/watchlist-trigger-v1.yaml
+// Watchlist-trigger StrategyConfig template. PAPER mirrors tenants/dev/strategies/watchlist-trigger-v1.yaml
 // (the shipped-disabled reference) — the 2:1 breakout bracket with the chandelier trail. Same safe
 // omissions as copytradeConfig (broker_account_id / alert_webhook_url / tenant_id / strategy_id are
 // injected or supplied per-tenant), enabled:false so the row is created dormant. NOTE: a watchlist

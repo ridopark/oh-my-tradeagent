@@ -192,7 +192,7 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
           .build();
 
   /**
-   * Liquidity reads for the entry filters: bounded (two attempts, 30s overall) so a market-data
+   * Liquidity reads for the entry filters: bounded (two attempts, 8s overall) so a market-data
    * outage rejects the entry as "unavailable" instead of holding the trigger in retry.
    */
   private static final ActivityOptions LIQUIDITY_OPTIONS =

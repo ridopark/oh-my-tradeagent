@@ -148,6 +148,23 @@ class ExecActivitiesImplPartialCancelTest {
     verify(journal).markCancelledWithFill("wf-1:entry", 2L, new BigDecimal("2.805"), T);
   }
 
+  // Still pending-cancel after the wait: the order can still fill, so it must not be journaled
+  // CANCELLED (a later fill could then never be recorded) nor reported as a completed cancel.
+  @Test
+  void cancelStillOpenAfterTheWait_isNotJournaledCancelled() {
+    when(broker.cancelOrder("brk-1")).thenReturn(CancelResponse.ok());
+    when(broker.getOrderStatus("brk-1"))
+        .thenReturn(com.ohmytradeagent.exec.broker.BrokerOrderStatus.OPEN);
+
+    OrderIntentResult result = exec.cancelOrder("wf-1:entry");
+
+    verify(journal).markCancelFailed("wf-1:entry", "still_pending_cancel");
+    verify(journal, never()).markCancelled(anyString());
+    verify(journal, never()).markCancelledWithFill(anyString(), anyLong(), any(), any());
+    verify(broker, never()).getPartialFillSnapshot(anyString());
+    assertThat(result.getState()).isNotEqualTo(OrderIntentResult.State.CANCELLED);
+  }
+
   @Test
   void cancelledWithZeroFill_byteIdenticalPlainCancel() {
     when(broker.cancelOrder("brk-1")).thenReturn(CancelResponse.ok());

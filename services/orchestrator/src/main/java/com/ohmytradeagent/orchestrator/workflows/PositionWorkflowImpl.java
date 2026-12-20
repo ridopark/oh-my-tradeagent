@@ -5160,8 +5160,8 @@ public class PositionWorkflowImpl implements PositionWorkflow {
    * <ul>
    *   <li>the cancel came back CANCELLED — a rejected or thrown cancel may leave the limit resting,
    *       and a market sell beside it could sell the lot twice. Exec waits up to about two seconds
-   *       for the broker's terminal state before it reads the fill; an order still pending-cancel
-   *       after that is NOT distinguished here, and exec's reduce-only clamp is the backstop;
+   *       for the broker's terminal state; an order still pending-cancel after that comes back as
+   *       not cancelled, so it lands here too;
    *   <li>the market is open — a market order sent to a closed market is rejected;
    *   <li>the market order is accepted — a rejection is caught here, never thrown out of the
    *       workflow.
@@ -5183,6 +5183,13 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         // Treated as an unconfirmed cancel below.
       }
       FillSignalPayload terminalFill = terminalFillFrom(cancelled);
+      if (terminalFill == null) {
+        try {
+          terminalFill = terminalFillFrom(exec.getOrderStatus(limitKey));
+        } catch (RuntimeException ignored) {
+          // No broker truth available; a late onFill still drains the lot.
+        }
+      }
       if (terminalFill != null) {
         bookFlattenDelta(reason, limitKey, terminalFill);
       }
@@ -5262,6 +5269,16 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     }
     if (terminalFill != null && remainingQty > 0) {
       bookFlattenDelta(reason, marketKey, terminalFill);
+    } else if (terminalFill != null && terminalFill.getFilledQty() > 0) {
+      // Both the cancelled limit and the market order sold: more was sold than was held here.
+      auditLog(
+          KIND_EOD_FORCE_FLATTEN_FAILED,
+          subject(
+              "entry_signal_id", input.getEntrySignalId(),
+              "contract_symbol", input.getContractSymbol(),
+              "reason", reason,
+              "market_filled_qty", terminalFill.getFilledQty(),
+              "note", "market_order_filled_after_limit_already_sold_the_lot"));
     }
     if (remainingQty > 0) {
       flattenStaysOpen(reason, "market_after_limit_unfilled_workflow_stays_alive", null);
