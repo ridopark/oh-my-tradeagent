@@ -3,7 +3,7 @@
 Status: **running on the paper account `staging_paper` since 2026-12-19; unproven; not for a real-money account.**
 See "Where it is running" and "Independent review" below.
 Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, sections 27u and the account simulation).
-Last brought up to date 2026-12-19, after the size and volume filters were switched on (settings version 10).
+Last brought up to date 2026-12-20 (UTC), after limit-then-market was switched on (settings version 11).
 
 **The rule in one paragraph.** When a stock on the day's list crosses its level, the engine buys the listed option,
 unless one of five entry checks says no: an event day, a company not on the large-company list, a stock trading
@@ -20,7 +20,7 @@ gate described further down was tested and dropped; it is not part of what runs.
 
 | Account | State |
 |---|---|
-| `staging_paper` (paper) | On since 2026-12-19, settings version 10. First trading day under this rule: 2026-12-21. |
+| `staging_paper` (paper) | On since 2026-12-19, settings version 11. First trading day under this rule: 2026-12-21. |
 | `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
 
 Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `watchlist-trigger-v1`):
@@ -31,6 +31,7 @@ Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `w
 | 8 | 2026-12-19 | This rule: 3-to-1 target with nothing sold, 25% trail, no time stop, 4% size, veto, looser caps. |
 | 9 | 2026-12-19 | `skip_event_days` on. |
 | 10 | 2026-12-19 | The three size and volume filters on. |
+| 11 | 2026-12-20 (UTC) | `exit_market_fallback_secs` 30: limit, then market (#1121). |
 
 What `staging_paper` holds, beyond the table in "Settings that express this rule":
 
@@ -126,6 +127,9 @@ settings, ranges from resampling days:
   with nothing filled (audit kind `FlattenMarketFallback`). If the cancel is not confirmed it sends nothing more,
   because a market order beside a resting limit could sell the position twice; it records
   `EodForceFlattenFailed`, which raises an alert, and keeps the position.
+- Not covered: if the limit fills only part of the position, the rest is not sent to market; it stays open on the
+  alert path. An unfilled market order is picked up only from the broker's fill notification. Neither path has a test,
+  and no order had gone through limit-then-market when it was switched on.
 - Without the setting the wait is the exit-fill time-out (90 seconds by default) and an unfilled limit is not
   followed by a market order.
 - The backtest sold at the recorded bid with no delay, so it does not show what a market order costs on a thin contract.
