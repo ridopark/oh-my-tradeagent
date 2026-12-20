@@ -74,4 +74,22 @@ class WatchlistDailyRepositoryIT {
     assertThat(rows.get(0).get("source_message_id", String.class)).isEqualTo(REAL_MSG_ID);
     assertThat(rows.get(0).get("author", String.class)).isEqualTo("TradingTheTrend");
   }
+
+  @Test
+  void replica_roundTripsTheIdeas_andTheFirstListOfTheDayWins() {
+    WatchlistDailyRepository repo = new WatchlistDailyRepository(dsl, new ObjectMapper());
+    LocalDate day = LocalDate.of(2026, 12, 21);
+    List<Idea> first =
+        List.of(
+            new Idea("SPY", "C", "759", "ABOVE", new BigDecimal("757.5")),
+            new Idea("NVDA", "P", "197.5", "BELOW", new BigDecimal("192")));
+
+    assertThat(repo.findReplica(day)).isEmpty();
+    repo.recordReplica(day, REAL_MSG_ID, first);
+    repo.recordReplica(
+        day, "chat-messages-1-2", List.of(new Idea("QQQ", "C", "603", "ABOVE", BigDecimal.ONE)));
+
+    assertThat(repo.findReplica(day)).contains(first);
+    assertThat(repo.findReplica(day.plusDays(1))).isEmpty();
+  }
 }

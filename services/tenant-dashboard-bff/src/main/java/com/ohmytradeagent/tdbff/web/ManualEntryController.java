@@ -340,17 +340,7 @@ public class ManualEntryController {
     List<Map<String, Object>> ideas = new ArrayList<>();
     for (WatchlistToday.IdeaView v :
         today.ideas() == null ? List.<WatchlistToday.IdeaView>of() : today.ideas()) {
-      Map<String, Object> i = new LinkedHashMap<>();
-      i.put("ticker", v.idea().ticker());
-      i.put("right", v.idea().right());
-      i.put("strike", v.idea().strike());
-      i.put("direction", v.idea().direction());
-      i.put("level", v.idea().level());
-      i.put("status", v.status());
-      i.put("crossed_at", v.crossedAt() == null ? null : v.crossedAt().toString());
-      i.put("last", v.last());
-      i.put("distance_pct", v.distancePct());
-      ideas.add(i);
+      ideas.add(ideaJson(v));
     }
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("et_date", today.etDate().toString());
@@ -358,20 +348,40 @@ public class ManualEntryController {
     body.put("ideas", ideas);
     // Display only, and deliberately NOT in `ideas`: the entry picker treats `ideas` as today's.
     if (today.previous() != null) {
-      List<Map<String, Object>> previous = new ArrayList<>();
-      for (WatchlistDailyReader.Idea p : today.previous().ideas()) {
-        Map<String, Object> i = new LinkedHashMap<>();
-        i.put("ticker", p.ticker());
-        i.put("right", p.right());
-        i.put("strike", p.strike());
-        i.put("direction", p.direction());
-        i.put("level", p.level());
-        previous.add(i);
-      }
       body.put("previous_et_date", today.previous().etDate().toString());
-      body.put("previous_ideas", previous);
+      body.put("previous_ideas", today.previous().ideas().stream().map(this::ideaJson).toList());
+    }
+    // The replicated list, also kept out of `ideas`. Today's carries live status like `ideas`; an
+    // earlier one is static rows like `previous_ideas`.
+    if (today.replica() != null) {
+      WatchlistToday.Replica r = today.replica();
+      body.put("replicated_et_date", r.etDate().toString());
+      body.put(
+          "replicated_ideas",
+          r.views() != null
+              ? r.views().stream().map(this::ideaJson).toList()
+              : r.ideas().stream().map(this::ideaJson).toList());
     }
     return ResponseEntity.ok(body);
+  }
+
+  private Map<String, Object> ideaJson(WatchlistDailyReader.Idea p) {
+    Map<String, Object> i = new LinkedHashMap<>();
+    i.put("ticker", p.ticker());
+    i.put("right", p.right());
+    i.put("strike", p.strike());
+    i.put("direction", p.direction());
+    i.put("level", p.level());
+    return i;
+  }
+
+  private Map<String, Object> ideaJson(WatchlistToday.IdeaView v) {
+    Map<String, Object> i = ideaJson(v.idea());
+    i.put("status", v.status());
+    i.put("crossed_at", v.crossedAt() == null ? null : v.crossedAt().toString());
+    i.put("last", v.last());
+    i.put("distance_pct", v.distancePct());
+    return i;
   }
 
   /** Start the entry. 202 == the workflow is running; the gates run inside it. */

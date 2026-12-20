@@ -62,6 +62,23 @@ public class WatchlistDailyReader {
     return row == null ? null : new DatedIdeas(row.value1(), parse(row.value2().data()));
   }
 
+  /**
+   * The replicated list ({@code watchlist_replica_daily}, the orchestrator's mechanical re-build of
+   * the posted list) for {@code etDate}, else the most recent one before it; null when there is
+   * none. Throws on a database error, including the table not existing yet.
+   */
+  public DatedIdeas replicaOnOrBefore(LocalDate etDate) {
+    var row =
+        orchestratorDsl
+            .select(DSL.field("et_date", LocalDate.class), DSL.field("ideas", JSONB.class))
+            .from(DSL.table("watchlist_replica_daily"))
+            .where(DSL.field("et_date", LocalDate.class).le(etDate))
+            .orderBy(DSL.field("et_date", LocalDate.class).desc())
+            .limit(1)
+            .fetchOne();
+    return row == null ? null : new DatedIdeas(row.value1(), parse(row.value2().data()));
+  }
+
   List<Idea> parse(String json) {
     try {
       return objectMapper.readValue(json, IDEAS);

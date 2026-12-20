@@ -55,6 +55,14 @@ export type WatchlistPastIdea = Pick<
   "ticker" | "right" | "strike" | "direction" | "level"
 >;
 
+/**
+ * The replicated watchlist: today's carries live status like today's posted ideas; an earlier one
+ * is static rows like a previous posted list.
+ */
+export type WatchlistReplica =
+  | { etDate: string; today: true; ideas: WatchlistIdea[] }
+  | { etDate: string; today: false; ideas: WatchlistPastIdea[] };
+
 /** "185C above $181.00". */
 export function ideaLabel(idea: WatchlistPastIdea): string {
   return `${idea.strike}${idea.right} ${idea.direction === "ABOVE" ? "above" : "below"} $${idea.level.toFixed(2)}`;

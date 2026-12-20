@@ -160,6 +160,139 @@ class AlpacaMarketDataTest {
     assertThat(provider.avgDailyDollarVolume("NVDA", 20)).isEmpty();
   }
 
+  // --- watchlist reference (replicated list): prior close, average true range, pre-09:15 price ---
+
+  private static final java.time.LocalDate REF_DAY = java.time.LocalDate.parse("2026-12-21");
+
+  /**
+   * {@code count} daily bars ending 2026-12-19, oldest first: the oldest has a huge range, the
+   * middle ones are 102/100/101, the newest gaps up to 110/109/109.5; then the etDate bar.
+   */
+  private static String dailyBars(int count) {
+    StringBuilder bars = new StringBuilder("[");
+    for (int i = 0; i < count; i++) {
+      String day = java.time.LocalDate.parse("2026-12-19").minusDays(count - 1 - i).toString();
+      String hlc =
+          i == 0
+              ? "\"h\":200,\"l\":1,\"c\":100"
+              : i == count - 1
+                  ? "\"h\":110,\"l\":109,\"c\":109.5"
+                  : "\"h\":102,\"l\":100,\"c\":101";
+      bars.append("{\"t\":\"").append(day).append("T05:00:00Z\",").append(hlc).append("},");
+    }
+    return bars.append("{\"t\":\"2026-12-21T05:00:00Z\",\"h\":999,\"l\":1,\"c\":500}]").toString();
+  }
+
+  private static String minuteBar(String utc, double close) {
+    return "{\"t\":\"2026-12-21T" + utc + ":00Z\",\"c\":" + close + "}";
+  }
+
+  @Test
+  void watchlistReference_averagesTrueRangeOverExactly14Sessions() throws Exception {
+    // 15 bars: the 14 newest are averaged, the oldest only lends its close (100) to the next one.
+    // 13 sessions of true range 2 (102-100, with prior closes 100 and 101) and the last one 9
+    // (110 against the prior close 101): (13*2 + 9) / 14 = 2.5, over the prior close 109.5.
+    var ref =
+        AlpacaMarketData.watchlistReference(
+                mapper.readTree(dailyBars(15)), java.util.List.of(), REF_DAY)
+            .orElseThrow();
+    assertThat(ref.priorClose()).isEqualTo(109.5);
+    assertThat(ref.avgRangePct())
+        .isCloseTo(2.5 / 109.5, org.assertj.core.data.Offset.offset(1e-12));
+    // No premarket bar: the price is the prior close.
+    assertThat(ref.price()).isEqualTo(109.5);
+
+    // A 16th, older bar changes nothing: its huge range is outside the 14 sessions.
+    var longer =
+        AlpacaMarketData.watchlistReference(
+                mapper.readTree(dailyBars(16)), java.util.List.of(), REF_DAY)
+            .orElseThrow();
+    assertThat(longer.avgRangePct())
+        .isCloseTo(2.5 / 109.5, org.assertj.core.data.Offset.offset(1e-12));
+  }
+
+  @Test
+  void watchlistReference_tooFewBars_orUnusableFigures_isEmpty() throws Exception {
+    assertThat(
+            AlpacaMarketData.watchlistReference(
+                mapper.readTree(dailyBars(14)), java.util.List.of(), REF_DAY))
+        .isEmpty();
+    // Flat bars: an average range of zero is not usable.
+    StringBuilder flat = new StringBuilder("[");
+    for (int d = 1; d <= 15; d++) {
+      flat.append(
+          String.format(
+              "{\"t\":\"2026-12-%02dT05:00:00Z\",\"h\":50,\"l\":50,\"c\":50}%s",
+              d, d < 15 ? "," : "]"));
+    }
+    assertThat(
+            AlpacaMarketData.watchlistReference(
+                mapper.readTree(flat.toString()), java.util.List.of(), REF_DAY))
+        .isEmpty();
+  }
+
+  @Test
+  void premarketPrice_isTheLastBarFrom0400UpToButNotIncluding0915NewYork() throws Exception {
+    // New York is UTC-5 on 2026-12-21: 04:00 = 09:00Z, 09:15 = 14:15Z.
+    JsonNode bars =
+        mapper.readTree(
+            "["
+                + minuteBar("08:59", 1.0)
+                + ","
+                + minuteBar("09:00", 2.0)
+                + ","
+                + minuteBar("14:14", 3.0)
+                + ","
+                + minuteBar("14:15", 4.0)
+                + "]");
+    assertThat(AlpacaMarketData.premarketPrice(bars, REF_DAY)).hasValue(3.0);
+
+    JsonNode firstOnly =
+        mapper.readTree("[" + minuteBar("08:59", 1.0) + "," + minuteBar("09:00", 2.0) + "]");
+    assertThat(AlpacaMarketData.premarketPrice(firstOnly, REF_DAY)).hasValue(2.0);
+
+    JsonNode outside =
+        mapper.readTree("[" + minuteBar("08:59", 1.0) + "," + minuteBar("14:15", 4.0) + "]");
+    assertThat(AlpacaMarketData.premarketPrice(outside, REF_DAY)).isEmpty();
+    // ...and the reference then falls back to the prior close.
+    assertThat(
+            AlpacaMarketData.watchlistReference(mapper.readTree(dailyBars(15)), outside, REF_DAY)
+                .orElseThrow()
+                .price())
+        .isEqualTo(109.5);
+    assertThat(
+            AlpacaMarketData.watchlistReference(mapper.readTree(dailyBars(15)), bars, REF_DAY)
+                .orElseThrow()
+                .price())
+        .isEqualTo(3.0);
+  }
+
+  @Test
+  void watchlistReference_readsDailyThenPremarketBars_andHttpErrorIsEmpty() throws Exception {
+    server.enqueue(json("{\"bars\":" + dailyBars(15) + "}"));
+    server.enqueue(
+        json("{\"bars\":[" + minuteBar("13:00", 111.25) + "],\"next_page_token\":null}"));
+
+    assertThat(provider.watchlistReference("NVDA", REF_DAY).orElseThrow().price())
+        .isEqualTo(111.25);
+    assertThat(server.takeRequest().getPath())
+        .startsWith("/v2/stocks/NVDA/bars?")
+        .contains("timeframe=1Day")
+        .contains("feed=sip")
+        .contains("adjustment=raw");
+    assertThat(server.takeRequest().getPath())
+        .contains("timeframe=1Min")
+        .contains("start=2026-12-21T09:00:00Z")
+        .contains("end=2026-12-21T14:15:00Z");
+
+    server.enqueue(new MockResponse().setResponseCode(503).setBody("{}"));
+    assertThat(provider.watchlistReference("NVDA", REF_DAY)).isEmpty();
+    // The daily bars read, the premarket read fails: unusable, not a silent prior-close price.
+    server.enqueue(json("{\"bars\":" + dailyBars(15) + "}"));
+    server.enqueue(new MockResponse().setResponseCode(503).setBody("{}"));
+    assertThat(provider.watchlistReference("NVDA", REF_DAY)).isEmpty();
+  }
+
   @Test
   void snapshotQuote_missingLatestQuote_returnsEmpty() {
     server.enqueue(

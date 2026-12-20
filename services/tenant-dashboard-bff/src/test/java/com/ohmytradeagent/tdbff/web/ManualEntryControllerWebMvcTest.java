@@ -258,6 +258,7 @@ class ManualEntryControllerWebMvcTest {
                         java.time.Instant.parse("2026-10-15T14:42:00Z"),
                         new BigDecimal("182.40"),
                         new BigDecimal("0.77"))),
+                null,
                 null));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
@@ -272,7 +273,9 @@ class ManualEntryControllerWebMvcTest {
         .andExpect(jsonPath("$.ideas[0].status").value("crossed"))
         .andExpect(jsonPath("$.ideas[0].crossed_at").value("2026-10-15T14:42:00Z"))
         .andExpect(jsonPath("$.ideas[0].last").value(182.40))
-        .andExpect(jsonPath("$.ideas[0].distance_pct").value(0.77));
+        .andExpect(jsonPath("$.ideas[0].distance_pct").value(0.77))
+        .andExpect(jsonPath("$.replicated_et_date").doesNotExist())
+        .andExpect(jsonPath("$.replicated_ideas").doesNotExist());
   }
 
   @Test
@@ -280,7 +283,7 @@ class ManualEntryControllerWebMvcTest {
     when(watchlistToday.today())
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
-                java.time.LocalDate.of(2026, 10, 15), null, null));
+                java.time.LocalDate.of(2026, 10, 15), null, null, null));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -306,7 +309,8 @@ class ManualEntryControllerWebMvcTest {
                             "C",
                             new BigDecimal("185"),
                             "ABOVE",
-                            new BigDecimal("181.00"))))));
+                            new BigDecimal("181.00")))),
+                null));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -317,6 +321,69 @@ class ManualEntryControllerWebMvcTest {
         .andExpect(jsonPath("$.previous_ideas[0].ticker").value("NVDA"))
         .andExpect(jsonPath("$.previous_ideas[0].level").value(181.00))
         .andExpect(jsonPath("$.previous_ideas[0].status").doesNotExist());
+  }
+
+  // Today's replicated list: dated, separate from `ideas`, with the same live status as `ideas`.
+  @Test
+  void watchlist_replicaForToday_carriesLiveStatus() throws Exception {
+    var spyPut =
+        new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
+            "SPY", "P", new BigDecimal("580"), "BELOW", new BigDecimal("582.00"));
+    when(watchlistToday.today())
+        .thenReturn(
+            new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
+                java.time.LocalDate.of(2026, 10, 15),
+                List.of(),
+                null,
+                new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Replica(
+                    java.time.LocalDate.of(2026, 10, 15),
+                    List.of(spyPut),
+                    List.of(
+                        new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.IdeaView(
+                            spyPut,
+                            "waiting",
+                            null,
+                            new BigDecimal("583.10"),
+                            new BigDecimal("0.19"))))));
+
+    mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.ideas").isEmpty())
+        .andExpect(jsonPath("$.replicated_et_date").value("2026-10-15"))
+        .andExpect(jsonPath("$.replicated_ideas[0].ticker").value("SPY"))
+        .andExpect(jsonPath("$.replicated_ideas[0].right").value("P"))
+        .andExpect(jsonPath("$.replicated_ideas[0].strike").value(580))
+        .andExpect(jsonPath("$.replicated_ideas[0].direction").value("BELOW"))
+        .andExpect(jsonPath("$.replicated_ideas[0].level").value(582.00))
+        .andExpect(jsonPath("$.replicated_ideas[0].status").value("waiting"))
+        .andExpect(jsonPath("$.replicated_ideas[0].last").value(583.10))
+        .andExpect(jsonPath("$.replicated_ideas[0].distance_pct").value(0.19));
+  }
+
+  // An earlier replicated list: dated, static rows like `previous_ideas`.
+  @Test
+  void watchlist_replicaOnlyForAnEarlierDate_isStaticRows() throws Exception {
+    when(watchlistToday.today())
+        .thenReturn(
+            new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
+                java.time.LocalDate.of(2026, 10, 17),
+                null,
+                null,
+                new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Replica(
+                    java.time.LocalDate.of(2026, 10, 16),
+                    List.of(
+                        new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
+                            "QQQ", "C", new BigDecimal("500"), "ABOVE", new BigDecimal("498.50"))),
+                    null)));
+
+    mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.posted").value(false))
+        .andExpect(jsonPath("$.ideas").isEmpty())
+        .andExpect(jsonPath("$.replicated_et_date").value("2026-10-16"))
+        .andExpect(jsonPath("$.replicated_ideas[0].ticker").value("QQQ"))
+        .andExpect(jsonPath("$.replicated_ideas[0].level").value(498.50))
+        .andExpect(jsonPath("$.replicated_ideas[0].status").doesNotExist());
   }
 
   @Test

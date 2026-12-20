@@ -28,6 +28,7 @@ import com.ohmytradeagent.orchestrator.activities.TenantConfigActivities;
 import com.ohmytradeagent.orchestrator.activities.TenantConfigUpdateActivities;
 import com.ohmytradeagent.orchestrator.activities.TenantDeleteActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistMirrorActivities;
+import com.ohmytradeagent.orchestrator.activities.WatchlistReplicaActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistTriggerActivities;
 import com.ohmytradeagent.orchestrator.workflows.AccountKillSwitchWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.AccountSnapshotWorkflowImpl;
@@ -144,6 +145,7 @@ public class TemporalWorkerConfig {
       AccountSnapshotMetricsActivities accountSnapshotMetrics,
       WatchlistMirrorActivities watchlistMirror,
       WatchlistTriggerActivities watchlistTrigger,
+      WatchlistReplicaActivities watchlistReplica,
       CondorDayActivities condorDay,
       EventDayActivities eventDay,
       EntryUniverseActivities entryUniverse) {
@@ -300,6 +302,7 @@ public class TemporalWorkerConfig {
         // they are instantiated inline rather than wired as Spring beans — a strategy-specific
         // decider would replace these here.
         watchlistTrigger,
+        watchlistReplica,
         new DefaultWatchlistEntryDecider(),
         new DefaultTriggerFireDecider(),
         // Gated-condor day filter (half-day rules + the packaged FOMC calendar).

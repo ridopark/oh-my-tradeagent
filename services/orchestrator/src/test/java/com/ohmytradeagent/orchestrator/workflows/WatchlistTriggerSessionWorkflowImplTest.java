@@ -2,11 +2,13 @@ package com.ohmytradeagent.orchestrator.workflows;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.ohmytradeagent.contract.AccountSnapshotResult;
@@ -20,6 +22,8 @@ import com.ohmytradeagent.contract.WatchlistMirrorPayload;
 import com.ohmytradeagent.contract.WatchlistTriggerPayload;
 import com.ohmytradeagent.contract.activities.AccountSnapshotActivity;
 import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity.Reference;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.ContractActivities;
 import com.ohmytradeagent.orchestrator.activities.ExecActivities;
@@ -29,6 +33,7 @@ import com.ohmytradeagent.orchestrator.activities.RiskActivities;
 import com.ohmytradeagent.orchestrator.activities.SubscribeEquityActivity;
 import com.ohmytradeagent.orchestrator.activities.TriggerFireDecider;
 import com.ohmytradeagent.orchestrator.activities.WatchlistEntryDecider;
+import com.ohmytradeagent.orchestrator.activities.WatchlistReplicaActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistTriggerActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistTriggerLeg;
 import com.ohmytradeagent.orchestrator.domain.RiskDecision;
@@ -43,6 +48,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +74,8 @@ class WatchlistTriggerSessionWorkflowImplTest {
   private WatchlistTriggerActivities parser;
   private WatchlistEntryDecider decider;
   private AccountSnapshotActivity accountSnapshot;
+  private WatchlistReferenceActivity reference;
+  private WatchlistReplicaActivities replica;
 
   // Child collaborators (registered so an armed child can start + idle until the EOD cancel).
   private RiskActivities risk;
@@ -95,6 +103,8 @@ class WatchlistTriggerSessionWorkflowImplTest {
     parser = Mockito.mock(WatchlistTriggerActivities.class);
     decider = Mockito.mock(WatchlistEntryDecider.class);
     accountSnapshot = Mockito.mock(AccountSnapshotActivity.class);
+    reference = Mockito.mock(WatchlistReferenceActivity.class);
+    replica = Mockito.mock(WatchlistReplicaActivities.class);
     risk = Mockito.mock(RiskActivities.class);
     contract = Mockito.mock(ContractActivities.class);
     fireDecider = Mockito.mock(TriggerFireDecider.class);
@@ -128,9 +138,9 @@ class WatchlistTriggerSessionWorkflowImplTest {
     lenient().when(exec.placeOrder(any())).thenReturn(submitted());
 
     coreWorker.registerActivitiesImplementations(
-        audit, calendar, parser, decider, risk, contract, fireDecider);
+        audit, calendar, parser, decider, risk, contract, fireDecider, replica);
     Worker mdWorker = env.newWorker(MD_QUEUE);
-    mdWorker.registerActivitiesImplementations(subscribeEquity, optionQuote);
+    mdWorker.registerActivitiesImplementations(subscribeEquity, optionQuote, reference);
     Worker brokerWorker = env.newWorker(BROKER_QUEUE);
     brokerWorker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
 
@@ -314,6 +324,134 @@ class WatchlistTriggerSessionWorkflowImplTest {
     AuditEvent skip = lastAudit("WatchlistLegSkipped");
     assertThat(skip.getSubject()).containsEntry("ticker", "SPY");
     assertThat(skip.getSubject()).containsEntry("right", "P");
+  }
+
+  // ---------- replicated list (watchlist_list_source) ----------
+
+  @Test
+  void listSourceAbsent_armsThePostedLegs_withNoReferenceOrReplicaCall() {
+    assertPostedListArmedAsToday(config());
+  }
+
+  @Test
+  void listSourcePosted_armsThePostedLegs_withNoReferenceOrReplicaCall() {
+    StrategyConfig posted = config();
+    posted.setWatchlistListSource(StrategyConfig.WatchlistListSource.POSTED);
+    assertPostedListArmedAsToday(posted);
+  }
+
+  private void assertPostedListArmedAsToday(StrategyConfig config) {
+    when(parser.parseWatchlistTriggers(any()))
+        .thenReturn(List.of(okLeg("SPY", true), okLeg("NVDA", true)));
+
+    assertThat(run(config)).startsWith("armed=2;skipped=0");
+
+    verifyNoInteractions(reference, replica);
+    assertThat(auditKinds())
+        .doesNotContain("WatchlistReplicaBuilt", "WatchlistReplicaReferenceUnavailable");
+    assertThat(deciderTriggers()).containsOnly(new BigDecimal("100.00"));
+  }
+
+  @Test
+  void replicated_armsTheReplicatedLegs_notTheAuthorsLevels() {
+    // He posts SPY and NVDA calls at 100.00; our list has SPY and QQQ both sides + NVDA call.
+    when(parser.parseWatchlistTriggers(any()))
+        .thenReturn(
+            List.of(
+                okLeg("SPY", true),
+                new WatchlistTriggerLeg(null, "BAD", "P", "malformed_strike:xx"),
+                okLeg("NVDA", true)));
+    when(reference.reference(any(), any())).thenReturn(new Reference(99.0, 0.02, 100.0));
+    when(replica.buildReplica(any(), any()))
+        .thenReturn(
+            List.of(
+                leg("SPY", true, "757.5"),
+                leg("SPY", false, "753"),
+                leg("QQQ", true, "601.5"),
+                leg("QQQ", false, "598.5"),
+                leg("NVDA", true, "181")));
+
+    String result = run(replicated());
+
+    assertThat(result).startsWith("armed=5;skipped=0");
+    assertThat(armedChildIds())
+        .containsExactly(
+            "t-dev/s-watchlist-trigger-v1/wl/2026-06-03/SPY/C",
+            "t-dev/s-watchlist-trigger-v1/wl/2026-06-03/SPY/P",
+            "t-dev/s-watchlist-trigger-v1/wl/2026-06-03/QQQ/C",
+            "t-dev/s-watchlist-trigger-v1/wl/2026-06-03/QQQ/P",
+            "t-dev/s-watchlist-trigger-v1/wl/2026-06-03/NVDA/C");
+    assertThat(deciderTriggers())
+        .usingElementComparator(BigDecimal::compareTo)
+        .containsExactly(
+            new BigDecimal("757.5"),
+            new BigDecimal("753"),
+            new BigDecimal("601.5"),
+            new BigDecimal("598.5"),
+            new BigDecimal("181"));
+
+    // References: SPY, QQQ, then his armable tickers (the malformed BAD leg is not asked for).
+    ArgumentCaptor<String> asked = ArgumentCaptor.forClass(String.class);
+    verify(reference, times(3)).reference(asked.capture(), eq(LocalDate.of(2026, 6, 3)));
+    assertThat(asked.getAllValues()).containsExactly("SPY", "QQQ", "NVDA");
+    assertThat(replicaReferences())
+        .containsOnlyKeys("SPY", "QQQ", "NVDA")
+        .containsEntry("NVDA", new Reference(99.0, 0.02, 100.0));
+    assertThat(lastAudit("WatchlistReplicaBuilt").getSubject()).containsEntry("ideas", 5);
+    assertThat(auditKinds()).doesNotContain("WatchlistReplicaReferenceUnavailable");
+  }
+
+  @Test
+  void replicated_aReferenceFailureOrNoAnswer_leavesOutOnlyThatTicker() {
+    when(parser.parseWatchlistTriggers(any()))
+        .thenReturn(List.of(okLeg("NVDA", true), okLeg("AMD", false)));
+    when(reference.reference(any(), any())).thenReturn(new Reference(99.0, 0.02, 100.0));
+    when(reference.reference(eq("QQQ"), any())).thenThrow(new RuntimeException("md down"));
+    when(reference.reference(eq("AMD"), any())).thenReturn(null);
+    when(replica.buildReplica(any(), any()))
+        .thenReturn(List.of(leg("SPY", true, "757.5"), leg("NVDA", true, "181")));
+
+    String result = run(replicated());
+
+    assertThat(result).startsWith("armed=2;skipped=0");
+    // The failing read is tried twice (bounded), then given up on.
+    verify(reference, times(2)).reference(eq("QQQ"), any());
+    assertThat(replicaReferences()).containsOnlyKeys("SPY", "NVDA");
+    List<Object> unavailable = new ArrayList<>();
+    for (AuditEvent e : allAudits()) {
+      if ("WatchlistReplicaReferenceUnavailable".equals(e.getKind())) {
+        unavailable.add(e.getSubject().get("ticker"));
+      }
+    }
+    assertThat(unavailable).containsExactly("QQQ", "AMD");
+  }
+
+  private static StrategyConfig replicated() {
+    StrategyConfig c = config();
+    c.setWatchlistListSource(StrategyConfig.WatchlistListSource.REPLICATED);
+    return c;
+  }
+
+  private static WatchlistTriggerLeg leg(String ticker, boolean call, String trigger) {
+    WatchlistTriggerLeg leg = okLeg(ticker, call);
+    leg.getPayload().setTrigger(new BigDecimal(trigger));
+    return leg;
+  }
+
+  /** The trigger level of every leg handed to the arm gate, in order. */
+  private List<BigDecimal> deciderTriggers() {
+    ArgumentCaptor<WatchlistTriggerPayload> payloads =
+        ArgumentCaptor.forClass(WatchlistTriggerPayload.class);
+    verify(decider, atLeastOnce()).evaluateWatchlistEntry(payloads.capture(), any());
+    return payloads.getAllValues().stream().map(WatchlistTriggerPayload::getTrigger).toList();
+  }
+
+  /** The references the session handed to {@code buildReplica}. */
+  private Map<String, Reference> replicaReferences() {
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Reference>> refs = ArgumentCaptor.forClass(Map.class);
+    verify(replica).buildReplica(any(), refs.capture());
+    return refs.getValue();
   }
 
   // ---------- helpers ----------

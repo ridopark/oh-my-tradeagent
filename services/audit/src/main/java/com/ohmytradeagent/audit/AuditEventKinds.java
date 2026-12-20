@@ -546,6 +546,10 @@ public final class AuditEventKinds {
           "WatchlistLegArmed",
           "WatchlistLegArmRejected",
           "WatchlistLegSkipped",
+          // Replicated list (watchlist_list_source = replicated): the session built or re-read
+          // the day's list / a ticker's price or range could not be read and was left out.
+          "WatchlistReplicaBuilt",
+          "WatchlistReplicaReferenceUnavailable",
           // PositionWorkflowImpl Phase 3 + Phase 7 watchlist-trigger options EXIT kinds. All
           // NEUTRAL
           // observability — the exit's realized P&L still rides the existing PartialExitFilled fill
