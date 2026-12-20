@@ -152,6 +152,89 @@ class WatchlistTodayTest {
     assertThat(today.previous()).isEqualTo(earlier);
   }
 
+  private static final Idea SPY_PUT =
+      new Idea("SPY", "P", new BigDecimal("580"), "BELOW", new BigDecimal("582.00"));
+
+  @Test
+  void today_replicaForToday_carriesLiveStatus_andSharesTheBarsRead() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
+    when(reader.replicaOnOrBefore(DAY))
+        .thenReturn(new WatchlistDailyReader.DatedIdeas(DAY, List.of(NVDA_PUT, SPY_PUT)));
+    when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
+    when(md.equityBars1m(eq("SPY"), any(), any())).thenReturn(null);
+
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+
+    assertThat(today.ideas()).hasSize(1);
+    WatchlistToday.Replica replica = today.replica();
+    assertThat(replica.etDate()).isEqualTo(DAY);
+    assertThat(replica.views())
+        .extracting(WatchlistToday.IdeaView::status)
+        .containsExactly("waiting", "unknown");
+    assertThat(replica.views().get(0).last()).isEqualByComparingTo("182.40");
+    verify(md, times(1)).equityBars1m(eq("NVDA"), any(), any());
+  }
+
+  @Test
+  void today_replicaForToday_evenWhenNothingIsPosted() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    when(reader.ideasFor(DAY)).thenReturn(null);
+    when(reader.replicaOnOrBefore(DAY))
+        .thenReturn(new WatchlistDailyReader.DatedIdeas(DAY, List.of(NVDA_CALL)));
+    when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
+
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+
+    assertThat(today.ideas()).isNull();
+    assertThat(today.replica().views().get(0).status()).isEqualTo("crossed");
+  }
+
+  @Test
+  void today_replicaOnlyForAnEarlierDate_isStatic_andReadsNoBars() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    WatchlistDailyReader.DatedIdeas earlier =
+        new WatchlistDailyReader.DatedIdeas(DAY.minusDays(1), List.of(SPY_PUT));
+    when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
+    when(reader.replicaOnOrBefore(DAY)).thenReturn(earlier);
+    when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
+
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+
+    assertThat(today.replica().etDate()).isEqualTo(DAY.minusDays(1));
+    assertThat(today.replica().ideas()).containsExactly(SPY_PUT);
+    assertThat(today.replica().views()).isNull();
+    verify(md, never()).equityBars1m(eq("SPY"), any(), any());
+  }
+
+  @Test
+  void today_noReplica_isNull() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    when(reader.ideasFor(DAY)).thenReturn(null);
+
+    assertThat(service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today().replica())
+        .isNull();
+  }
+
+  @Test
+  void today_replicaReadFails_leavesThePostedListIntact() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
+    when(reader.replicaOnOrBefore(DAY))
+        .thenThrow(new IllegalStateException("relation does not exist"));
+    when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
+
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+
+    assertThat(today.ideas()).hasSize(1);
+    assertThat(today.ideas().get(0).status()).isEqualTo("crossed");
+    assertThat(today.replica()).isNull();
+  }
+
   @Test
   void today_reusesBarsWithinTheCacheWindow() {
     WatchlistDailyReader reader = mock(WatchlistDailyReader.class);

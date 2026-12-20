@@ -46,6 +46,15 @@ class EntryMode(StrEnum):
     retest = "RETEST"
 
 
+class WatchlistListSource(StrEnum):
+    """
+    Watchlist-trigger session: which list is armed each morning. posted arms the author's list as he posted it. replicated arms OUR list instead: SPY and QQQ on both sides every day, plus the author's stock names and sides, with levels and strikes computed by a fixed formula (level = the price before 09:15 ET moved a quarter of the 14-session average true range in the trade's direction, rounded away to $0.50 for SPY/QQQ or $1 for stocks; strike a fixed distance beyond the level). The replicated list is stored once per day in watchlist_replica_daily and every tenant on this setting arms that same stored list. A ticker whose price or range cannot be read is left out (audit kind WatchlistReplicaReferenceUnavailable). Still needs the author's post to start the session. Opt-in: null/absent = posted.
+    """
+
+    posted = "posted"
+    replicated = "replicated"
+
+
 class StrategyConfig(BaseModel):
     """
     Per-strategy configuration loaded from tenants/<tenant>/strategies/<strategy>.yaml. Drives risk gates, sizing, and exit logic in CopytradeSignalWorkflow + PositionWorkflow. Phase 2a consumes a minimal required subset (author whitelist, signal-age, max-positions, capital-weight sizing); fields used only in later phases are optional and documented inline.
@@ -296,6 +305,10 @@ class StrategyConfig(BaseModel):
     entry_min_option_volume: Annotated[int | None, Field(ge=1)] = None
     """
     Watchlist-trigger entry: minimum number of contracts of the chosen option traded so far today at the moment the level is crossed. Below it the trigger is rejected with reason=entry_filter, detail=option_volume_below_min; if the figure cannot be read, detail=option_volume_unavailable. Either way no order (outcome=entry_filter). Opt-in: null/absent = no check.
+    """
+    watchlist_list_source: WatchlistListSource | None = None
+    """
+    Watchlist-trigger session: which list is armed each morning. posted arms the author's list as he posted it. replicated arms OUR list instead: SPY and QQQ on both sides every day, plus the author's stock names and sides, with levels and strikes computed by a fixed formula (level = the price before 09:15 ET moved a quarter of the 14-session average true range in the trade's direction, rounded away to $0.50 for SPY/QQQ or $1 for stocks; strike a fixed distance beyond the level). The replicated list is stored once per day in watchlist_replica_daily and every tenant on this setting arms that same stored list. A ticker whose price or range cannot be read is left out (audit kind WatchlistReplicaReferenceUnavailable). Still needs the author's post to start the session. Opt-in: null/absent = posted.
     """
     skip_event_days: bool | None = None
     """

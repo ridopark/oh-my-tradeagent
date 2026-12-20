@@ -9,15 +9,19 @@ import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.contract.WatchlistMirrorPayload;
 import com.ohmytradeagent.contract.WatchlistTriggerPayload;
 import com.ohmytradeagent.contract.activities.AccountSnapshotActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity.Reference;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.MarketCalendarActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistEntryDecider;
+import com.ohmytradeagent.orchestrator.activities.WatchlistReplicaActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistTriggerActivities;
 import com.ohmytradeagent.orchestrator.activities.WatchlistTriggerLeg;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.api.enums.v1.ParentClosePolicy;
 import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.ApplicationFailure;
 import io.temporal.workflow.Async;
 import io.temporal.workflow.ChildWorkflowOptions;
@@ -31,13 +35,17 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Parent watchlist-trigger session. Net-new workflow type, so it carries NO {@code
  * Workflow.getVersion} gates. Determinism: the body reads no wall clock and no RNG except via
- * {@code Workflow.*} helpers and Activity results; there are no signal handlers.
+ * {@code Workflow.*} helpers and Activity results; there are no signal handlers. The one later
+ * addition, the replicated list (step 2b), is reached only when {@code watchlist_list_source} is
+ * {@code replicated}, which no earlier history carries.
  *
  * <p>Flow: (1) Phase-7 enable gate — {@code enabled==false} arms nothing and returns; (2) parse the
  * watchlist in an Activity (keeps the regex/strike-validation off the deterministic path); (3) one
@@ -64,9 +72,24 @@ public class WatchlistTriggerSessionWorkflowImpl implements WatchlistTriggerSess
   private static final String KIND_LEG_ARMED = "WatchlistLegArmed";
   private static final String KIND_FANOUT_CAP_EXCEEDED = "WatchlistFanoutCapExceeded";
   private static final String KIND_SESSION_EOD = "WatchlistSessionEod";
+  private static final String KIND_REPLICA_REFERENCE_UNAVAILABLE =
+      "WatchlistReplicaReferenceUnavailable";
+  private static final String KIND_REPLICA_BUILT = "WatchlistReplicaBuilt";
 
   private static final ActivityOptions DEFAULT_OPTIONS =
       ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(10)).build();
+
+  /**
+   * Reference reads for the replicated list: bounded (two attempts, 12s overall) so a market-data
+   * outage leaves a ticker out instead of holding the session in retry.
+   */
+  private static final ActivityOptions REFERENCE_OPTIONS =
+      ActivityOptions.newBuilder()
+          .setTaskQueue(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE)
+          .setStartToCloseTimeout(Duration.ofSeconds(5))
+          .setScheduleToCloseTimeout(Duration.ofSeconds(12))
+          .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
+          .build();
 
   private final AuditActivities audit =
       Workflow.newActivityStub(AuditActivities.class, DEFAULT_OPTIONS);
@@ -76,6 +99,10 @@ public class WatchlistTriggerSessionWorkflowImpl implements WatchlistTriggerSess
       Workflow.newActivityStub(WatchlistTriggerActivities.class, DEFAULT_OPTIONS);
   private final WatchlistEntryDecider decider =
       Workflow.newActivityStub(WatchlistEntryDecider.class, DEFAULT_OPTIONS);
+  private final WatchlistReferenceActivity reference =
+      Workflow.newActivityStub(WatchlistReferenceActivity.class, REFERENCE_OPTIONS);
+  private final WatchlistReplicaActivities replica =
+      Workflow.newActivityStub(WatchlistReplicaActivities.class, DEFAULT_OPTIONS);
 
   @Override
   public String run(WatchlistTriggerSessionWorkflowInput input) {
@@ -91,6 +118,12 @@ public class WatchlistTriggerSessionWorkflowImpl implements WatchlistTriggerSess
 
     // (2) Parse + map in an Activity (off the deterministic workflow path).
     List<WatchlistTriggerLeg> legs = parser.parseWatchlistTriggers(source);
+
+    // (2b) Opt-in: arm OUR list (the author's names and sides, our levels and strikes) instead.
+    // Reached only when the setting is "replicated", so every other history replays unchanged.
+    if (config.getWatchlistListSource() == StrategyConfig.WatchlistListSource.REPLICATED) {
+      legs = replicate(source, legs);
+    }
 
     // (3) One account snapshot -> ArmContext (cash + et_date) shared across every leg's arm gate.
     BigDecimal cash = dispatchAccountSnapshot(source, config);
@@ -158,6 +191,39 @@ public class WatchlistTriggerSessionWorkflowImpl implements WatchlistTriggerSess
     // (5) EOD sweep: wait for the calendar-supplied close, then cancel un-fired children.
     boolean eod = awaitEodAndCancel(source, startedChildIds);
     return summary(armed, skipped, eod);
+  }
+
+  /**
+   * The replicated legs for today: reads the reference figures for SPY, QQQ and each ticker the
+   * author listed, then has {@link WatchlistReplicaActivities} build (or re-read) the day's list. A
+   * ticker whose figures cannot be read is audited and left out; the rest still arm.
+   */
+  private List<WatchlistTriggerLeg> replicate(
+      WatchlistMirrorPayload source, List<WatchlistTriggerLeg> posted) {
+    Set<String> tickers = new LinkedHashSet<>(List.of("SPY", "QQQ"));
+    for (WatchlistTriggerLeg leg : posted) {
+      if (leg.armable()) {
+        tickers.add(leg.getTicker());
+      }
+    }
+    Map<String, Reference> references = new LinkedHashMap<>();
+    for (String ticker : tickers) {
+      Reference ref = null;
+      try {
+        ref = reference.reference(ticker, source.getEtDate());
+      } catch (ActivityFailure e) {
+        // Bounded options (REFERENCE_OPTIONS): an outage leaves the ticker out, it does not hold
+        // the session.
+      }
+      if (ref == null) {
+        logAudit(source, KIND_REPLICA_REFERENCE_UNAVAILABLE, subject("ticker", ticker));
+      } else {
+        references.put(ticker, ref);
+      }
+    }
+    List<WatchlistTriggerLeg> legs = replica.buildReplica(source, references);
+    logAudit(source, KIND_REPLICA_BUILT, subject("ideas", legs.size()));
+    return legs;
   }
 
   /**

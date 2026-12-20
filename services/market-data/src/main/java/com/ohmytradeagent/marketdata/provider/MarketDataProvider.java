@@ -123,6 +123,16 @@ public interface MarketDataProvider {
   }
 
   /**
+   * Prior close, average true range and pre-09:15 ET price of {@code ticker} for {@code etDate}
+   * (see {@link com.ohmytradeagent.contract.activities.WatchlistReferenceActivity.Reference}).
+   * Empty when the figures are unusable or the read fails.
+   */
+  default Optional<com.ohmytradeagent.contract.activities.WatchlistReferenceActivity.Reference>
+      watchlistReference(String ticker, java.time.LocalDate etDate) {
+    return Optional.empty();
+  }
+
+  /**
    * The listed expirations for {@code underlying} from today on, with the spot they were probed
    * around, for the /live chain picker. Display-only. Empty means unavailable, exactly as for
    * {@link #optionChain}.

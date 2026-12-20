@@ -363,6 +363,14 @@
       "minimum": 1,
       "description": "Watchlist-trigger entry: minimum number of contracts of the chosen option traded so far today at the moment the level is crossed. Below it the trigger is rejected with reason=entry_filter, detail=option_volume_below_min; if the figure cannot be read, detail=option_volume_unavailable. Either way no order (outcome=entry_filter). Opt-in: null/absent = no check."
     },
+    "watchlist_list_source": {
+      "type": "string",
+      "enum": [
+        "posted",
+        "replicated"
+      ],
+      "description": "Watchlist-trigger session: which list is armed each morning. posted arms the author's list as he posted it. replicated arms OUR list instead: SPY and QQQ on both sides every day, plus the author's stock names and sides, with levels and strikes computed by a fixed formula (level = the price before 09:15 ET moved a quarter of the 14-session average true range in the trade's direction, rounded away to $0.50 for SPY/QQQ or $1 for stocks; strike a fixed distance beyond the level). The replicated list is stored once per day in watchlist_replica_daily and every tenant on this setting arms that same stored list. A ticker whose price or range cannot be read is left out (audit kind WatchlistReplicaReferenceUnavailable). Still needs the author's post to start the session. Opt-in: null/absent = posted."
+    },
     "skip_event_days": {
       "type": "boolean",
       "description": "Watchlist-trigger entry: when true, no entry is taken on a scheduled event day — a Fed decision day, the monthly inflation report (CPI) or the monthly jobs report. WatchlistTriggerWorkflowImpl.fire rejects with reason=event_day (detail = fomc | cpi | jobs) and the leg completes with NO order (outcome=event_day_skip). The calendars are packaged files (scripts/data/fomc-dates.txt, scripts/data/econ-release-dates.txt); a date past what they cover is also skipped, with detail=event_calendar_expired, so an out-of-date calendar is visible. Opt-in: null/absent/false trades every day."

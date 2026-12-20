@@ -34,6 +34,7 @@ Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `w
 | 11 | 2026-12-20 (UTC) | `exit_market_fallback_secs` 30: limit, then market (#1121). |
 | 12 | 2026-12-20 (UTC) | `exit_market_fallback_secs` removed again, pending the fixes from the review. |
 | 13 | 2026-12-20 (UTC) | `exit_market_fallback_secs` 30 again, at the operator's instruction, ahead of the fix (#1123) being deployed. |
+| 14 | 2026-12-20 | `tp_ratio` 3.5, `tp_partial_fraction` 0.3, `capital_weight` 0.05: the rule set on the exit rule tester page (3.5 to 1, 30% sold at the target, 5% a trade). |
 
 What `staging_paper` holds, beyond the table in "Settings that express this rule":
 
@@ -113,6 +114,24 @@ settings, ranges from resampling days:
 | `entry_min_option_volume` | 500 | Skip a contract that has traded fewer than 500 times today |
 | `exit_market_fallback_secs` | 30 | Limit, then market: see "How it sells" |
 | `capital_weight` | 0.04 | 4% of account cash per trade |
+
+### Which list it arms (`watchlist_list_source`)
+
+- Not set, or `posted`: the author's own levels and strikes, as before.
+- `replicated`: the author's stocks and sides from that morning's post, plus SPY and QQQ both ways every day, at our
+  levels and strikes. It is built when the post arrives (about 08:20 Central) and still needs the post: no post, no list.
+- Level = last price before 09:15 ET × (1 ± 0.25 × average true range of the 14 sessions before, as a share of the
+  prior close), rounded away from the price to $0.50 (SPY, QQQ) or $1 (everything else, IWM included). If there is no
+  premarket trade the prior close is used. Strike: $1 past the level on SPY and QQQ; on stocks $1 past under $50,
+  $2 past under $200 (grid $1 under $100, $2.50 above), $2 past under $400 and $4 above (grid $5).
+  Source: research round 28 (`q915_ideas.py`), the "Replicated watchlist" default on the exit rule tester page.
+- Each day's replicated list is stored once in `watchlist_replica_daily`, and every account arms that stored list.
+  The /live watchlist panel shows it in a "Replicated watchlist" tab.
+- Differences from the research page: a strike that is not listed is not swapped for a nearby one, so that idea is
+  rejected as `no_option_quote`; if the post arrives before 09:15 ET the price is the last bar at that moment; a ticker
+  whose prices cannot be read is left out (audit kind `WatchlistReplicaReferenceUnavailable`).
+- The research's own reading: the result rests on the author's choice of stock and side and on filters chosen on 2026
+  trades; with no filters the posted list averaged +2.1% a trade, not clearly above zero.
 
 ### How it sells
 

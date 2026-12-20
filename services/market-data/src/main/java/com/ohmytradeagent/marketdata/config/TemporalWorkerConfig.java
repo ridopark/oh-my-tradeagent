@@ -5,6 +5,7 @@ import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
 import com.ohmytradeagent.contract.activities.GetOptionQuoteActivity;
 import com.ohmytradeagent.contract.activities.SubscribeEquityActivity;
 import com.ohmytradeagent.contract.activities.SubscribePremiumActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity;
 import com.ohmytradeagent.contract.temporal.LenientDataConverter;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowClientOptions;
@@ -115,14 +116,16 @@ public class TemporalWorkerConfig {
       GetOptionQuoteActivity getOptionQuoteActivity,
       SubscribeEquityActivity subscribeEquityActivity,
       CondorMarketActivity condorMarketActivity,
-      EntryLiquidityActivity entryLiquidityActivity) {
+      EntryLiquidityActivity entryLiquidityActivity,
+      WatchlistReferenceActivity watchlistReferenceActivity) {
     Worker worker = factory.newWorker(taskQueue);
     worker.registerActivitiesImplementations(
         subscribePremiumActivity,
         getOptionQuoteActivity,
         subscribeEquityActivity,
         condorMarketActivity,
-        entryLiquidityActivity);
+        entryLiquidityActivity,
+        watchlistReferenceActivity);
     return worker;
   }
 }

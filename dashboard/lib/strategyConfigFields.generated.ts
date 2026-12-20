@@ -400,6 +400,15 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     kind: "boolean",
     description: "Phase 4: arm CHANDELIER_TRAIL on first partial exit. Unset: treated as false — the chandelier trail is NOT armed on the first partial exit.",
   },
+  {
+    field: "watchlist_list_source",
+    kind: "string",
+    options: [
+      { value: "posted", label: "Posted" },
+      { value: "replicated", label: "Replicated" },
+    ],
+    description: "Watchlist-trigger session: which list is armed each morning. posted arms the author's list as he posted it. replicated arms OUR list instead: SPY and QQQ on both sides every day, plus the author's stock names and sides, with levels and strikes computed by a fixed formula (level = the price before 09:15 ET moved a quarter of the 14-session average true range in the trade's direction, rounded away to $0.50 for SPY/QQQ or $1 for stocks; strike a fixed distance beyond the level). The replicated list is stored once per day in watchlist_replica_daily and every tenant on this setting arms that same stored list. A ticker whose price or range cannot be read is left out (audit kind WatchlistReplicaReferenceUnavailable). Still needs the author's post to start the session. Opt-in: null/absent = posted.",
+  },
 ];
 
 export const STRATEGY_CONFIG_FIELD_BY_NAME: Record<

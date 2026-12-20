@@ -226,6 +226,13 @@ const CONFIG_FIELDS: ConfigField[] = [
     example: "500 — skip a contract that has traded fewer than 500 times today.",
   },
   {
+    field: "watchlist_list_source",
+    what: "Watchlist-trigger session: which list is armed each morning — the author's posted list, or our replicated list.",
+    effect:
+      "replicated arms SPY and QQQ on both sides every day plus the author's stock names and sides, with our own levels and strikes from a fixed formula on the price before 09:15 ET and the 14-session average range. The list is stored once per day and shared by every tenant on this setting. A ticker whose price or range cannot be read is left out. The session still starts only when the author posts. Opt-in: null/posted arms the author's list as posted.",
+    example: "replicated — arm our levels for SPY, QQQ and the author's stocks instead of his levels.",
+  },
+  {
     field: "skip_event_days",
     what: "Watchlist-trigger entry: sit out scheduled event days — a Fed decision day, the monthly inflation report or the monthly jobs report.",
     effect:

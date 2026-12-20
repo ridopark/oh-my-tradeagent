@@ -2,6 +2,8 @@ package com.ohmytradeagent.marketdata.provider.alpaca;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity.Reference;
 import com.ohmytradeagent.marketdata.MarketHours;
 import com.ohmytradeagent.marketdata.health.FeedHealth;
 import com.ohmytradeagent.marketdata.provider.Bar;
@@ -303,6 +305,99 @@ public class AlpacaMarketData implements MarketDataProvider {
     }
     List<Double> last = days.subList(Math.max(0, days.size() - sessions), days.size());
     return Optional.of(last.stream().mapToDouble(Double::doubleValue).average().orElseThrow());
+  }
+
+  private static final java.time.LocalTime PREMARKET_START = java.time.LocalTime.of(4, 0);
+  private static final java.time.LocalTime PREMARKET_END = java.time.LocalTime.of(9, 15);
+
+  @Override
+  public Optional<Reference> watchlistReference(String ticker, LocalDate etDate) {
+    try {
+      // 45 calendar days hold the 15 sessions the range needs, with room for holidays.
+      JsonNode daily =
+          rest.get()
+              .uri(
+                  u ->
+                      u.path("/v2/stocks/{s}/bars")
+                          .queryParam("timeframe", "1Day")
+                          .queryParam("start", etDate.minusDays(45).toString())
+                          .queryParam("feed", "sip")
+                          .queryParam("adjustment", "raw")
+                          .queryParam("limit", 1000)
+                          .build(ticker))
+              .retrieve()
+              .body(JsonNode.class);
+      if (daily == null) {
+        return Optional.empty();
+      }
+      List<JsonNode> minutes = new ArrayList<>();
+      forEachStockBar(
+          ticker,
+          etDate.atTime(PREMARKET_START).atZone(ET_ZONE).toInstant(),
+          etDate.atTime(PREMARKET_END).atZone(ET_ZONE).toInstant(),
+          minutes::add);
+      return watchlistReference(daily.path("bars"), minutes, etDate);
+    } catch (RuntimeException e) {
+      log.warn("Alpaca watchlistReference failed for {}: {}", ticker, e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * The reference from daily bars and the day's 1-minute bars (both oldest first). Empty unless
+   * there are {@code RANGE_SESSIONS + 1} daily bars before {@code etDate}, the prior close is
+   * positive and the average range is a fraction in (0, 1).
+   */
+  static Optional<Reference> watchlistReference(
+      JsonNode dailyBars, Iterable<JsonNode> minuteBars, LocalDate etDate) {
+    List<JsonNode> days = new ArrayList<>();
+    for (JsonNode b : dailyBars) {
+      LocalDate day = Instant.parse(b.path("t").asText()).atZone(ET_ZONE).toLocalDate();
+      if (day.isBefore(etDate)
+          && b.path("h").isNumber()
+          && b.path("l").isNumber()
+          && b.path("c").isNumber()) {
+        days.add(b);
+      }
+    }
+    int sessions = WatchlistReferenceActivity.RANGE_SESSIONS;
+    if (days.size() < sessions + 1) {
+      return Optional.empty();
+    }
+    double sum = 0;
+    for (int i = days.size() - sessions; i < days.size(); i++) {
+      double high = days.get(i).path("h").asDouble();
+      double low = days.get(i).path("l").asDouble();
+      double prevClose = days.get(i - 1).path("c").asDouble();
+      sum += Math.max(high - low, Math.max(Math.abs(high - prevClose), Math.abs(low - prevClose)));
+    }
+    double priorClose = days.get(days.size() - 1).path("c").asDouble();
+    double avgRangePct = sum / sessions / priorClose;
+    if (!(priorClose > 0 && avgRangePct > 0 && avgRangePct < 1)) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new Reference(
+            priorClose, avgRangePct, premarketPrice(minuteBars, etDate).orElse(priorClose)));
+  }
+
+  /**
+   * Close of the last 1-minute bar starting in [04:00, 09:15) New York time on {@code etDate};
+   * empty when there is none.
+   */
+  static java.util.OptionalDouble premarketPrice(Iterable<JsonNode> minuteBars, LocalDate etDate) {
+    java.util.OptionalDouble price = java.util.OptionalDouble.empty();
+    for (JsonNode b : minuteBars) {
+      java.time.LocalDateTime start =
+          Instant.parse(b.path("t").asText()).atZone(ET_ZONE).toLocalDateTime();
+      if (start.toLocalDate().equals(etDate)
+          && !start.toLocalTime().isBefore(PREMARKET_START)
+          && start.toLocalTime().isBefore(PREMARKET_END)
+          && b.path("c").isNumber()) {
+        price = java.util.OptionalDouble.of(b.path("c").asDouble());
+      }
+    }
+    return price;
   }
 
   /**

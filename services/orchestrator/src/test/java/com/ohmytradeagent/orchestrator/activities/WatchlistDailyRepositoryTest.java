@@ -48,6 +48,31 @@ class WatchlistDailyRepositoryTest {
   }
 
   @Test
+  void recordReplica_isWriteOncePerDay_withExplicitCasts() {
+    DSLContext dsl = mock(DSLContext.class);
+    new WatchlistDailyRepository(dsl, new ObjectMapper())
+        .recordReplica(
+            LocalDate.of(2026, 10, 15),
+            "msg-1",
+            List.of(new Idea("SPY", "C", "759", "ABOVE", new BigDecimal("757.5"))));
+
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    verify(dsl)
+        .execute(
+            sql.capture(),
+            eq("2026-10-15"),
+            eq("msg-1"),
+            eq(
+                "[{\"ticker\":\"SPY\",\"right\":\"C\",\"strike\":\"759\","
+                    + "\"direction\":\"ABOVE\",\"level\":757.5}]"));
+    assertThat(sql.getValue())
+        .contains("INSERT INTO watchlist_replica_daily")
+        .contains("ON CONFLICT (et_date) DO NOTHING")
+        .contains("?::date")
+        .contains("?::jsonb");
+  }
+
+  @Test
   void ideasOf_mapsCallsAboveAndPutsBelow_likeTheTriggerSession() {
     List<Idea> ideas = WatchlistDailyRepository.ideasOf(WatchlistParser.parse(CLEAN).rows());
 
