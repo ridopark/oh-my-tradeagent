@@ -107,6 +107,42 @@ class WatchlistReplicaActivitiesImplTest {
     assertThat(amdPut.getStrike()).isEqualByComparingTo("77");
   }
 
+  // The stored list is final for the day and every tenant arms it, so one built while some prices
+  // could not be read must not be stored.
+  @Test
+  void buildReplica_aReferenceMissing_armsWhatItHasButStoresNothing() {
+    when(repo.findReplica(DAY)).thenReturn(java.util.Optional.empty());
+    Map<String, Reference> noNvda =
+        Map.of("SPY", REFS.get("SPY"), "QQQ", REFS.get("QQQ"), "AMD", REFS.get("AMD"));
+
+    List<WatchlistTriggerLeg> legs = activity.buildReplica(payload(POSTED), noNvda);
+
+    assertThat(legs)
+        .extracting(WatchlistTriggerLeg::getTicker)
+        .doesNotContain("NVDA")
+        .contains("SPY");
+    org.mockito.Mockito.verify(repo, org.mockito.Mockito.never())
+        .recordReplica(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+  }
+
+  @Test
+  void buildReplica_spyOrQqqMissing_storesNothing() {
+    when(repo.findReplica(DAY)).thenReturn(java.util.Optional.empty());
+
+    activity.buildReplica(
+        payload(POSTED),
+        Map.of("SPY", REFS.get("SPY"), "NVDA", REFS.get("NVDA"), "AMD", REFS.get("AMD")));
+
+    org.mockito.Mockito.verify(repo, org.mockito.Mockito.never())
+        .recordReplica(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+  }
+
   @Test
   void buildReplica_aStoredList_winsOverAFreshBuild() {
     when(repo.findReplica(DAY))

@@ -33,7 +33,18 @@ public class WatchlistReplicaActivitiesImpl implements WatchlistReplicaActivitie
       WatchlistMirrorPayload payload, Map<String, Reference> references) {
     List<Idea> ideas = stored(payload).orElse(null);
     if (ideas == null) {
-      List<Idea> built = ideas(WatchlistParser.parse(payload.getRawText()), references);
+      ParseResult parsed = WatchlistParser.parse(payload.getRawText());
+      List<Idea> built = ideas(parsed, references);
+      if (!complete(parsed, references)) {
+        // The stored list is final for the day and every tenant arms it, so a list built while
+        // some prices could not be read is never stored: this session arms what it has, and the
+        // next session to run builds again.
+        log.warn(
+            "replicated watchlist for {} is incomplete ({} ideas); not stored",
+            payload.getEtDate(),
+            built.size());
+        return WatchlistTriggerRowMapper.map(payload, new ParseResult(rows(built), true));
+      }
       try {
         repository.recordReplica(payload.getEtDate(), payload.getSourceMessageId(), built);
       } catch (RuntimeException e) {
@@ -53,6 +64,15 @@ public class WatchlistReplicaActivitiesImpl implements WatchlistReplicaActivitie
       log.warn("could not read the stored replicated watchlist for {}", payload.getEtDate(), e);
       return Optional.empty();
     }
+  }
+
+  /** True when SPY, QQQ and every stock of the parse has a reference. */
+  static boolean complete(ParseResult parsed, Map<String, Reference> references) {
+    if (!references.containsKey("SPY") || !references.containsKey("QQQ")) {
+      return false;
+    }
+    return !parsed.clean()
+        || parsed.rows().stream().allMatch(w -> references.containsKey(w.ticker()));
   }
 
   /**
