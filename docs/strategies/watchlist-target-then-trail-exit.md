@@ -12,7 +12,7 @@ Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, secti
 
 | Account | State |
 |---|---|
-| `staging_paper` (paper) | On since 2026-12-19, settings version 9. First trading day under this rule: 2026-12-21. |
+| `staging_paper` (paper) | On since 2026-12-19, settings version 10. First trading day under this rule: 2026-12-21. |
 | `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
 
 What `staging_paper` holds, beyond the table in the next section:
@@ -24,8 +24,9 @@ What `staging_paper` holds, beyond the table in the next section:
 - **Account daily loss cap:** 20%, unchanged.
 - **`skip_event_days` is on** (settings version 9, set after the running image was confirmed to contain both
   calendar files; an earlier image lacked one, fixed in #1115). The first event day ahead is 2027-01-08.
-- **The size and volume filters are not set yet.** They go on after their code is deployed and the running image
-  is confirmed to contain the large-company list.
+- **The size and volume filters are on** (settings version 10, 2026-12-19): `entry_large_cap_only: true`,
+  `entry_min_avg_dollar_volume: 1000000000`, `entry_min_option_volume: 500`. Set after the running orchestrator
+  image was confirmed to contain the large-company list and both services had rolled.
 
 Engine changes: #1112 (target-then-trail and the veto), #1113 (event days), #1115 (image fix). The previous settings
 are backed up on the homelab at `~/config-backups/staging_paper-watchlist-trigger-v1-v7-2026-12-19.json`.
