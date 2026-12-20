@@ -3,6 +3,14 @@
 Status: **running on the paper account `staging_paper` since 2026-12-19; unproven; not for a real-money account.**
 See "Where it is running" and "Independent review" below.
 Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, sections 27u and the account simulation).
+Last brought up to date 2026-12-19, after the size and volume filters were switched on (settings version 10).
+
+**The rule in one paragraph.** When a stock on the day's list crosses its level, the engine buys the listed option,
+unless one of five entry checks says no: an event day, a company not on the large-company list, a stock trading
+under $1 billion a day, a spread over 10% of the ask or an ask under $0.20, or an option that has traded fewer than
+500 contracts today. It puts 4% of account cash in each trade. It sells everything at −30%. At +90% it sells
+nothing and starts a 25% trailing stop on the whole position. Whatever is left is sold at 15:30 ET. The two-signal
+gate described further down was tested and dropped; it is not part of what runs.
 
 > **Updated 2026-12-19 after a check on new days (round 27w).** On 201 days the rule had never been tested on
 > (2 January to 22 October 2026), the exit roughly broke even and the two-signal gate showed no benefit. Read the next
@@ -15,7 +23,16 @@ Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, secti
 | `staging_paper` (paper) | On since 2026-12-19, settings version 10. First trading day under this rule: 2026-12-21. |
 | `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
 
-What `staging_paper` holds, beyond the table in the next section:
+Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `watchlist-trigger-v1`):
+
+| Version | Date | What changed |
+|---|---|---|
+| 7 | before 2026-12-19 | The old rule: half sold at +60%, 30% trail on the rest, 45-minute no-progress stop. |
+| 8 | 2026-12-19 | This rule: 3-to-1 target with nothing sold, 25% trail, no time stop, 4% size, veto, looser caps. |
+| 9 | 2026-12-19 | `skip_event_days` on. |
+| 10 | 2026-12-19 | The three size and volume filters on. |
+
+What `staging_paper` holds, beyond the table in "Settings that express this rule":
 
 - **Size:** `capital_source` `account_cash`, `capital_weight` 0.04. The watchlist sizes from account cash times the
   weight, whatever `capital_source` says.
@@ -28,8 +45,17 @@ What `staging_paper` holds, beyond the table in the next section:
   `entry_min_avg_dollar_volume: 1000000000`, `entry_min_option_volume: 500`. Set after the running orchestrator
   image was confirmed to contain the large-company list and both services had rolled.
 
-Engine changes: #1112 (target-then-trail and the veto), #1113 (event days), #1115 (image fix). The previous settings
-are backed up on the homelab at `~/config-backups/staging_paper-watchlist-trigger-v1-v7-2026-12-19.json`.
+Engine changes: #1112 (target-then-trail and the veto), #1113 (event days), #1115 (image fix), #1117 (size and
+volume filters). The previous settings are backed up on the homelab at
+`~/config-backups/staging_paper-watchlist-trigger-v1-v7-2026-12-19.json`.
+
+Other state of the account on 2026-12-19: `copytrade-v1` is also enabled on `staging_paper`; `copytrade-lotto-v1`
+and `gated_condor` were turned off by the operator that day with the Admin page's Disable button (#1114). That button
+flips the strategy's `enabled` setting and does not flatten positions.
+
+**To turn a check off**, remove its key from the settings row (or set `skip_event_days` / `entry_large_cap_only` to
+false). Settings are read fresh on each trigger, so no restart is needed. **To stop the strategy**, use Disable on
+the Admin page.
 
 This replaced the frozen forward test `watchlist-forward-v1`, which the operator ended on 2026-12-19. The days from
 2026-12-21 on are this rule's forward test.
@@ -84,6 +110,23 @@ settings, ranges from resampling days:
 | `entry_min_option_volume` | 500 | Skip a contract that has traded fewer than 500 times today |
 | `capital_weight` | 0.04 | 4% of account cash per trade |
 
+### Order of checks on a trigger, and what the audit log shows
+
+Every skipped trigger is recorded as `TriggerFireRejected` with a `reason`, and a `detail` where there is one.
+
+| Step | Check | `reason` | `detail` |
+|---|---|---|---|
+| 1 | Event day | `event_day` | `fomc`, `cpi`, `jobs`, or `event_calendar_expired` |
+| 2 | Company size | `entry_filter` | `not_large_cap` |
+| 3 | Stock volume | `entry_filter` | `stock_volume_below_min` or `stock_volume_unavailable` |
+| 4 | The engine's existing checks (time of day, caps, capital) | `fire_decider`, `capital_unavailable` | |
+| 5 | Option quote | `no_option_quote` | |
+| 6 | Safety veto | `entry_veto` | `spread_too_wide` or `premium_below_min` |
+| 7 | Option volume | `entry_filter` | `option_volume_below_min` or `option_volume_unavailable` |
+| 8 | Sizing | `sizing_skip` | |
+
+A day on which every trigger shows an `_unavailable` detail means a data read is failing, not that the filter is working.
+
 The backtest took every trigger. A tenant's `max_positions`, `max_contracts` and
 `notional_cap_pct_of_capital_base` still apply and will take fewer and smaller trades than the backtest did.
 
@@ -117,9 +160,23 @@ Three more entry filters, each its own setting and each off unless set. A trigge
 
 | Filter | How the engine checks it | If it cannot be checked |
 |---|---|---|
-| Company worth about $50 billion or more | The ticker is on `scripts/data/large-cap-tickers.txt`. The list is hand-kept, written from memory with no market-cap data; index funds are on it. | A ticker not on the list is skipped (`not_large_cap`). New names must be added to the file. |
-| Stock trades $1 billion a day or more | Average of volume times volume-weighted price over the last 20 completed daily bars. | Skipped (`stock_volume_unavailable`). |
-| Option traded 500 or more contracts today | The contract's volume so far today, from its snapshot, when the level is crossed. | Skipped (`option_volume_unavailable`). |
+| Company worth about $50 billion or more | The ticker is on `scripts/data/large-cap-tickers.txt`. The list is hand-kept, written from memory with no market-cap data; index funds are on it. | A ticker not on the list is skipped (`not_large_cap`). New names must be added to the file. If the file is missing from the image, every ticker is skipped and an error is logged. |
+| Stock trades $1 billion a day or more | Average of volume times volume-weighted price over the last 20 completed daily bars (today excluded), from Alpaca's consolidated feed. | Skipped (`stock_volume_unavailable`): the read failed, or there are fewer than 10 bars. |
+| Option traded 500 or more contracts today | The contract's volume so far today, from its Alpaca snapshot, when the level is crossed. A snapshot still holding the previous session's bar counts as zero. | Skipped (`option_volume_unavailable`): the read failed, or the contract has no daily bar at all. |
+
+**The list** (2026-12-19): funds SPY, QQQ, IWM, GLD, DRAM; companies AAPL, ABBV, ABNB, AMD, AMZN, ARM, AVGO, BABA,
+CAT, COIN, COST, CRM, CRWD, DELL, GE, GOOGL, HD, HOOD, IBM, INTC, LRCX, META, MRVL, MSFT, MU, NOW, NVDA, ORCL, PANW,
+PLTR, QCOM, SNOW, TSLA, TSM, UNH, UPS. Eight names are in the file's "near $50 billion or not verified" group:
+CRWV, DDOG, NET, SKHY, SNDK, SPCX, TGT, WDC. Being in the file, they are treated as large and may trade; the
+backtest's main figure also counted them as large. Any ticker not in the file is skipped.
+
+**Packaging.** The list and both calendar files are copied into the orchestrator image one by one in
+`infra/docker/java-service.Dockerfile`; a new data file needs its own line there as well as the orchestrator `pom.xml`
+include. To check a running image: `kubectl -n copytrade exec deploy/orchestrator -- sh -c "grep -ac large-cap-tickers /app/app.jar"`
+(a count above zero means it is there).
+
+**The two volume reads are new and had not run in a live session when they were switched on.** The first trading day
+(2026-12-21) is their first real use.
 
 Measured on the same trades (current exit, veto on, event days skipped; 2 January to 18 December 2026):
 
@@ -129,7 +186,25 @@ Measured on the same trades (current exit, veto on, event days skipped; 2 Januar
 | Average per trade | +6.5% (+0.9 to +12.4) | +9.0% (+2.4 to +15.7) |
 | $100,000 at 4% | $566,455, largest fall −37.3% | $701,636, largest fall −32.7% |
 
-**Is this curve-fitting?** Checks run on 2026-12-19 (`code/overfit_check.py` in the research folder):
+Each filter alone, on the 836 trades (ranges from resampling days):
+
+| Filter | Trades it drops | Their average | Kept minus dropped |
+|---|---|---|---|
+| Company size | 40 | −8.8% | +16.0 (+1.8 to +28.9) |
+| Company size, counting the eight doubtful names as small | 63 | −2.4% | +9.6 (−3.5 to +21.9) |
+| Stock volume under $1 billion a day | 21 | −17.5% | +24.5 (+8.8 to +39.1) |
+| Option volume under 500 | 170 | | +5.4 (−3.9 to +14.7) |
+
+- Other stock-volume cut-offs: $3 billion dropped trades averaging −1.4%, $5 billion +2.3%. Only the lowest cut found losers.
+- Option volume by quarter of the trades, lowest to highest: −1.0%, −1.7%, +14.3%, +1.0%. The relation is not a steady rise.
+- Index funds averaged +7.1% and large companies +7.3%; the difference is in the small names.
+- All three together drop 190 trades that averaged −2.0%; kept minus dropped is +11.0 (+1.9 to +19.9). Of the 646
+  kept, 479 are from January to October (+5.4%) and 167 from October to December (+19.2%); 333 were stopped.
+- By stock, on the 836: the largest totals came from SPY (175 trades, +8.1% each) and QQQ (186 trades), then TSLA,
+  AAPL and HOOD (5 trades). The largest losses came from META (18 trades), RDDT (6), INTC and SMCI. The best single
+  trade was a SPY call on 18 December (+419%); the worst a SNOW put on 25 June (−63%).
+
+**Is this curve-fitting?** Yes, in part. Checks run on 2026-12-19 (`code/overfit_check.py` in the research folder):
 
 - Split at 26 June, each filter's gap (kept minus dropped) is positive in both halves: event days +23.5 / +12.4,
   company size +6.8 / +20.5, stock volume +26.1 / +17.7, option volume +3.6 / +9.8. The same holds for odd and even months.
@@ -222,8 +297,8 @@ trigger is taken.
 
 | Part | Rule |
 |---|---|
-| Entry filter | Safety veto only: skip if the spread is over 10% of the ask or the ask is under $0.20. The two-signal gate is dropped (it failed on new days) |
-| Position size | 4% of the account total at the start of the day, per trade |
+| Entry filter | Five checks, any of which skips the trigger: event day; company not on the large-company list; stock under $1 billion a day; spread over 10% of the ask or ask under $0.20 (the safety veto); option under 500 contracts today. The two-signal gate is dropped (it failed on new days) |
+| Position size | 4% of account cash per trade in the engine. The backtest used 4% of the account total at the start of each day |
 | Stop | Sell everything if the option's bid falls 30% below the entry price |
 | Target | +90% (three times the stop distance). Reaching it sells nothing |
 | After the target | Sell everything when the bid falls 25% below its highest value since the target was reached |
@@ -245,7 +320,8 @@ trigger is taken.
 
 The idea is borrowed from the PumpGrok repository: score each candidate with a few bounded checks, let code make the
 decision, and let a safety check veto regardless of the score. Six variants were tested (section "Filters that were tested").
-Two were kept.
+Two were kept at the time; the gate was later dropped, so only the veto runs. The event-day skip and the size and
+volume filters were added afterwards and have their own sections above.
 
 ### 1. Safety veto
 
@@ -257,7 +333,7 @@ Skip the trigger if, at the moment the level is crossed, either is true:
 Reason: the position is bought at the ask and sold at the bid, so a wide spread is a loss taken at entry, and a −30% stop
 sits inside the spread.
 
-### 2. Two-signal gate
+### 2. Two-signal gate (tested, then dropped; not running)
 
 Take the trigger only if both hold:
 
@@ -500,6 +576,10 @@ three weeks of November and on one day in December.
 - **Oct–Dec uses every trigger.** The engine would have taken fewer trades than the 225 simulated, because of its caps.
 - **Concurrent exposure.** Up to nine trades opened on one day in the data. At 5% each that is 45% of the account in options at once.
 - **Quote spacing.** Oct–Dec quotes are snapshots about 104 seconds apart, so stops and trails are checked at that spacing, not continuously.
+- **Every part was chosen on one year.** The exit, the event-day skip and the three filter cut-offs were all picked on 2026 trades. Splitting that year in half is not an independent test, because the choices were made after seeing all of it.
+- **The company list is from memory.** No market-cap data was used, and it will go stale as names are added to the watchlist.
+- **Backtest and engine check the filters differently.** The backtest let a trade with no volume data pass; the engine skips it. The engine will take fewer trades than the 646 simulated.
+- **The live volume reads are untested.** See "Size and volume filters".
 
 ## Before this could go to a real-money account
 
@@ -512,7 +592,10 @@ State on 2026-12-19:
 | Engine: target with no partial sale, 25% trail on the whole position, no time stop | Done, #1112. |
 | Spread and minimum-premium check at entry | Done, #1112. |
 | Event-day skip | Done: built (#1113, #1115) and set on `staging_paper`. |
-| Size and volume filters | Built. Not yet set on any account. |
+| Size and volume filters | Done: built (#1117) and set on `staging_paper` (settings version 10). |
+| First live session with the new volume reads | Open. Check the audit log after the open on 2026-12-21 for `_unavailable` details. |
+| Extend `econ-release-dates.txt` before 2027-10-31, and check its 2027 dates against the published calendars | Open. |
+| Keep `large-cap-tickers.txt` current | Open, by hand. |
 | Forward test `watchlist-forward-v1` | Ended by the operator on 2026-12-19. |
 | A cap on trades per day or total open exposure | Open. Today only the general caps apply. |
 | Log the gate's two signals for every trigger | Open, not built. |
@@ -525,6 +608,11 @@ New days (27w): `python3 code/c_triggers.py` then `python3 code/c_build.py` in `
 - Plan and hash: `PREREG27u.md`, `PREREG27.sha256`
 - Per-trade results: `code/score_trail.py` → `stdout_trail.txt`
 - Account simulation: `code/equity.py`; chart at 2% sizing: `equity_100k.html`
+- Event days (27x): recorded in `RESULT.md` section 27x. It was run as a one-off; no script was saved for it.
+- Size and volume filters (27y): `code/score_liquidity.py` → `stdout_liquidity.txt`
+- Curve-fitting checks (27z): `code/overfit_check.py` → `stdout_overfit.txt`
+- All sections in order, with each result as it was found: `RESULT.md`
+- Interactive tester with the entry filters as checkboxes: https://claude.ai/artifact/J1XMYtRe5CC87tLXSe39bb
 - Filters: `PREREG27v.md`, `code/score_addons.py` → `stdout_addons.txt`; gate breakdown `code/score_b.py` → `stdout_b.txt`
 - Per-trade detail for the examples: `data/gate_examples.csv`; pre-open news and chat per day: `data/llm_in/`; Claude's scores: `data/llm_out/`
 
