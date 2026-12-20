@@ -177,6 +177,11 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     description: "Plan-2A R-AA-5: fractional price floor (fraction of the anchor premium) for a bounded scheduled flatten. floor = anchor * exit_floor_pct. Combined with exit_floor_abs via max() so the more conservative of the two applies. fail-SAFE identically to exit_floor_abs (null/absent/unresolvable or above-live-bid → marketable fallback). Spec-only field in this chunk; flatten wiring lands in R-AA-3. Opt-in: null disables this floor term.",
   },
   {
+    field: "exit_market_fallback_secs",
+    kind: "number",
+    description: "Limit, then market. When set, a scheduled whole-position sell that is placed as a bounded limit (end of day, expiry, trailing stop, operator target) waits this many seconds for a fill instead of the exit-fill TTL; if it has not filled and the broker confirms the limit order cancelled with nothing filled, the remaining quantity is sold with a market order. Stop-loss, time-stop, kill-switch and force-close sells are already market orders and are unaffected. Opt-in: absent keeps the limit-only behaviour (alert and stay open).",
+  },
+  {
     field: "exit_reprice_steps",
     kind: "number",
     description: "Plan-2B R-AB-2: number of bounded stepped repricings PositionWorkflow.processOne walks the normal exit limit toward the market (each step re-anchored on a fresh GetOptionQuoteActivity bid/mid, bounded by exit_floor) before stopping — the R-AB-1 flatten timer is the backstop. Replaces the legacy single-shot exit retry (maxRetries=1). Each step re-runs the late-fill reconcile so the #357 naked-short guard holds across all N steps; per-step intent keys use a :reprice-N suffix so no two steps reuse a client_order_id. Default ~3 in PositionWorkflowImpl when null.",

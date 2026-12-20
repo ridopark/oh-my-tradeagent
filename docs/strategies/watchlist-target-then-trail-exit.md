@@ -108,7 +108,27 @@ settings, ranges from resampling days:
 | `entry_large_cap_only` | true | Only tickers on the hand-kept large-company list (about $50 billion and up, plus index funds) |
 | `entry_min_avg_dollar_volume` | 1000000000 | Skip stocks that trade under $1 billion a day (20-session average) |
 | `entry_min_option_volume` | 500 | Skip a contract that has traded fewer than 500 times today |
+| `exit_market_fallback_secs` | 30 | Limit, then market: see "How it sells" |
 | `capital_weight` | 0.04 | 4% of account cash per trade |
+
+### How it sells
+
+| Why it is selling | Order |
+|---|---|
+| Stop at −30% | Market order, at once |
+| Trailing stop after the target | Limit at the live bid; after `exit_market_fallback_secs` the rest goes at market |
+| End of day, 15:30 ET (14:30 Central) | Same as the trailing stop |
+| Kill switch, or the operator's Force exit | Market order, at once |
+
+- The limit is the bid read from the quote just before the order, never below a floor (`exit_floor_abs` 0.05 or
+  `exit_floor_pct` 0.5 of the bid, whichever is higher). If the quote cannot be read it is a market order.
+- After the wait the engine cancels the limit. It sends the market order only if the broker confirms the cancel
+  with nothing filled (audit kind `FlattenMarketFallback`). If the cancel is not confirmed it sends nothing more,
+  because a market order beside a resting limit could sell the position twice; it records
+  `EodForceFlattenFailed`, which raises an alert, and keeps the position.
+- Without the setting the wait is the exit-fill time-out (90 seconds by default) and an unfilled limit is not
+  followed by a market order.
+- The backtest sold at the recorded bid with no delay, so it does not show what a market order costs on a thin contract.
 
 ### Order of checks on a trigger, and what the audit log shows
 

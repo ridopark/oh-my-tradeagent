@@ -1038,6 +1038,7 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
     posInput.setForceClose0dteEt(config.getForceClose0dteEt());
     posInput.setExitFloorAbs(config.getExitFloorAbs());
     posInput.setExitFloorPct(config.getExitFloorPct());
+    posInput.setExitMarketFallbackSecs(config.getExitMarketFallbackSecs());
     posInput.setExpiryDayFloor(config.getExpiryDayFloor());
     posInput.setFlattenLeadMinutes(config.getFlattenLeadMinutes());
     posInput.setExitRepriceSteps(config.getExitRepriceSteps());

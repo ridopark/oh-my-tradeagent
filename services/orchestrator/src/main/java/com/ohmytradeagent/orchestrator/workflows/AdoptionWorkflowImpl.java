@@ -413,6 +413,7 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     if (config != null) {
       posInput.setExitFloorAbs(config.getExitFloorAbs());
       posInput.setExitFloorPct(config.getExitFloorPct());
+      posInput.setExitMarketFallbackSecs(config.getExitMarketFallbackSecs());
       posInput.setExpiryDayFloor(config.getExpiryDayFloor());
       // Plan-2B R-AB-1/R-AB-2: an adopted (often expiry-day / multi-day-orphan) lot must arm the
       // same guaranteed expiry-lead flatten timer (R-AB-1) and bounded stepped reprice (R-AB-2) as

@@ -96,6 +96,14 @@ const CONFIG_FIELDS: ConfigField[] = [
       "0.10 — a scheduled flatten won't post below $0.10/contract; if the live bid is under $0.10 it sells marketable instead.",
   },
   {
+    field: "exit_market_fallback_secs",
+    what: "Limit, then market: how long a scheduled whole-position sell waits as a limit before the rest is sold at market.",
+    effect:
+      "Applies to the sells placed as a limit at the bid: end of day, expiry, trailing stop and operator target. If the limit has not filled after this many seconds and the broker confirms it cancelled with nothing filled, the remainder is sold with a market order. If the cancel is not confirmed, no market order is sent and the usual alert fires. Stop-loss and force-close sells are already market orders. Unset: limit only.",
+    example:
+      "30 — the 15:30 ET sell rests at the bid for 30 seconds, then anything unsold goes at market.",
+  },
+  {
     field: "exit_floor_pct",
     what: "A floor for the scheduled flatten expressed as a fraction of the anchor premium.",
     effect:
