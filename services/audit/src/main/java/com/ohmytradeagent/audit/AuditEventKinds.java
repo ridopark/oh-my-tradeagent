@@ -300,6 +300,10 @@ public final class AuditEventKinds {
           // close still rides the Eod*/Expiry*/PositionClosed kinds when a fill finally lands), so
           // both are intentionally in ALL_KINDS only, not in any *_KINDS lifecycle group.
           "FlattenRetryScheduled",
+          // Limit-then-market (StrategyConfig.exit_market_fallback_secs): a bounded flatten limit
+          // was
+          // confirmed cancelled unfilled and the remainder is being sold at market. Informational.
+          "FlattenMarketFallback",
           "FlattenRetryExhausted",
           "ExpiryForceFlattenRequested",
           "ExpiryForceFlattened",

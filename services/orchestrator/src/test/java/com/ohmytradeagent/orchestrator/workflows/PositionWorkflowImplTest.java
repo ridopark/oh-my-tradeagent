@@ -809,6 +809,85 @@ class PositionWorkflowImplTest {
         .containsEntry("note", "bounded_flatten_unfilled_workflow_stays_alive");
   }
 
+  // ---------- limit, then market (exit_market_fallback_secs) ----------
+
+  private PositionWorkflow startEodFlattenWithMarketFallback(String id, Long fallbackSecs)
+      throws Exception {
+    when(calendar.durationUntilEodEt()).thenReturn(Duration.ofMillis(100));
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    PositionWorkflow stub = newStub(id);
+    PositionWorkflowInput in = input(5);
+    in.setContractSymbol(FUTURE_OCC_SYMBOL);
+    in.setEodForceFlatten(Boolean.TRUE);
+    in.setExitFillTtlSecs(600L); // long, so only the fallback wait can end the limit's rest
+    in.setExitFloorAbs(new BigDecimal("0.05")); // a resolvable floor makes the flatten a LIMIT
+    in.setExitMarketFallbackSecs(fallbackSecs);
+    WorkflowStub.fromTyped(stub).start(in);
+    confirmEntry(stub, 5L);
+    return stub;
+  }
+
+  private List<OrderIntent> placedSells() {
+    ArgumentCaptor<OrderIntent> intents = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(intents.capture());
+    return intents.getAllValues().stream()
+        .filter(i -> i.getSide() == OrderIntent.Side.SELL)
+        .toList();
+  }
+
+  @Test
+  void marketFallback_limitUnfilledAndCancelConfirmed_sellsRemainderAtMarket() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback", 30L);
+
+    env.sleep(Duration.ofMinutes(1));
+    waitForPlaceOrderCount(2);
+    waitForAuditKind("FlattenMarketFallback");
+
+    List<OrderIntent> sells = placedSells();
+    assertThat(sells).hasSize(2);
+    assertThat(sells.get(0).getLimitPrice()).as("first leg is the bounded limit").isNotNull();
+    assertThat(sells.get(1).getLimitPrice()).as("second leg is a market order").isNull();
+    assertThat(sells.get(1).getQty()).isEqualTo(5L);
+    assertThat(sells.get(1).getIntentKey())
+        .isEqualTo(sells.get(0).getIntentKey() + ":market")
+        .as("a distinct key, so the broker sees a new order");
+
+    stub.onFill(fill("brk-mkt", 5L, new BigDecimal("1.90")));
+    WorkflowStub.fromTyped(stub).getResult(String.class);
+    assertThat(captureAll("PositionClosed")).hasSize(1);
+    assertThat(captureAll("EodForceFlattenFailed")).isEmpty();
+  }
+
+  // A cancel the broker did not confirm may leave the limit resting: a market sell beside it could
+  // sell the lot twice, so no second order is placed.
+  @Test
+  void marketFallback_cancelNotConfirmed_placesNoMarketOrder() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(submittedResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback-nocancel", 30L);
+
+    env.sleep(Duration.ofMinutes(1));
+    waitForAuditKind("EodForceFlattenFailed");
+
+    assertThat(placedSells()).hasSize(1);
+    assertThat(captureAll("FlattenMarketFallback")).isEmpty();
+    assertThat(stub.positionState().remainingQty()).isEqualTo(5L);
+  }
+
+  @Test
+  void marketFallback_unset_keepsLimitOnly() throws Exception {
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult());
+    PositionWorkflow stub = startEodFlattenWithMarketFallback("pos-mkt-fallback-unset", null);
+
+    env.sleep(Duration.ofMinutes(15)); // past the 600s exit-fill TTL
+    waitForAuditKind("EodForceFlattenFailed");
+
+    assertThat(placedSells()).hasSize(1);
+    assertThat(placedSells().get(0).getLimitPrice()).isNotNull();
+    assertThat(captureAll("FlattenMarketFallback")).isEmpty();
+    assertThat(stub.positionState().remainingQty()).isEqualTo(5L);
+  }
+
   /**
    * Phase 2 (PLAN-2026-07-12, B1) — DEFAULT_VERSION replay determinism for the new {@code
    * VERSION_EXPIRE_WORTHLESS_SCHEDULED} gate.

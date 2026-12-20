@@ -229,6 +229,10 @@ class StrategyConfig(BaseModel):
     """
     Plan-2A R-AA-5: absolute price floor (dollars per contract premium) for a bounded, reason-scoped scheduled flatten (eod/expiry/chandelier). The bounded sell is placed marketable (at/through the live bid from GetOptionQuoteActivity) but never below this floor. fail-SAFE: null/absent/unresolvable — or a floor that sits above the live bid — falls back to a marketable exit (never 'no sell'), with a loud config-error audit. Combined with exit_floor_pct via max() so the more conservative of the two applies. Spec-only field in this chunk; PositionWorkflow flatten wiring lands in the next chunk (R-AA-3). Opt-in: null disables this floor term.
     """
+    exit_market_fallback_secs: Annotated[int | None, Field(ge=1)] = None
+    """
+    Limit, then market. When set, a scheduled whole-position sell that is placed as a bounded limit (end of day, expiry, trailing stop, operator target) waits this many seconds for a fill instead of the exit-fill TTL; if it has not filled and the broker confirms the limit order cancelled with nothing filled, the remaining quantity is sold with a market order. Stop-loss, time-stop, kill-switch and force-close sells are already market orders and are unaffected. Opt-in: absent keeps the limit-only behaviour (alert and stay open).
+    """
     exit_floor_pct: Annotated[float | None, Field(gt=0.0, le=1.0)] = None
     """
     Plan-2A R-AA-5: fractional price floor (fraction of the anchor premium) for a bounded scheduled flatten. floor = anchor * exit_floor_pct. Combined with exit_floor_abs via max() so the more conservative of the two applies. fail-SAFE identically to exit_floor_abs (null/absent/unresolvable or above-live-bid → marketable fallback). Spec-only field in this chunk; flatten wiring lands in R-AA-3. Opt-in: null disables this floor term.

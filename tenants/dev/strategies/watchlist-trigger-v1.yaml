@@ -66,6 +66,9 @@ eod_force_flatten: true
 exit_floor_abs: 0.05
 exit_floor_pct: 0.5
 expiry_day_floor: 0.01
+# Limit, then market: a scheduled sell (end of day, trailing stop) rests at the bid this long, then
+# the remainder is sold at market.
+exit_market_fallback_secs: 30
 
 # SHIP DISABLED. The operator flips this on (dashboard per-tenant toggle) ONLY AFTER confirming the
 # real-time stock feed is entitled/configured. With enabled:false the strategy loads but admits no

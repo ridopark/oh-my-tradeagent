@@ -196,6 +196,7 @@ const watchlistConfig = (brokerTarget: string) =>
       exit_floor_abs: 0.05,
       exit_floor_pct: 0.5,
       expiry_day_floor: 0.01,
+      exit_market_fallback_secs: 30,
       max_signal_age_bto_secs: 30,
       max_signal_age_stc_secs: 60,
       enabled: false,

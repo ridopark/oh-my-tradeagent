@@ -119,6 +119,10 @@ class PositionWorkflowInput(BaseModel):
     """
     Plan-2A R-AA-5: carried over from the spawning workflow's StrategyConfig.exit_floor_abs so PositionWorkflow's bounded scheduled flatten (R-AA-3) has an absolute price floor. fail-SAFE: null/absent/unresolvable falls back to a marketable exit. Optional/null preserves pre-change behavior for replays of positions spawned before this field existed. Spec-only carry in this chunk; flatten consumption lands in R-AA-3.
     """
+    exit_market_fallback_secs: Annotated[int | None, Field(ge=1)] = None
+    """
+    Carried over from StrategyConfig.exit_market_fallback_secs: seconds a bounded-limit scheduled flatten waits before the remainder is sold at market. Optional/null preserves the limit-only behaviour, including for replays of positions spawned before this field existed.
+    """
     exit_floor_pct: Annotated[float | None, Field(gt=0.0, le=1.0)] = None
     """
     Plan-2A R-AA-5: carried over from StrategyConfig.exit_floor_pct. Fractional price floor (fraction of the anchor premium) for the bounded scheduled flatten; combined with exit_floor_abs via max(). fail-SAFE identically. Optional/null preserves pre-change behavior. Spec-only carry in this chunk; flatten consumption lands in R-AA-3.

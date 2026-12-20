@@ -105,6 +105,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   // re-attempted at the NEXT market-session open. KIND_FLATTEN_RETRY_SCHEDULED is the
   // informational per-attempt marker (does NOT page); KIND_FLATTEN_RETRY_EXHAUSTED is the terminal
   // page emitted once the bounded session-retry budget is spent and the lot is still unfilled.
+  private static final String KIND_FLATTEN_MARKET_FALLBACK = "FlattenMarketFallback";
   private static final String KIND_FLATTEN_RETRY_SCHEDULED = "FlattenRetryScheduled";
   private static final String KIND_FLATTEN_RETRY_EXHAUSTED = "FlattenRetryExhausted";
   private static final String KIND_EXPIRY_FORCE_FLATTEN_REQUESTED = "ExpiryForceFlattenRequested";
@@ -1614,6 +1615,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     next.setForceClose0dteEt(input.getForceClose0dteEt());
     next.setExitFloorAbs(input.getExitFloorAbs());
     next.setExitFloorPct(input.getExitFloorPct());
+    next.setExitMarketFallbackSecs(input.getExitMarketFallbackSecs());
     next.setExpiryDayFloor(input.getExpiryDayFloor());
     next.setFlattenLeadMinutes(input.getFlattenLeadMinutes());
     next.setExitRepriceSteps(input.getExitRepriceSteps());
@@ -4992,7 +4994,12 @@ public class PositionWorkflowImpl implements PositionWorkflow {
       return remainingQty == 0;
     }
 
-    long ttl = resolveExitFillTtlSecs();
+    // Limit-then-market (StrategyConfig.exit_market_fallback_secs): a bounded LIMIT waits the
+    // configured seconds instead of the exit-fill TTL. No getVersion marker: this is reached only
+    // when the input carries the field, which no history recorded before it existed does.
+    Long marketFallbackSecs = flattenLimit == null ? null : input.getExitMarketFallbackSecs();
+    boolean marketFallback = marketFallbackSecs != null && marketFallbackSecs > 0;
+    long ttl = marketFallback ? marketFallbackSecs : resolveExitFillTtlSecs();
     Workflow.await(Duration.ofSeconds(ttl), () -> lastFillEvent != null);
 
     if (lastFillEvent != null) {
@@ -5105,6 +5112,15 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         return false;
       }
     }
+    // Limit-then-market: sell the remainder at MARKET, but ONLY when the broker confirmed the limit
+    // CANCELLED with nothing filled (no terminalFill reached here). A cancel that was rejected or
+    // threw may leave the limit resting; a market sell beside it could sell the lot twice, so that
+    // case keeps the stay-alive path below.
+    if (marketFallback
+        && cancelled != null
+        && cancelled.getState() == OrderIntentResult.State.CANCELLED) {
+      return flattenAtMarketAfterLimit(reason, kindDone, flattenIntentKey + ":market");
+    }
     // Guardrail #7: ONLY a genuine unfilled rest (terminalFill == null) reaches here. Emit the loud
     // failure audit and stay ALIVE (never zero remainingQty, never emit PositionClosed). The caller
     // re-arms / the main loop applies a late fill of the resting order.
@@ -5121,6 +5137,81 @@ public class PositionWorkflowImpl implements PositionWorkflow {
             remainingQty,
             "note",
             "bounded_flatten_unfilled_workflow_stays_alive"));
+    flattenAwaitingLateFill = true;
+    return false;
+  }
+
+  /**
+   * Limit-then-market, second leg: the bounded limit was confirmed cancelled unfilled, so place the
+   * remaining quantity at MARKET under its own intent key and wait the normal exit-fill TTL. A fill
+   * is booked through the shared exit-fill path. No fill within the TTL: best-effort cancel, book
+   * whatever the broker reports for this key, and otherwise fall back to the loud failure audit and
+   * the stay-alive path, exactly as an unfilled limit does.
+   */
+  private boolean flattenAtMarketAfterLimit(String reason, String kindDone, String marketKey) {
+    auditLog(
+        KIND_FLATTEN_MARKET_FALLBACK,
+        subject(
+            "entry_signal_id",
+            input.getEntrySignalId(),
+            "contract_symbol",
+            input.getContractSymbol(),
+            "reason",
+            reason,
+            "remaining_qty",
+            remainingQty));
+    discardStaleFill();
+    OrderIntentResult placed = exec.placeOrder(flattenIntent(marketKey, reason, null));
+    if (placed.getState() == OrderIntentResult.State.CANCELLED) {
+      handleBenignAlreadyFlatExit("flatten-" + reason, marketKey);
+      flattenAwaitingLateFill = false;
+      return remainingQty == 0;
+    }
+    Workflow.await(Duration.ofSeconds(resolveExitFillTtlSecs()), () -> lastFillEvent != null);
+    if (lastFillEvent != null) {
+      FillSignalPayload drained = lastFillEvent;
+      emitExitFill("flatten-" + reason, drained);
+      clearDrainedFill(drained);
+    } else {
+      OrderIntentResult cancelled = null;
+      try {
+        cancelled = exec.cancelOrder(marketKey);
+      } catch (RuntimeException ignored) {
+        // Best-effort; reconciliation closes the loop on the real broker-side state.
+      }
+      FillSignalPayload terminalFill = terminalFillFrom(cancelled);
+      if (terminalFill != null) {
+        bookFlattenDelta(reason, marketKey, terminalFill);
+      }
+    }
+    if (remainingQty == 0) {
+      flattenAwaitingLateFill = false;
+      auditLog(
+          kindDone,
+          subject(
+              "entry_signal_id",
+              input.getEntrySignalId(),
+              "contract_symbol",
+              input.getContractSymbol(),
+              "reason",
+              reason,
+              "note",
+              "market_after_limit"));
+      return true;
+    }
+    auditLog(
+        KIND_EOD_FORCE_FLATTEN_FAILED,
+        subject(
+            "entry_signal_id",
+            input.getEntrySignalId(),
+            "contract_symbol",
+            input.getContractSymbol(),
+            "reason",
+            reason,
+            "remaining_qty",
+            remainingQty,
+            "note",
+            "market_after_limit_unfilled_workflow_stays_alive"));
     flattenAwaitingLateFill = true;
     return false;
   }
