@@ -49,7 +49,13 @@ export function ideaStatusText(idea: WatchlistIdea): string {
   return `${Math.abs(idea.distance_pct).toFixed(1)}% away`;
 }
 
+/** An idea from an earlier day's list: the posted contract and level only, no live status. */
+export type WatchlistPastIdea = Pick<
+  WatchlistIdea,
+  "ticker" | "right" | "strike" | "direction" | "level"
+>;
+
 /** "185C above $181.00". */
-export function ideaLabel(idea: WatchlistIdea): string {
+export function ideaLabel(idea: WatchlistPastIdea): string {
   return `${idea.strike}${idea.right} ${idea.direction === "ABOVE" ? "above" : "below"} $${idea.level.toFixed(2)}`;
 }

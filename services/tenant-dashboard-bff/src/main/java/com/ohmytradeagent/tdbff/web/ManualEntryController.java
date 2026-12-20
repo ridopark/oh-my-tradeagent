@@ -14,6 +14,7 @@ import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.ChainExpirations;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.ChainRow;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.OptionQuote;
+import com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader;
 import com.ohmytradeagent.tdbff.watchlist.WatchlistToday;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
 import io.temporal.client.WorkflowClient;
@@ -355,6 +356,21 @@ public class ManualEntryController {
     body.put("et_date", today.etDate().toString());
     body.put("posted", today.ideas() != null);
     body.put("ideas", ideas);
+    // Display only, and deliberately NOT in `ideas`: the entry picker treats `ideas` as today's.
+    if (today.previous() != null) {
+      List<Map<String, Object>> previous = new ArrayList<>();
+      for (WatchlistDailyReader.Idea p : today.previous().ideas()) {
+        Map<String, Object> i = new LinkedHashMap<>();
+        i.put("ticker", p.ticker());
+        i.put("right", p.right());
+        i.put("strike", p.strike());
+        i.put("direction", p.direction());
+        i.put("level", p.level());
+        previous.add(i);
+      }
+      body.put("previous_et_date", today.previous().etDate().toString());
+      body.put("previous_ideas", previous);
+    }
     return ResponseEntity.ok(body);
   }
 

@@ -56,12 +56,31 @@ export function WatchlistBoard({
             ? "The watchlist is not enabled for this account."
             : "The watchlist is unavailable right now."}
         </Note>
+      ) : !result.posted && result.previous ? (
+        <>
+          <div className="px-1 pb-1 text-xs text-amber-300/90">
+            No watchlist posted for {fmtListDate(result.etDate)} · showing the list from{" "}
+            {fmtListDate(result.previous.etDate)}
+          </div>
+          <ul>
+            {result.previous.ideas.map((idea) => (
+              <li
+                key={`${idea.ticker}${idea.right}${idea.strike}`}
+                className="grid grid-cols-[4.5rem_1fr] items-center gap-2 border-t border-slate-800 px-1 py-1.5 text-sm"
+              >
+                <span className="font-semibold text-slate-300">{idea.ticker}</span>
+                <span className="tabular-nums text-slate-400">{ideaLabel(idea)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
       ) : !result.posted ? (
         <Note>No watchlist has been posted today.</Note>
       ) : (
         <>
           <div className="px-1 pb-1 text-xs text-slate-500">
-            Today&apos;s watchlist · {result.etDate} · price is the stock&apos;s last 1-minute close
+            Watchlist for {fmtListDate(result.etDate)} · price is the stock&apos;s last 1-minute
+            close
           </div>
           <ul>
             {result.ideas.map((idea) => (
@@ -103,6 +122,20 @@ export function WatchlistBoard({
       )}
     </div>
   );
+}
+
+/** "2026-12-18" -> "Fri, Dec 18, 2026". The date is an ET calendar day, so it is read as UTC. */
+function fmtListDate(etDate: string): string {
+  const d = new Date(`${etDate}T00:00:00Z`);
+  return Number.isNaN(d.getTime())
+    ? etDate
+    : d.toLocaleDateString("en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      });
 }
 
 function Note({ children }: { children: React.ReactNode }) {

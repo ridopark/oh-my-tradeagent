@@ -135,6 +135,21 @@ class WatchlistTodayTest {
 
     assertThat(today.etDate()).isEqualTo(DAY);
     assertThat(today.ideas()).isNull();
+    assertThat(today.previous()).isNull();
+  }
+
+  @Test
+  void today_nothingPosted_carriesTheMostRecentEarlierList() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    WatchlistDailyReader.DatedIdeas earlier =
+        new WatchlistDailyReader.DatedIdeas(DAY.minusDays(1), List.of(NVDA_CALL));
+    when(reader.ideasFor(DAY)).thenReturn(null);
+    when(reader.latestBefore(DAY)).thenReturn(earlier);
+
+    WatchlistToday.Today today = service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today();
+
+    assertThat(today.ideas()).isNull();
+    assertThat(today.previous()).isEqualTo(earlier);
   }
 
   @Test

@@ -257,7 +257,8 @@ class ManualEntryControllerWebMvcTest {
                         "crossed",
                         java.time.Instant.parse("2026-10-15T14:42:00Z"),
                         new BigDecimal("182.40"),
-                        new BigDecimal("0.77")))));
+                        new BigDecimal("0.77"))),
+                null));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -279,12 +280,43 @@ class ManualEntryControllerWebMvcTest {
     when(watchlistToday.today())
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
-                java.time.LocalDate.of(2026, 10, 15), null));
+                java.time.LocalDate.of(2026, 10, 15), null, null));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.posted").value(false))
-        .andExpect(jsonPath("$.ideas").isEmpty());
+        .andExpect(jsonPath("$.ideas").isEmpty())
+        .andExpect(jsonPath("$.previous_et_date").doesNotExist());
+  }
+
+  // Nothing today: the last earlier list comes back dated and SEPARATE from `ideas`, which the
+  // entry picker reads as today's.
+  @Test
+  void watchlist_nothingPostedToday_returnsThePreviousListWithItsDate() throws Exception {
+    when(watchlistToday.today())
+        .thenReturn(
+            new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
+                java.time.LocalDate.of(2026, 10, 17),
+                null,
+                new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.DatedIdeas(
+                    java.time.LocalDate.of(2026, 10, 16),
+                    List.of(
+                        new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
+                            "NVDA",
+                            "C",
+                            new BigDecimal("185"),
+                            "ABOVE",
+                            new BigDecimal("181.00"))))));
+
+    mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.et_date").value("2026-10-17"))
+        .andExpect(jsonPath("$.posted").value(false))
+        .andExpect(jsonPath("$.ideas").isEmpty())
+        .andExpect(jsonPath("$.previous_et_date").value("2026-10-16"))
+        .andExpect(jsonPath("$.previous_ideas[0].ticker").value("NVDA"))
+        .andExpect(jsonPath("$.previous_ideas[0].level").value(181.00))
+        .andExpect(jsonPath("$.previous_ideas[0].status").doesNotExist());
   }
 
   @Test

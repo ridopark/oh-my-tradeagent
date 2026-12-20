@@ -46,6 +46,22 @@ public class WatchlistDailyReader {
     return ideas == null ? null : parse(ideas.data());
   }
 
+  /** A recorded list with the ET date it was posted for. */
+  public record DatedIdeas(LocalDate etDate, List<Idea> ideas) {}
+
+  /** The most recent list posted for a date before {@code etDate}, or null when there is none. */
+  public DatedIdeas latestBefore(LocalDate etDate) {
+    var row =
+        orchestratorDsl
+            .select(DSL.field("et_date", LocalDate.class), DSL.field("ideas", JSONB.class))
+            .from(DSL.table("watchlist_daily"))
+            .where(DSL.field("et_date", LocalDate.class).lt(etDate))
+            .orderBy(DSL.field("et_date", LocalDate.class).desc())
+            .limit(1)
+            .fetchOne();
+    return row == null ? null : new DatedIdeas(row.value1(), parse(row.value2().data()));
+  }
+
   List<Idea> parse(String json) {
     try {
       return objectMapper.readValue(json, IDEAS);

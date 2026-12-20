@@ -12,7 +12,7 @@ import type {
 } from "@/lib/types";
 import { auth } from "@/auth";
 import { occFromParts } from "@/lib/occ";
-import type { WatchlistIdea } from "@/lib/watchlist";
+import type { WatchlistIdea, WatchlistPastIdea } from "@/lib/watchlist";
 import type { DarkpoolPrintsPage, DarkpoolSummary } from "@/lib/darkpool";
 
 // Server-ONLY client for the off-ingress tenant-dashboard BFF. Never import this from a client
@@ -601,14 +601,37 @@ export async function getOptionChain(
 // Today's shared watchlist for the chain picker. `posted:false` = no list today (a real answer);
 // a read failure is `unavailable`, never an empty list that would look like "no ideas".
 export type WatchlistTodayResult =
-  | { ok: true; etDate: string; posted: boolean; ideas: WatchlistIdea[] }
+  | {
+      ok: true;
+      etDate: string;
+      posted: boolean;
+      ideas: WatchlistIdea[];
+      // Only when nothing is posted today: the most recent earlier list, for display. Kept out of
+      // `ideas`, which the entry picker reads as today's.
+      previous: { etDate: string; ideas: WatchlistPastIdea[] } | null;
+    }
   | ChainReadFailure;
 
 export async function getWatchlistToday(): Promise<WatchlistTodayResult> {
   const { status, body } = await bffGetRaw("/api/entries/watchlist");
   if (status !== 200) return chainFailure(status);
-  const b = body as { et_date: string; posted: boolean; ideas: WatchlistIdea[] };
-  return { ok: true, etDate: b.et_date, posted: b.posted, ideas: b.ideas };
+  const b = body as {
+    et_date: string;
+    posted: boolean;
+    ideas: WatchlistIdea[];
+    previous_et_date?: string;
+    previous_ideas?: WatchlistPastIdea[];
+  };
+  return {
+    ok: true,
+    etDate: b.et_date,
+    posted: b.posted,
+    ideas: b.ideas,
+    previous:
+      b.previous_et_date && b.previous_ideas
+        ? { etDate: b.previous_et_date, ideas: b.previous_ideas }
+        : null,
+  };
 }
 
 // Outcome of a submit. `quote-moved` carries both prices so the operator can see WHY it refused
