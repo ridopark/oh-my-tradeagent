@@ -29,6 +29,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -884,7 +886,7 @@ class AlpacaMarketDataTest {
     CopyOnWriteArrayList<Tick> received = new CopyOnWriteArrayList<>();
     eq.subscribeEquity("NVDA", received::add);
 
-    // condition "H" = halt, "P" = prior reference/late
+    // condition "H" = price variation, "P" = prior reference price
     eq.dispatchStockWsMessage(
         "[{\"T\":\"t\",\"S\":\"NVDA\",\"p\":140.12,\"t\":\"2026-06-20T13:31:00Z\",\"c\":[\"H\"]}]");
     eq.dispatchStockWsMessage(
@@ -1169,6 +1171,86 @@ class AlpacaMarketDataTest {
 
     assertThat(received).hasSize(1);
     assertThat(received.get(0).premium()).isEqualByComparingTo("196.00");
+  }
+
+  // --- PLAN-2026-12-21 P1: only trades that can set the last sale price reach the triggers ---
+
+  /** A trade record with condition list {@code conditions} (a JSON array), or none when null. */
+  private JsonNode tradeRec(String ticker, String price, String conditions) throws Exception {
+    return mapper.readTree(
+        "{\"T\":\"t\",\"S\":\""
+            + ticker
+            + "\",\"p\":"
+            + price
+            + ",\"t\":\"2026-12-21T18:20:32Z\""
+            + (conditions == null ? "" : ",\"c\":" + conditions)
+            + "}");
+  }
+
+  @Test
+  void recordToEquityTick_dropsTheQualifiedContingentPrintThatFiredSpy_2026_12_21()
+      throws Exception {
+    // INCIDENT REPRO: SPY traded 730.37. This print sat 0.48% below it, inside the 2% outlier
+    // band, and fired the "put below 728" leg. The record as it came off the stream:
+    assertThat(provider.recordToEquityTick(tradeRec("SPY", "730.37", "[\" \"]"))).isNotNull();
+    JsonNode print =
+        mapper.readTree(
+            "{\"T\":\"t\",\"S\":\"SPY\",\"p\":726.8977,\"s\":127084,\"x\":\"D\","
+                + "\"c\":[\" \",\"7\",\"V\"],\"t\":\"2026-12-21T18:20:32.223324878Z\"}");
+    assertThat(provider.recordToEquityTick(print)).isNull();
+  }
+
+  @Test
+  void recordToEquityTick_dropsTheQqqDerivativelyPricedPrintsOfThatMorning() throws Exception {
+    // QQQ traded about 675.15 while its stream carried these two.
+    assertThat(provider.recordToEquityTick(tradeRec("QQQ", "675.15", "[\"@\"]"))).isNotNull();
+    assertThat(provider.recordToEquityTick(tradeRec("QQQ", "676.3347", "[\"@\",\"4\",\"I\"]")))
+        .isNull();
+    assertThat(provider.recordToEquityTick(tradeRec("QQQ", "675.497", "[\"@\",\"4\",\"W\"]")))
+        .isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "B", "C", "G", "H", "I", "M", "N", "P", "Q", "R", "T", "U", "V", "W", "Z", "4", "7"
+      })
+  void recordToEquityTick_dropsEachCodeThatCannotSetTheLastSale(String code) throws Exception {
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "140.12", "[\"" + code + "\"]")))
+        .isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        " ", "@", "A", "D", "E", "F", "K", "L", "O", "S", "X", "Y", "1", "5", "6", "8", "9"
+      })
+  void recordToEquityTick_passesEveryOtherCode(String code) throws Exception {
+    Tick tick = provider.recordToEquityTick(tradeRec("NVDA", "140.12", "[\"" + code + "\"]"));
+    assertThat(tick).isNotNull();
+    assertThat(tick.premium()).isEqualByComparingTo("140.12");
+  }
+
+  @Test
+  void recordToEquityTick_oneIneligibleCodeDropsAnOtherwiseRegularPrint() throws Exception {
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "140.12", "[\"@\",\"F\"]")))
+        .isNotNull();
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "140.13", "[\"@\",\"F\",\"I\"]")))
+        .isNull();
+  }
+
+  @Test
+  void recordToEquityTick_passesAPrintWithNoConditionList() throws Exception {
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "140.12", null))).isNotNull();
+  }
+
+  @Test
+  void recordToEquityTick_droppedPrintNeverReachesTheOutlierGuard() throws Exception {
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "196.00", "[\"@\"]"))).isNotNull();
+    // Had this print reached the guard it would be held as the pending candidate, and the next
+    // out-of-band print would then be accepted as its corroboration.
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "201.00", "[\"4\"]"))).isNull();
+    assertThat(provider.recordToEquityTick(tradeRec("NVDA", "201.50", "[\"@\"]"))).isNull();
   }
 
   private static AlpacaMarketDataProperties propsWithFeed(String feed) {
