@@ -17,11 +17,13 @@ import com.ohmytradeagent.contract.ArmContext;
 import com.ohmytradeagent.contract.ArmTrailRequest;
 import com.ohmytradeagent.contract.ArmTrailResult;
 import com.ohmytradeagent.contract.AuditEvent;
+import com.ohmytradeagent.contract.EquityQuoteResult;
 import com.ohmytradeagent.contract.EquityTick;
 import com.ohmytradeagent.contract.FillSignalPayload;
 import com.ohmytradeagent.contract.FireDecision;
 import com.ohmytradeagent.contract.ForceCloseRequest;
 import com.ohmytradeagent.contract.ForceCloseResult;
+import com.ohmytradeagent.contract.GetEquityQuoteRequest;
 import com.ohmytradeagent.contract.OptionQuoteResult;
 import com.ohmytradeagent.contract.OrderIntent;
 import com.ohmytradeagent.contract.OrderIntentResult;
@@ -36,6 +38,7 @@ import com.ohmytradeagent.contract.SubscribeEquityResult;
 import com.ohmytradeagent.contract.WatchlistTriggerPayload;
 import com.ohmytradeagent.contract.activities.AccountSnapshotActivity;
 import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
+import com.ohmytradeagent.contract.activities.GetEquityQuoteActivity;
 import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
@@ -67,11 +70,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 
 /**
  * Temporal-test coverage for {@link WatchlistTriggerWorkflowImpl}, plan items (a)-(k). The pure
@@ -97,6 +105,7 @@ class WatchlistTriggerWorkflowImplTest {
   private TriggerFireDecider fireDecider;
   private SubscribeEquityActivity subscribeEquity;
   private GetOptionQuoteActivity optionQuote;
+  private GetEquityQuoteActivity equityQuote;
   private ExecActivities exec;
   private AccountSnapshotActivity accountSnapshot;
   private MarketCalendarActivity tradingCalendar;
@@ -123,6 +132,7 @@ class WatchlistTriggerWorkflowImplTest {
     fireDecider = Mockito.mock(TriggerFireDecider.class);
     subscribeEquity = Mockito.mock(SubscribeEquityActivity.class);
     optionQuote = Mockito.mock(GetOptionQuoteActivity.class);
+    equityQuote = Mockito.mock(GetEquityQuoteActivity.class);
     exec = Mockito.mock(ExecActivities.class);
     accountSnapshot = Mockito.mock(AccountSnapshotActivity.class);
     tradingCalendar = Mockito.mock(MarketCalendarActivity.class);
@@ -154,6 +164,8 @@ class WatchlistTriggerWorkflowImplTest {
         .when(subscribeEquity.subscribeEquity(any()))
         .thenReturn(subscribeResult(SubscribeEquityResult.Status.SUBSCRIBED));
     lenient().when(optionQuote.getOptionQuote(any())).thenReturn(quoteOk(new BigDecimal("3.15")));
+    // Confirm-on-fire stock quote: mid 761.00 sits on the level, so it confirms both directions.
+    lenient().when(equityQuote.getEquityQuote(any())).thenReturn(nbbo("760.99", "761.01"));
     lenient()
         .when(accountSnapshot.accountSnapshot(any()))
         .thenReturn(cash(new BigDecimal("100000")));
@@ -165,7 +177,8 @@ class WatchlistTriggerWorkflowImplTest {
     coreWorker.registerActivitiesImplementations(
         audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
     Worker mdWorker = env.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
-    mdWorker.registerActivitiesImplementations(subscribeEquity, optionQuote, entryLiquidity);
+    mdWorker.registerActivitiesImplementations(
+        subscribeEquity, optionQuote, entryLiquidity, equityQuote);
     Worker brokerWorker = env.newWorker(BROKER_QUEUE);
     brokerWorker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
 
@@ -941,7 +954,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerActivitiesImplementations(
           audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
-      md.registerActivitiesImplementations(subscribeEquity, optionQuote);
+      md.registerActivitiesImplementations(subscribeEquity, optionQuote, equityQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
       broker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
       localEnv.start();
@@ -1186,7 +1199,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerActivitiesImplementations(
           audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
-      md.registerActivitiesImplementations(subscribeEquity, optionQuote);
+      md.registerActivitiesImplementations(subscribeEquity, optionQuote, equityQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
       broker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
       localEnv.start();
@@ -1312,7 +1325,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerActivitiesImplementations(
           audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
-      md.registerActivitiesImplementations(subscribeEquity, optionQuote);
+      md.registerActivitiesImplementations(subscribeEquity, optionQuote, equityQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
       broker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
       localEnv.start();
@@ -1640,7 +1653,7 @@ class WatchlistTriggerWorkflowImplTest {
       core.registerActivitiesImplementations(
           audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
       Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
-      md.registerActivitiesImplementations(subscribeEquity, optionQuote);
+      md.registerActivitiesImplementations(subscribeEquity, optionQuote, equityQuote);
       Worker broker = localEnv.newWorker(BROKER_QUEUE);
       broker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
       localEnv.start();
@@ -1844,6 +1857,360 @@ class WatchlistTriggerWorkflowImplTest {
     wf.cancel();
     String result = WorkflowStub.fromTyped(wf).getResult(String.class);
     assertThat(result).endsWith(":cancelled");
+  }
+
+  // ---------- PLAN-2026-12-21 Phase 2: confirm a BREAKOUT cross against the stock quote ----------
+
+  // Incident reproduction (staging_paper, 2026-12-21 13:20:32 ET). The SPY put-below-728 leg got a
+  // 726.8977 contingent-trade print while the NBBO was 730.36 x 730.37, fired, and bought 25 puts.
+  // The quote now vetoes that fire with no order, the leg keeps watching, and a genuine cross later
+  // buys exactly once.
+  @Test
+  void confirmOnFire_offMarketPrintRejected_thenGenuineCrossFiresOnce() throws Exception {
+    when(equityQuote.getEquityQuote(any()))
+        .thenReturn(nbbo("730.36", "730.37"))
+        .thenReturn(nbbo("727.94", "727.95"));
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-incident");
+    WorkflowStub.fromTyped(wf).start(input(spyPutBelow728(), config()));
+
+    wf.equityTick(tick(new BigDecimal("730.37"), false)); // seed above the level
+    wf.equityTick(tick(new BigDecimal("726.8977"), false)); // the off-market print -> FIRE
+
+    AuditEvent rejected = awaitAuditKind("TriggerFireRejected");
+    assertThat(rejected.getSubject())
+        .containsEntry("ticker", "SPY")
+        .containsEntry("reason", "confirm_failed")
+        .doesNotContainKey("detail");
+    assertThat(num(rejected, "tick")).isEqualByComparingTo("726.8977");
+    assertThat(num(rejected, "bid")).isEqualByComparingTo("730.36");
+    assertThat(num(rejected, "ask")).isEqualByComparingTo("730.37");
+    assertThat(num(rejected, "mid")).isEqualByComparingTo("730.365");
+    assertThat(num(rejected, "level")).isEqualByComparingTo("728");
+    // Re-armed with prev = the mid, which is above the level: the next cross down can fire.
+    awaitMachinePrev(wf, "730.365");
+    assertThat(wf.entryProximity().state()).isEqualTo("ARMED");
+    verify(exec, never()).placeOrder(any());
+
+    wf.equityTick(tick(new BigDecimal("728.40"), false));
+    wf.equityTick(tick(new BigDecimal("727.95"), false)); // genuine cross, quote agrees
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(25L, new BigDecimal("1.98")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    verify(exec, times(1)).placeOrder(any());
+    verify(equityQuote, times(2)).getEquityQuote(any());
+  }
+
+  // ABOVE, proceed: a quote that agrees (mid 760.50, inside 761 x 0.999 = 760.239) buys once, and
+  // the read is scoped to the leg's tenant, strategy and ticker.
+  @Test
+  void confirmOnFire_above_quoteAgrees_placesOneOrder() throws Exception {
+    when(equityQuote.getEquityQuote(any())).thenReturn(nbbo("760.49", "760.51"));
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-agrees");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), config()));
+
+    wf.equityTick(tick(new BigDecimal("760.80"), false));
+    wf.equityTick(tick(new BigDecimal("761.40"), false)); // FIRE
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    ArgumentCaptor<GetEquityQuoteRequest> read =
+        ArgumentCaptor.forClass(GetEquityQuoteRequest.class);
+    verify(equityQuote, times(1)).getEquityQuote(read.capture());
+    assertThat(read.getValue().getSchemaVersion()).isEqualTo(1L);
+    assertThat(read.getValue().getTenantId()).isEqualTo("dev");
+    assertThat(read.getValue().getStrategyId()).isEqualTo("watchlist-trigger-v1");
+    assertThat(read.getValue().getTicker()).isEqualTo("NVDA");
+    assertNoAuditKind("TriggerFireRejected");
+  }
+
+  // ABOVE, reject: the mid is below the level by more than the tolerance. The leg re-arms with
+  // prev = the mid, so a real breakout from there fires.
+  @Test
+  void confirmOnFire_above_quoteBelowTheLevel_rejects_thenRealBreakoutFires() throws Exception {
+    when(equityQuote.getEquityQuote(any()))
+        .thenReturn(nbbo("759.49", "759.51")) // mid 759.50 < 760.239
+        .thenReturn(nbbo("761.19", "761.21"));
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-above-reject");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), config()));
+
+    wf.equityTick(tick(new BigDecimal("760.80"), false));
+    wf.equityTick(tick(new BigDecimal("761.40"), false)); // FIRE -> quote disagrees
+
+    AuditEvent rejected = awaitAuditKind("TriggerFireRejected");
+    assertThat(rejected.getSubject()).containsEntry("reason", "confirm_failed");
+    assertThat(num(rejected, "mid")).isEqualByComparingTo("759.50");
+    assertThat(num(rejected, "level")).isEqualByComparingTo("761.00");
+    awaitMachinePrev(wf, "759.50");
+    verify(exec, never()).placeOrder(any());
+
+    wf.equityTick(tick(new BigDecimal("761.20"), false)); // crosses up from the mid -> FIRE
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    verify(exec, times(1)).placeOrder(any());
+  }
+
+  // BELOW, within the 0.1% tolerance: mid 728.50 is above 728 but under 728 x 1.001 = 728.728.
+  @Test
+  void confirmOnFire_midWithinTolerance_proceeds() throws Exception {
+    when(equityQuote.getEquityQuote(any())).thenReturn(nbbo("728.49", "728.51"));
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-tolerance");
+    WorkflowStub.fromTyped(wf).start(input(spyPutBelow728(), config()));
+
+    wf.equityTick(tick(new BigDecimal("728.60"), false));
+    wf.equityTick(tick(new BigDecimal("727.90"), false)); // FIRE
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    assertNoAuditKind("TriggerFireRejected");
+  }
+
+  // Unusable quote: rejected with no order, and the leg needs a FRESH cross. A tick still below
+  // the level right after only seeds prev; the price has to come back above 728 and cross again.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unusableConfirmQuotes")
+  void confirmOnFire_unusableQuote_rejects_andNeedsAFreshCross(
+      String label, Answer<EquityQuoteResult> firstRead, String detail) throws Exception {
+    Mockito.doAnswer(firstRead).when(equityQuote).getEquityQuote(any());
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-unusable");
+    WorkflowStub.fromTyped(wf).start(input(spyPutBelow728(), config()));
+
+    wf.equityTick(tick(new BigDecimal("728.60"), false));
+    wf.equityTick(tick(new BigDecimal("727.90"), false)); // FIRE -> quote unusable
+
+    AuditEvent rejected = awaitAuditKind("TriggerFireRejected");
+    assertThat(rejected.getSubject())
+        .containsEntry("ticker", "SPY")
+        .containsEntry("reason", "confirm_unavailable");
+    assertThat((String) rejected.getSubject().get("detail")).contains(detail);
+    assertThat(num(rejected, "tick")).isEqualByComparingTo("727.90");
+    assertThat(num(rejected, "level")).isEqualByComparingTo("728");
+    long readsAfterReject = equityQuoteReads();
+
+    wf.equityTick(tick(new BigDecimal("727.80"), false)); // still below: seeds only, no fire
+    awaitMachinePrev(wf, "727.80");
+    assertThat(equityQuoteReads()).isEqualTo(readsAfterReject);
+    verify(exec, never()).placeOrder(any());
+
+    Mockito.doReturn(nbbo("727.69", "727.71")).when(equityQuote).getEquityQuote(any());
+    wf.equityTick(tick(new BigDecimal("728.30"), false)); // back above the level
+    wf.equityTick(tick(new BigDecimal("727.70"), false)); // fresh cross, usable quote -> buy
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+  }
+
+  static Stream<Arguments> unusableConfirmQuotes() {
+    return Stream.of(
+        Arguments.of(
+            "stale, reported by market-data",
+            answer(nbboUnavailable("stale quote: 21000 ms old")),
+            "stale quote"),
+        Arguments.of("no bid", answer(nbbo("0", "727.95")), "no_bid"),
+        Arguments.of("crossed", answer(nbbo("727.96", "727.94")), "crossed_quote"),
+        Arguments.of(
+            "read failed",
+            (Answer<EquityQuoteResult>)
+                inv -> {
+                  throw new IllegalStateException("market-data down");
+                },
+            "quote_read_failed"));
+  }
+
+  // A re-armed leg that continues-as-new carries the mid as prev, so the resumed run still fires on
+  // the next genuine cross (and only after the quote agrees).
+  @Test
+  void confirmOnFire_reArmedLegCarriesTheMidAcrossContinueAsNew() throws Exception {
+    WatchlistTriggerWorkflowImpl.historyLengthWatermark = 1L; // continue-as-new on every pass
+    when(equityQuote.getEquityQuote(any()))
+        .thenReturn(nbbo("730.36", "730.37"))
+        .thenReturn(nbbo("727.94", "727.95"));
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-can");
+    WorkflowStub.fromTyped(wf).start(input(spyPutBelow728(), config()));
+
+    wf.equityTick(tick(new BigDecimal("730.37"), false));
+    wf.equityTick(tick(new BigDecimal("726.8977"), false)); // FIRE -> rejected -> re-armed
+    awaitAuditKind("TriggerFireRejected");
+    awaitMachinePrev(wf, "730.365");
+
+    wf.equityTick(tick(new BigDecimal("727.95"), false)); // one tick below the carried mid
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(25L, new BigDecimal("1.98")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    verify(exec, times(1)).placeOrder(any());
+    verify(equityQuote, times(2)).getEquityQuote(any());
+  }
+
+  // RETEST is unchanged: it fires without reading the stock quote.
+  @Test
+  void confirmOnFire_retestFiresWithoutTheQuoteRead() throws Exception {
+    WatchlistTriggerWorkflow wf = newStub("wl-confirm-retest");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), retestConfig()));
+
+    wf.equityTick(tick(new BigDecimal("765.50"), false)); // > bandHigh -> BROKEN_OUT
+    wf.equityTick(tick(new BigDecimal("763.20"), false)); // pull-back into Z -> FIRE
+    waitForPlaceOrderCount(1);
+    wf.onFill(fill(5L, new BigDecimal("3.15")));
+
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":fired");
+    verify(equityQuote, never()).getEquityQuote(any());
+  }
+
+  // Deploy order: this orchestrator against a market-data worker from before the change (no
+  // GetEquityQuote registered) must fail closed: reject the fire with no order, never buy.
+  @Test
+  void confirmOnFire_marketDataWithoutTheQuoteActivity_rejectsWithNoOrder() throws Exception {
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    try {
+      localEnv.registerSearchAttribute(
+          "TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
+      localEnv.registerSearchAttribute(
+          "ContractSymbol", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
+      Worker core = localEnv.newWorker(CORE_QUEUE);
+      core.registerWorkflowImplementationTypes(WatchlistTriggerWorkflowImpl.class);
+      core.registerActivitiesImplementations(
+          audit, calendar, risk, contract, fireDecider, positionLookup, eventDay, entryUniverse);
+      Worker md = localEnv.newWorker(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE);
+      md.registerActivitiesImplementations(subscribeEquity, optionQuote); // the old worker
+      Worker broker = localEnv.newWorker(BROKER_QUEUE);
+      broker.registerActivitiesImplementations(exec, accountSnapshot, tradingCalendar);
+      localEnv.start();
+
+      WatchlistTriggerWorkflow wf =
+          localEnv
+              .getWorkflowClient()
+              .newWorkflowStub(
+                  WatchlistTriggerWorkflow.class,
+                  WorkflowOptions.newBuilder()
+                      .setTaskQueue(CORE_QUEUE)
+                      .setWorkflowId("wl-confirm-old-market-data")
+                      .build());
+      WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), config()));
+      wf.equityTick(tick(new BigDecimal("760.80"), false));
+      wf.equityTick(tick(new BigDecimal("761.40"), false)); // FIRE -> the quote read cannot run
+
+      AuditEvent rejected = awaitAuditKind("TriggerFireRejected");
+      assertThat(rejected.getSubject())
+          .containsEntry("reason", "confirm_unavailable")
+          .containsEntry("detail", "quote_read_failed");
+      wf.cancel();
+      assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":cancelled");
+      verify(exec, never()).placeOrder(any());
+    } finally {
+      localEnv.close();
+    }
+  }
+
+  @Test
+  void confirmRule_toleranceIsOneTenthOfAPercentOnTheNotFiredSide() {
+    BigDecimal level = new BigDecimal("728");
+    EntryStateMachine.Direction below = EntryStateMachine.Direction.BELOW;
+    EntryStateMachine.Direction above = EntryStateMachine.Direction.ABOVE;
+    assertThat(WatchlistTriggerWorkflowImpl.midConfirms(below, level, new BigDecimal("728.728")))
+        .isTrue();
+    assertThat(WatchlistTriggerWorkflowImpl.midConfirms(below, level, new BigDecimal("728.7281")))
+        .isFalse();
+    assertThat(WatchlistTriggerWorkflowImpl.midConfirms(below, level, new BigDecimal("700")))
+        .isTrue();
+    // The incident: the mid was 0.32% above the level.
+    assertThat(WatchlistTriggerWorkflowImpl.midConfirms(below, level, new BigDecimal("730.365")))
+        .isFalse();
+    assertThat(WatchlistTriggerWorkflowImpl.midConfirms(above, level, new BigDecimal("727.272")))
+        .isTrue();
+    assertThat(WatchlistTriggerWorkflowImpl.midConfirms(above, level, new BigDecimal("727.2719")))
+        .isFalse();
+  }
+
+  @Test
+  void confirmQuoteProblem_rules() {
+    assertThat(WatchlistTriggerWorkflowImpl.confirmQuoteProblem(nbbo("727.94", "727.95"))).isNull();
+    // Locked (bid == ask) is a usable quote; only crossed is not.
+    assertThat(WatchlistTriggerWorkflowImpl.confirmQuoteProblem(nbbo("727.95", "727.95"))).isNull();
+    assertThat(WatchlistTriggerWorkflowImpl.confirmQuoteProblem(nbboUnavailable("403 Forbidden")))
+        .isEqualTo("403 Forbidden");
+    assertThat(
+            WatchlistTriggerWorkflowImpl.confirmQuoteProblem(
+                nbbo("727.94", "727.95").withBid(null)))
+        .isEqualTo("no_bid");
+    assertThat(WatchlistTriggerWorkflowImpl.confirmQuoteProblem(nbbo("727.94", "0")))
+        .isEqualTo("no_ask");
+    assertThat(WatchlistTriggerWorkflowImpl.confirmQuoteProblem(nbbo("727.96", "727.94")))
+        .isEqualTo("crossed_quote");
+  }
+
+  private static WatchlistTriggerPayload spyPutBelow728() {
+    WatchlistTriggerPayload p = basePayload(WatchlistTriggerPayload.Direction.BELOW);
+    p.setTicker("SPY");
+    p.setTrigger(new BigDecimal("728"));
+    p.setStrike(new BigDecimal("727"));
+    p.setRight(WatchlistTriggerPayload.Right.P);
+    return p;
+  }
+
+  private static EquityQuoteResult nbbo(String bid, String ask) {
+    return new EquityQuoteResult()
+        .withSchemaVersion(1L)
+        .withTicker("SPY")
+        .withBid(new BigDecimal(bid))
+        .withAsk(new BigDecimal(ask))
+        .withQuotedAt(OffsetDateTime.now())
+        .withStatus(EquityQuoteResult.Status.OK);
+  }
+
+  private static EquityQuoteResult nbboUnavailable(String error) {
+    return new EquityQuoteResult()
+        .withSchemaVersion(1L)
+        .withTicker("SPY")
+        .withStatus(EquityQuoteResult.Status.UNAVAILABLE)
+        .withError(error);
+  }
+
+  private static Answer<EquityQuoteResult> answer(EquityQuoteResult quote) {
+    return inv -> quote;
+  }
+
+  private long equityQuoteReads() {
+    return Mockito.mockingDetails(equityQuote).getInvocations().stream()
+        .filter(i -> i.getMethod().getName().equals("getEquityQuote"))
+        .count();
+  }
+
+  private static BigDecimal num(AuditEvent event, String key) {
+    return new BigDecimal(String.valueOf(event.getSubject().get(key)));
+  }
+
+  private AuditEvent awaitAuditKind(String kind) {
+    long deadline = System.currentTimeMillis() + 30_000;
+    while (true) {
+      try {
+        return captureKind(kind);
+      } catch (AssertionError e) {
+        if (System.currentTimeMillis() > deadline) {
+          throw e;
+        }
+        sleep();
+      }
+    }
+  }
+
+  /** Waits until the leg's machine holds {@code price} as its prev (shown as the last price). */
+  private void awaitMachinePrev(WatchlistTriggerWorkflow wf, String price) {
+    BigDecimal want = new BigDecimal(price);
+    long deadline = System.currentTimeMillis() + 30_000;
+    while (System.currentTimeMillis() < deadline) {
+      BigDecimal prev = wf.entryProximity().lastPrice();
+      if (prev != null && prev.compareTo(want) == 0) {
+        return;
+      }
+      sleep();
+    }
+    throw new AssertionError("the leg's machine never held prev=" + price);
   }
 
   private EntryProximityView awaitEntryProximity(WatchlistTriggerWorkflow wf) {

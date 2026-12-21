@@ -260,6 +260,41 @@ class RoundTripTest {
   }
 
   @Test
+  void getEquityQuoteRequest_roundTrips() throws Exception {
+    String json = Files.readString(FIXTURES.resolve("get-equity-quote-request.json"));
+
+    GetEquityQuoteRequest deserialized = mapper.readValue(json, GetEquityQuoteRequest.class);
+
+    assertThat(deserialized.getSchemaVersion()).isEqualTo(1L);
+    assertThat(deserialized.getTenantId()).isEqualTo("staging_paper");
+    assertThat(deserialized.getStrategyId()).isEqualTo("watchlist-trigger-v1");
+    assertThat(deserialized.getTicker()).isEqualTo("SPY");
+
+    JsonNode original = mapper.readTree(json);
+    JsonNode roundTripped = mapper.readTree(mapper.writeValueAsString(deserialized));
+    assertThat(roundTripped).isEqualTo(original);
+  }
+
+  @Test
+  void equityQuoteResult_roundTrips() throws Exception {
+    String json = Files.readString(FIXTURES.resolve("equity-quote-result.json"));
+
+    EquityQuoteResult deserialized = mapper.readValue(json, EquityQuoteResult.class);
+
+    assertThat(deserialized.getSchemaVersion()).isEqualTo(1L);
+    assertThat(deserialized.getTicker()).isEqualTo("SPY");
+    assertThat(deserialized.getBid()).isEqualByComparingTo("730.36");
+    assertThat(deserialized.getAsk()).isEqualByComparingTo("730.37");
+    assertThat(deserialized.getQuotedAt().toString()).isEqualTo("2026-12-21T18:20:32Z");
+    assertThat(deserialized.getStatus()).isEqualTo(EquityQuoteResult.Status.OK);
+    assertThat(deserialized.getError()).isNull();
+
+    JsonNode original = mapper.readTree(json);
+    JsonNode roundTripped = mapper.readTree(mapper.writeValueAsString(deserialized));
+    assertThat(roundTripped).isEqualTo(original);
+  }
+
+  @Test
   void watchlistMirrorPayload_roundTrips() throws Exception {
     String json = Files.readString(FIXTURES.resolve("watchlist-mirror-payload.json"));
 

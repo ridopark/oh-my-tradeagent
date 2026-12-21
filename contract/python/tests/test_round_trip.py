@@ -38,7 +38,12 @@ from ohmytradeagent_contract.models.copytrade_signal_payload import (
     Right,
     Source,
 )
+from ohmytradeagent_contract.models.equity_quote_result import (
+    EquityQuoteResult,
+    Status as EquityQuoteStatus,
+)
 from ohmytradeagent_contract.models.fill_signal_payload import FillSignalPayload
+from ohmytradeagent_contract.models.get_equity_quote_request import GetEquityQuoteRequest
 from ohmytradeagent_contract.models.order_intent import OrderIntent
 from ohmytradeagent_contract.models.partial_exit_request import PartialExitRequest
 from ohmytradeagent_contract.models.position_workflow_input import PositionWorkflowInput
@@ -259,6 +264,33 @@ def test_subscribe_premium_result_round_trips() -> None:
     assert model.status == Status.subscribed
 
     # error is an optional field — drop None values to compare against the fixture.
+    serialized = json.loads(model.model_dump_json(by_alias=True, exclude_none=True))
+    assert serialized == original
+
+
+def test_get_equity_quote_request_round_trips() -> None:
+    original = _load("get-equity-quote-request.json")
+
+    model = GetEquityQuoteRequest.model_validate(original)
+
+    assert model.tenant_id == "staging_paper"
+    assert model.ticker == "SPY"
+
+    serialized = json.loads(model.model_dump_json(by_alias=True))
+    assert serialized == original
+
+
+def test_equity_quote_result_round_trips() -> None:
+    original = _load("equity-quote-result.json")
+
+    model = EquityQuoteResult.model_validate(original)
+
+    assert model.ticker == "SPY"
+    assert model.bid == 730.36
+    assert model.ask == 730.37
+    assert model.status == EquityQuoteStatus.ok
+
+    # error is optional and absent on an OK quote — drop None values to compare.
     serialized = json.loads(model.model_dump_json(by_alias=True, exclude_none=True))
     assert serialized == original
 

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$id": "https://oh-my-tradeagent/schemas/equity-quote-result.json",
+  "title": "EquityQuoteResult",
+  "description": "PLAN-2026-12-21 Phase 2: result of GetEquityQuoteActivity.getEquityQuote, the latest NBBO of an underlying stock on the configured stock feed. status=UNAVAILABLE is returned (never thrown) when the quote cannot be read, a field is missing, or the quote is older than 15 seconds, so the watchlist leg rejects the fire and keeps watching instead of going into Temporal retry. bid/ask/quoted_at may still be present on a stale quote.",
+  "type": "object",
+  "javaType": "com.ohmytradeagent.contract.EquityQuoteResult",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "ticker",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "DTO contract version."
+    },
+    "ticker": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Underlying stock symbol the quote is for (echoed from the request)."
+    },
+    "bid": {
+      "type": "number",
+      "description": "NBBO bid price per share, dollars."
+    },
+    "ask": {
+      "type": "number",
+      "description": "NBBO ask price per share, dollars."
+    },
+    "quoted_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 UTC timestamp of the quote itself (the feed's quote time, not the fetch time)."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["OK", "UNAVAILABLE"],
+      "description": "OK: bid, ask and quoted_at present and the quote is at most 15 seconds old. UNAVAILABLE: anything else; error says why."
+    },
+    "error": {
+      "type": "string",
+      "description": "Why the quote is unavailable, when status=UNAVAILABLE."
+    }
+  }
+}

@@ -923,6 +923,33 @@ public class AlpacaMarketData implements MarketDataProvider {
   }
 
   @Override
+  public Quote latestEquityQuote(String ticker) {
+    // The NBBO on the configured stock feed (sip in production, the feed the trigger stream reads).
+    // Failures are thrown, not logged and emptied: the confirm-on-fire caller records why it could
+    // not confirm. No fetch-time fallback for the quote time, as in snapshotEquityTrade.
+    String feed =
+        props.stockFeed() == null || props.stockFeed().isBlank()
+            ? "sip"
+            : props.stockFeed().trim().toLowerCase();
+    JsonNode body =
+        rest.get()
+            .uri(u -> u.path("/v2/stocks/{s}/quotes/latest").queryParam("feed", feed).build(ticker))
+            .retrieve()
+            .body(JsonNode.class);
+    JsonNode quote = body == null ? null : body.path("quote");
+    if (quote == null
+        || !quote.path("bp").isNumber()
+        || !quote.path("ap").isNumber()
+        || !quote.path("t").isTextual()) {
+      throw new IllegalStateException("incomplete quote for " + ticker + ": " + body);
+    }
+    BigDecimal bid = quote.path("bp").decimalValue();
+    BigDecimal ask = quote.path("ap").decimalValue();
+    return new Quote(
+        ticker, bid, midPrice(bid, ask), ask, OffsetDateTime.parse(quote.path("t").asText()));
+  }
+
+  @Override
   public Subscription subscribePremium(String occSymbol, Consumer<Tick> onTick) {
     List<Consumer<Tick>> listeners =
         bySymbol.computeIfAbsent(occSymbol, k -> new CopyOnWriteArrayList<>());

@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "tenant_id": "staging_paper",
+  "strategy_id": "watchlist-trigger-v1",
+  "ticker": "SPY"
+}
