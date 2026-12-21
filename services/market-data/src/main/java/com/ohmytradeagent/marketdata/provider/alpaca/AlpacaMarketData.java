@@ -36,6 +36,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -966,7 +967,7 @@ public class AlpacaMarketData implements MarketDataProvider {
   /**
    * Stocks-WS read-loop + test entry point. Parses one frame's array of trade/quote/status records
    * and fans out a {@link Tick} (last trade price) to all equity subscribers for the matched
-   * ticker. Halted/stale prints are dropped (never emitted).
+   * ticker. Prints that cannot set the last sale price are dropped (never emitted).
    *
    * <p>Frame shape (Alpaca stocks v2):
    *
@@ -974,9 +975,9 @@ public class AlpacaMarketData implements MarketDataProvider {
    * [ {"T": "t", "S": "NVDA", "p": 140.12, "t": "2026-06-20T13:31:00.1Z", "c": ["@"]} ]
    * </pre>
    *
-   * A trade record carrying a halt/stale condition code (e.g. {@code "H"}/{@code "P"}) is dropped.
-   * Trade-status records ({@code T=="status"}) with a halt status are advisory only and emit no
-   * tick.
+   * A trade record carrying a condition code that bars it from the last sale (e.g. {@code "I"} odd
+   * lot, {@code "7"} qualified contingent) is dropped. Trade-status records ({@code T=="status"})
+   * with a halt status are advisory only and emit no tick.
    */
   void dispatchStockWsMessage(String json) {
     stockLastActivityMillis = System.currentTimeMillis();
@@ -1052,7 +1053,8 @@ public class AlpacaMarketData implements MarketDataProvider {
 
   /**
    * Visible for tests. Projects a stocks-stream record onto a {@link Tick} (last trade price), or
-   * null when it isn't a usable trade (non-trade type, missing price, or a halted/stale condition).
+   * null when it isn't a usable trade (non-trade type, missing price, or a condition that keeps it
+   * from setting the last sale price).
    */
   Tick recordToEquityTick(JsonNode rec) {
     String type = rec.path("T").asText("");
@@ -1063,7 +1065,7 @@ public class AlpacaMarketData implements MarketDataProvider {
     if (sym.isEmpty()) {
       return null;
     }
-    if (isHaltedOrStale(rec)) {
+    if (isNotLastSaleEligible(rec)) {
       return null;
     }
     JsonNode price = rec.path("p");
@@ -1211,18 +1213,30 @@ public class AlpacaMarketData implements MarketDataProvider {
   }
 
   /**
-   * A trade print is halted/stale when its condition list ({@code c}) carries a halt/stale code.
-   * Alpaca SIP/IEX trade conditions: {@code "H"} (halt), {@code "P"} (prior reference / late),
-   * {@code "Z"} (sold last / out of sequence). We treat any of these as not safe to trigger on.
+   * SIP trade conditions that, under the CTA or UTP plan, keep a print from updating the
+   * consolidated last sale price: average price (B, W), cash (C), bunched sold (G), price variation
+   * (H), odd lot (I), official close and open (M, Q), next day (N), prior reference price (P),
+   * seller (R), form T and extended hours (T, U), sold out of sequence (Z), contingent (V),
+   * derivatively priced (4) and qualified contingent (7). Dropping exactly these reproduced
+   * Alpaca's 1-minute bars in all six minutes checked on 2026-12-21
+   * (PLAN-2026-12-21-watchlist-false-fire-and-leg-outcomes).
    */
-  private static boolean isHaltedOrStale(JsonNode rec) {
+  private static final Set<String> NOT_LAST_SALE_ELIGIBLE =
+      Set.of("B", "C", "G", "H", "I", "M", "N", "P", "Q", "R", "T", "U", "V", "W", "Z", "4", "7");
+
+  /**
+   * A trade print is not last-sale eligible when its condition list ({@code c}) carries any code in
+   * {@link #NOT_LAST_SALE_ELIGIBLE}. Such a print can sit well away from the market (2026-12-21: a
+   * SPY qualified contingent trade at 726.90 while SPY traded 730.37 fired a "below 728" leg), so
+   * it must never reach a trigger. A record with no condition list is eligible.
+   */
+  private static boolean isNotLastSaleEligible(JsonNode rec) {
     JsonNode conds = rec.path("c");
     if (!conds.isArray()) {
       return false;
     }
     for (JsonNode c : conds) {
-      String code = c.asText("");
-      if ("H".equals(code) || "P".equals(code) || "Z".equals(code)) {
+      if (NOT_LAST_SALE_ELIGIBLE.contains(c.asText(""))) {
         return true;
       }
     }
