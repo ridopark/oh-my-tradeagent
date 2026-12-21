@@ -3,13 +3,17 @@
 Status: **running on the paper account `staging_paper` since 2026-12-19; unproven; not for a real-money account.**
 See "Where it is running" and "Independent review" below.
 Written 2026-12-19 from research round 27 (`~/research/watchlist-ai/r27/`, sections 27u and the account simulation).
-Last brought up to date 2026-12-20 (UTC), after limit-then-market was switched on again (settings version 13).
+Last brought up to date 2026-12-20, after the list source was switched to the replicated list (settings version 15).
 
-**The rule in one paragraph.** When a stock on the day's list crosses its level, the engine buys the listed option,
+**The rule in one paragraph.** The day's list is the replicated list: the author's stocks and sides from that
+morning's post, plus SPY and QQQ both ways, at our own levels and strikes (see "Which list it arms"). When a stock
+on the list crosses its level, the engine buys the listed option,
 unless one of five entry checks says no: an event day, a company not on the large-company list, a stock trading
 under $1 billion a day, a spread over 10% of the ask or an ask under $0.20, or an option that has traded fewer than
-500 contracts today. It puts 4% of account cash in each trade. It sells everything at −30%. At +90% it sells
-nothing and starts a 25% trailing stop on the whole position. Whatever is left is sold at 15:30 ET. The two-signal
+500 contracts today. It puts 5% of account cash in each trade. It sells everything at −30%. At +105% it sells
+30% and starts a 25% trailing stop on the rest. Whatever is left is sold at 15:30 ET. Until settings version 14
+(2026-12-20) the rule was 3 to 1 (+90%) with nothing sold at the target and 4% a trade; the backtest sections
+further down were written for that rule. The two-signal
 gate described further down was tested and dropped; it is not part of what runs.
 
 > **Updated 2026-12-19 after a check on new days (round 27w).** On 201 days the rule had never been tested on
@@ -20,7 +24,7 @@ gate described further down was tested and dropped; it is not part of what runs.
 
 | Account | State |
 |---|---|
-| `staging_paper` (paper) | On since 2026-12-19, settings version 13. First trading day under this rule: 2026-12-21. |
+| `staging_paper` (paper) | On since 2026-12-19, settings version 15. First trading day under this rule: 2026-12-21. |
 | `prod_real`, `prod-kipark` (real money) | Unchanged: old settings, and the `prod_real` watchlist stays deactivated. |
 
 Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `watchlist-trigger-v1`):
@@ -35,13 +39,14 @@ Settings history on `staging_paper` (`orchestrator.strategy_config`, strategy `w
 | 12 | 2026-12-20 (UTC) | `exit_market_fallback_secs` removed again, pending the fixes from the review. |
 | 13 | 2026-12-20 (UTC) | `exit_market_fallback_secs` 30 again, at the operator's instruction, ahead of the fix (#1123) being deployed. |
 | 14 | 2026-12-20 | `tp_ratio` 3.5, `tp_partial_fraction` 0.3, `capital_weight` 0.05: the rule set on the exit rule tester page (3.5 to 1, 30% sold at the target, 5% a trade). |
+| 15 | 2026-12-20 | `watchlist_list_source` `replicated` (#1124): the session arms the replicated list, not the author's own levels. |
 
 What `staging_paper` holds, beyond the table in "Settings that express this rule":
 
-- **Size:** `capital_source` `account_cash`, `capital_weight` 0.04. The watchlist sizes from account cash times the
+- **Size:** `capital_source` `account_cash`, `capital_weight` 0.05 (0.04 until settings version 14). The watchlist sizes from account cash times the
   weight, whatever `capital_source` says.
 - **Caps, loosened so the rule is not clipped:** `max_positions` 8, `max_contracts` 200,
-  `notional_cap_pct_of_capital_base` 0.35. With 8 positions at 4%, about a third of the account can be in options at once.
+  `notional_cap_pct_of_capital_base` 0.35. At 5% a trade, eight positions would be 40% of the account, which is over the 35% cap: with seven open, an eighth is cut down or refused. (At 4% eight positions were 32% and fitted.)
 - **Account daily loss cap:** 20%, unchanged.
 - **`skip_event_days` is on** (settings version 9, set after the running image was confirmed to contain both
   calendar files; an earlier image lacked one, fixed in #1115). The first event day ahead is 2027-01-08.
@@ -101,9 +106,9 @@ settings, ranges from resampling days:
 | Setting | Value | Meaning |
 |---|---|---|
 | `sl_pct` | 0.30 | Stop at −30% |
-| `tp_ratio` | 3.0 | Target at +90% |
-| `tp_partial_fraction` | 0 | Sell nothing at the target |
-| `trail_giveback_pct` | 0.25 | After the target, sell when the bid is 25% below its peak |
+| `tp_ratio` | 3.5 | Target at +105% |
+| `tp_partial_fraction` | 0.3 | Sell 30% at the target |
+| `trail_giveback_pct` | 0.25 | After the target, sell the rest when the bid is 25% below its peak |
 | `no_progress_time_stop_secs` | absent | No time stop |
 | `force_close_eod_et` | "15:30" | Flat at 15:30 ET |
 | `entry_max_spread_pct` | 0.10 | Skip if the spread is over 10% of the ask |
@@ -113,11 +118,13 @@ settings, ranges from resampling days:
 | `entry_min_avg_dollar_volume` | 1000000000 | Skip stocks that trade under $1 billion a day (20-session average) |
 | `entry_min_option_volume` | 500 | Skip a contract that has traded fewer than 500 times today |
 | `exit_market_fallback_secs` | 30 | Limit, then market: see "How it sells" |
-| `capital_weight` | 0.04 | 4% of account cash per trade |
+| `capital_weight` | 0.05 | 5% of account cash per trade |
+| `watchlist_list_source` | "replicated" | Arm the replicated list: see "Which list it arms" |
 
 ### Which list it arms (`watchlist_list_source`)
 
 - Not set, or `posted`: the author's own levels and strikes, as before.
+- `staging_paper` has been on `replicated` since settings version 15 (2026-12-20). First trading day: 2026-12-21.
 - `replicated`: the author's stocks and sides from that morning's post, plus SPY and QQQ both ways every day, at our
   levels and strikes. It is built when the post arrives (about 08:20 Central) and still needs the post: no post, no list.
 - Level = last price before 09:15 ET × (1 ± 0.25 × average true range of the 14 sessions before, as a share of the
@@ -359,7 +366,7 @@ trigger is taken.
 | Part | Rule |
 |---|---|
 | Entry filter | Five checks, any of which skips the trigger: event day; company not on the large-company list; stock under $1 billion a day; spread over 10% of the ask or ask under $0.20 (the safety veto); option under 500 contracts today. The two-signal gate is dropped (it failed on new days) |
-| Position size | 4% of account cash per trade in the engine. The backtest used 4% of the account total at the start of each day |
+| Position size | 5% of account cash per trade in the engine since settings version 14 (4% before). The backtest used 4% of the account total at the start of each day |
 | Stop | Sell everything if the option's bid falls 30% below the entry price |
 | Target | +90% (three times the stop distance). Reaching it sells nothing |
 | After the target | Sell everything when the bid falls 25% below its highest value since the target was reached |
@@ -649,7 +656,7 @@ State on 2026-12-19:
 | Item | State |
 |---|---|
 | Run it on `staging_paper` | Done 2026-12-19. It replaced the old rule; the two do not run side by side. |
-| Sizing against the caps | Done for paper: 4% of cash, caps loosened (see "Where it is running"). |
+| Sizing against the caps | Done for paper: 5% of cash since settings version 14, caps loosened (see "Where it is running"). |
 | Engine: target with no partial sale, 25% trail on the whole position, no time stop | Done, #1112. |
 | Spread and minimum-premium check at entry | Done, #1112. |
 | Event-day skip | Done: built (#1113, #1115) and set on `staging_paper`. |
