@@ -1,17 +1,29 @@
 package com.ohmytradeagent.marketdata.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.ohmytradeagent.contract.activities.CondorMarketActivity;
+import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
+import com.ohmytradeagent.contract.activities.GetEquityQuoteActivity;
+import com.ohmytradeagent.contract.activities.GetOptionQuoteActivity;
+import com.ohmytradeagent.contract.activities.SubscribeEquityActivity;
+import com.ohmytradeagent.contract.activities.SubscribePremiumActivity;
+import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity;
 import com.ohmytradeagent.marketdata.activities.SubscribeEquityActivityImpl;
 import com.ohmytradeagent.marketdata.activities.SubscribePremiumActivityImpl;
 import com.ohmytradeagent.marketdata.provider.MarketDataProvider;
 import io.temporal.client.WorkflowClient;
+import io.temporal.worker.Worker;
+import io.temporal.worker.WorkerFactory;
 import java.lang.reflect.Field;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class TemporalWorkerConfigTest {
@@ -70,6 +82,37 @@ class TemporalWorkerConfigTest {
       equity.shutdownNow();
       watchdog.shutdownNow();
     }
+  }
+
+  /**
+   * PLAN-2026-12-21 Phase 2: the watchlist confirm-on-fire quote read must be served here. An
+   * orchestrator that calls GetEquityQuote against a worker without it rejects every breakout fire.
+   */
+  @Test
+  void worker_registersTheConfirmOnFireQuoteRead() {
+    WorkerFactory factory = mock(WorkerFactory.class);
+    Worker worker = mock(Worker.class);
+    when(factory.newWorker(any())).thenReturn(worker);
+    GetEquityQuoteActivity equityQuote = mock(GetEquityQuoteActivity.class);
+
+    new TemporalWorkerConfig()
+        .worker(
+            factory,
+            mock(SubscribePremiumActivity.class),
+            mock(GetOptionQuoteActivity.class),
+            equityQuote,
+            mock(SubscribeEquityActivity.class),
+            mock(CondorMarketActivity.class),
+            mock(EntryLiquidityActivity.class),
+            mock(WatchlistReferenceActivity.class));
+
+    Object[] registered =
+        Mockito.mockingDetails(worker).getInvocations().stream()
+            .filter(i -> i.getMethod().getName().equals("registerActivitiesImplementations"))
+            .map(i -> (Object[]) i.getRawArguments()[0])
+            .findFirst()
+            .orElseThrow();
+    assertThat(registered).contains(equityQuote);
   }
 
   private static ExecutorService dispatcherOf(Object activity) throws Exception {

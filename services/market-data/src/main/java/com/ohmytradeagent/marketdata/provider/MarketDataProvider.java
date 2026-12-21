@@ -47,6 +47,17 @@ public interface MarketDataProvider {
   }
 
   /**
+   * Latest NBBO of the stock {@code ticker} on the configured stock feed, as a {@link Quote} whose
+   * {@code retrievedAt} is the quote's own time. Read when a watchlist leg decides to fire, to
+   * confirm the cross before buying. Unlike the display reads above it THROWS when the quote cannot
+   * be read or a field is missing, so the caller can say why; {@code GetEquityQuoteActivityImpl}
+   * turns that into UNAVAILABLE. Default: no stock quote here (the in-memory dev provider).
+   */
+  default Quote latestEquityQuote(String ticker) {
+    throw new UnsupportedOperationException("no stock quote from this market-data provider");
+  }
+
+  /**
    * One-shot REST snapshot of {@code occSymbol}'s implied volatility + greeks (#783), or {@link
    * Optional#empty()} when the provider has none. Display/recording-only — never drives a trigger.
    * Default empty so providers without a greeks surface (in-memory test fan-out) need no change.

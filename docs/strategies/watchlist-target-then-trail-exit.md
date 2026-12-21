@@ -175,6 +175,7 @@ Every skipped trigger is recorded as `TriggerFireRejected` with a `reason`, and 
 
 | Step | Check | `reason` | `detail` |
 |---|---|---|---|
+| 0 | The stock's quote agrees with the cross (breakout entry only) | `confirm_failed` or `confirm_unavailable` | for `confirm_unavailable`: `stale quote…`, `no_bid`, `no_ask`, `crossed_quote` or `quote_read_failed` |
 | 1 | Event day | `event_day` | `fomc`, `cpi`, `jobs`, or `event_calendar_expired` |
 | 2 | Company size | `entry_filter` | `not_large_cap` |
 | 3 | Stock volume | `entry_filter` | `stock_volume_below_min` or `stock_volume_unavailable` |
@@ -185,6 +186,12 @@ Every skipped trigger is recorded as `TriggerFireRejected` with a `reason`, and 
 | 8 | Sizing | `sizing_skip` | |
 
 A day on which every trigger shows an `_unavailable` detail means a data read is failing, not that the filter is working.
+
+Step 0 (added 2026-12-21) reads the stock's latest consolidated quote when a trade crosses the level. The engine
+buys only if the middle of the bid and ask is past the level, or short of it by no more than 0.1%, and the quote is
+at most 15 seconds old. It stops a single off-market print from buying, as one SPY print did on 2026-12-21. A
+trigger that fails step 0 places no order and keeps watching for a fresh cross, measured from the quote's middle (or,
+when no quote could be read, from the next trade). Every other rejection ends the leg.
 
 The backtest took every trigger. A tenant's `max_positions`, `max_contracts` and
 `notional_cap_pct_of_capital_base` still apply and will take fewer and smaller trades than the backtest did.

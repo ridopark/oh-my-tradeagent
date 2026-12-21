@@ -2,9 +2,11 @@ package com.ohmytradeagent.orchestrator.workflows;
 
 import com.ohmytradeagent.contract.ArmContext;
 import com.ohmytradeagent.contract.AuditEvent;
+import com.ohmytradeagent.contract.EquityQuoteResult;
 import com.ohmytradeagent.contract.EquityTick;
 import com.ohmytradeagent.contract.FillSignalPayload;
 import com.ohmytradeagent.contract.FireDecision;
+import com.ohmytradeagent.contract.GetEquityQuoteRequest;
 import com.ohmytradeagent.contract.GetOptionQuoteRequest;
 import com.ohmytradeagent.contract.OptionQuoteResult;
 import com.ohmytradeagent.contract.OrderIntent;
@@ -15,6 +17,7 @@ import com.ohmytradeagent.contract.SubscribeEquityRequest;
 import com.ohmytradeagent.contract.SubscribeEquityResult;
 import com.ohmytradeagent.contract.WatchlistTriggerPayload;
 import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
+import com.ohmytradeagent.contract.activities.GetEquityQuoteActivity;
 import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
@@ -169,6 +172,21 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
   // guard's logAudit command, preserving the v=0 byte-identical command stream.
   static final String VERSION_EOD_ENTRY_GUARD = "watchlist-eod-entry-guard-v1";
 
+  /**
+   * PLAN-2026-12-21 Phase 2: confirm a BREAKOUT cross against the stock's quote before buying. Adds
+   * an activity call (and, on a reject, an audit) between FIRE and the fire path, so a pre-change
+   * history that reached FIRE must replay on DEFAULT_VERSION without them. Package-private so the
+   * replay test can pin the literal.
+   */
+  static final String VERSION_CONFIRM_ON_FIRE = "watchlist-confirm-on-fire-v1";
+
+  /**
+   * How far the quote's mid may sit on the not-fired side of the level and still confirm: 0.1%.
+   * Wide enough for a genuine cross whose mid lags the last trade by a tick; the 2026-12-21 SPY
+   * print fired with the mid 0.32% above a BELOW 728 level.
+   */
+  static final BigDecimal CONFIRM_TOLERANCE = new BigDecimal("0.001");
+
   // 16:00 ET regular-session close — the cutoff reference when force_close_eod_et is unset. Mirrors
   // MarketCalendarActivitiesImpl.MARKET_CLOSE_TIME (which is package-private to that class).
   private static final LocalTime MARKET_CLOSE_TIME = LocalTime.of(16, 0);
@@ -203,6 +221,19 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
           .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
           .build();
 
+  /**
+   * The confirm-on-fire quote read: two attempts, 20s overall, so a slow or missing market-data
+   * worker rejects the fire as {@code confirm_unavailable} instead of holding the leg. The
+   * schedule-to-close bound matters: start-to-close never starts counting while no worker polls.
+   */
+  private static final ActivityOptions CONFIRM_QUOTE_OPTIONS =
+      ActivityOptions.newBuilder()
+          .setTaskQueue(MARKET_DATA_TASK_QUEUE)
+          .setStartToCloseTimeout(Duration.ofSeconds(10))
+          .setScheduleToCloseTimeout(Duration.ofSeconds(20))
+          .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
+          .build();
+
   private final AuditActivities audit =
       Workflow.newActivityStub(AuditActivities.class, DEFAULT_OPTIONS);
   private final EntryUniverseActivities entryUniverse =
@@ -223,6 +254,8 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
       Workflow.newActivityStub(SubscribeEquityActivity.class, MARKET_DATA_OPTIONS);
   private final GetOptionQuoteActivity optionQuote =
       Workflow.newActivityStub(GetOptionQuoteActivity.class, MARKET_DATA_OPTIONS);
+  private final GetEquityQuoteActivity equityQuote =
+      Workflow.newActivityStub(GetEquityQuoteActivity.class, CONFIRM_QUOTE_OPTIONS);
   private final PositionLookupActivities positionLookup =
       Workflow.newActivityStub(PositionLookupActivities.class, DEFAULT_OPTIONS);
   // Best-effort armed-cache seed on a short-timeout stub: a Redis outage must not stall the live
@@ -529,6 +562,7 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
       }
 
       Decision decision = Decision.NONE;
+      BigDecimal decidingLast = null; // the price that produced the decision
       while (!pendingTicks.isEmpty() && decision == Decision.NONE) {
         EquityTick tick = pendingTicks.poll();
         if (Boolean.TRUE.equals(tick.getStale())) {
@@ -540,11 +574,20 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
           continue;
         }
         decision = machine.onTick(tick.getLast());
+        decidingLast = tick.getLast();
       }
 
       if (decision == Decision.FIRE) {
-        // Fire exactly once, then complete. Never continue-as-new mid-fire.
-        return fire(payload, config, input.getSizeMultiplier());
+        // PLAN-2026-12-21 Phase 2: a BREAKOUT fire buys only once the stock's quote agrees. A
+        // rejected confirm re-armed the machine, so the leg falls through and keeps watching.
+        // RETEST, and a pre-change history replaying on DEFAULT_VERSION, fire as before.
+        boolean confirmOnFire =
+            entryMode(config) == StrategyConfig.EntryMode.BREAKOUT
+                && Workflow.getVersion(VERSION_CONFIRM_ON_FIRE, Workflow.DEFAULT_VERSION, 1) >= 1;
+        if (!confirmOnFire || confirmCross(payload, decidingLast)) {
+          // Fire exactly once, then complete. Never continue-as-new mid-fire.
+          return fire(payload, config, input.getSizeMultiplier());
+        }
       }
       if (decision == Decision.SKIP) {
         logAudit(
@@ -555,13 +598,95 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
       }
 
       // Backstop history bound (mirror KillSwitchWorkflowImpl). Safe here: we have NOT fired (the
-      // FIRE branch returns above before reaching this point), so continue-as-new is never
-      // mid-fire.
+      // FIRE branch returns above before reaching this point, unless its confirm rejected and
+      // re-armed), so continue-as-new is never mid-fire.
       if (Workflow.getInfo().getHistoryLength() > historyLengthWatermark) {
         Workflow.continueAsNew(carryForward(input, machine));
         // continueAsNew throws DestroyWorkflowThreadError — unreachable below.
       }
     }
+  }
+
+  /**
+   * Reads the stock's NBBO and checks that its mid agrees with the cross that just fired. On the
+   * 2026-12-21 incident a 726.8977 contingent-trade print fired SPY BELOW 728 while the NBBO was
+   * 730.36 x 730.37; the mid vetoes that fire.
+   *
+   * <p>Returns true to go on to {@link #fire}. Otherwise audits {@code TriggerFireRejected}, places
+   * no order, and re-arms the machine so the leg needs a fresh cross: from the mid when the quote
+   * was usable ({@code confirm_failed}), from the next tick when it was not ({@code
+   * confirm_unavailable}), so a tick still past the level cannot fire on its own.
+   */
+  private boolean confirmCross(WatchlistTriggerPayload payload, BigDecimal tickLast) {
+    GetEquityQuoteRequest req =
+        new GetEquityQuoteRequest()
+            .withSchemaVersion(1L)
+            .withTenantId(payload.getTenantId())
+            .withStrategyId(payload.getStrategyId())
+            .withTicker(payload.getTicker());
+    EquityQuoteResult quote = null;
+    String problem;
+    try {
+      quote = equityQuote.getEquityQuote(req);
+      problem = confirmQuoteProblem(quote);
+    } catch (ActivityFailure e) {
+      problem = "quote_read_failed";
+    }
+    BigDecimal bid = quote == null ? null : quote.getBid();
+    BigDecimal ask = quote == null ? null : quote.getAsk();
+    BigDecimal mid = problem == null ? bid.add(ask).divide(BigDecimal.valueOf(2)) : null;
+    if (mid != null && midConfirms(machine.direction(), machine.level(), mid)) {
+      return true;
+    }
+    Map<String, Object> rejected =
+        subject(
+            "ticker",
+            payload.getTicker(),
+            "reason",
+            mid != null ? "confirm_failed" : "confirm_unavailable",
+            "tick",
+            tickLast,
+            "bid",
+            bid,
+            "ask",
+            ask,
+            "mid",
+            mid,
+            "level",
+            machine.level());
+    if (problem != null) {
+      rejected.put("detail", problem);
+    }
+    logAudit(payload, KIND_TRIGGER_FIRE_REJECTED, rejected);
+    machine.seed(EntryStateMachine.State.ARMED, mid);
+    return false;
+  }
+
+  /**
+   * Whether a quote mid is on the fired side of {@code level}, within {@link #CONFIRM_TOLERANCE}.
+   */
+  static boolean midConfirms(
+      EntryStateMachine.Direction direction, BigDecimal level, BigDecimal mid) {
+    return direction == EntryStateMachine.Direction.BELOW
+        ? mid.compareTo(level.multiply(BigDecimal.ONE.add(CONFIRM_TOLERANCE))) <= 0
+        : mid.compareTo(level.multiply(BigDecimal.ONE.subtract(CONFIRM_TOLERANCE))) >= 0;
+  }
+
+  /** Why {@code quote} cannot confirm a cross, or null when it can. */
+  static String confirmQuoteProblem(EquityQuoteResult quote) {
+    if (quote.getStatus() != EquityQuoteResult.Status.OK) {
+      return quote.getError() != null ? quote.getError() : "unavailable";
+    }
+    if (quote.getBid() == null || quote.getBid().signum() <= 0) {
+      return "no_bid";
+    }
+    if (quote.getAsk() == null || quote.getAsk().signum() <= 0) {
+      return "no_ask";
+    }
+    if (quote.getAsk().compareTo(quote.getBid()) < 0) {
+      return "crossed_quote";
+    }
+    return null;
   }
 
   private WatchlistTriggerWorkflowInput carryForward(

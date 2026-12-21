@@ -1,6 +1,7 @@
 package com.ohmytradeagent.marketdata.provider.alpaca;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -348,6 +349,68 @@ class AlpacaMarketDataTest {
     assertThat(provider.snapshotEquityTrade("NVDA")).isEmpty();
     server.enqueue(new MockResponse().setResponseCode(503).setBody("{}"));
     assertThat(provider.snapshotEquityTrade("NVDA")).isEmpty();
+  }
+
+  // --- PLAN-2026-12-21 Phase 2 latestEquityQuote: the confirm-on-fire NBBO read ---
+
+  @Test
+  void latestEquityQuote_readsTheSipNbboWithTheQuotesOwnTime() throws Exception {
+    server.enqueue(
+        json(
+            "{\"symbol\":\"SPY\",\"quote\":{\"t\":\"2026-12-21T18:20:32.240104Z\",\"ax\":\"V\","
+                + "\"ap\":730.37,\"as\":2,\"bx\":\"Q\",\"bp\":730.36,\"bs\":3,\"c\":[\"R\"],"
+                + "\"z\":\"B\"}}"));
+
+    Quote q = provider.latestEquityQuote("SPY");
+
+    assertThat(q.occSymbol()).isEqualTo("SPY");
+    assertThat(q.bid()).isEqualByComparingTo("730.36");
+    assertThat(q.ask()).isEqualByComparingTo("730.37");
+    assertThat(q.retrievedAt().toInstant()).isEqualTo(Instant.parse("2026-12-21T18:20:32.240104Z"));
+    // No stock feed configured in this fixture: the consolidated (SIP) quote is the default.
+    assertThat(server.takeRequest().getPath()).isEqualTo("/v2/stocks/SPY/quotes/latest?feed=sip");
+  }
+
+  @Test
+  void latestEquityQuote_readsTheConfiguredStockFeed() throws Exception {
+    String base = server.url("/").toString().replaceAll("/$", "");
+    AlpacaMarketData iex =
+        new AlpacaMarketData(
+            RestClient.builder().baseUrl(base).build(),
+            mapper,
+            new AlpacaMarketDataProperties(base, "", "k", "s", "", "iex", null),
+            HttpClient.newHttpClient(),
+            scheduler);
+    server.enqueue(
+        json("{\"symbol\":\"SPY\",\"quote\":{\"t\":\"2026-12-21T18:20:32Z\",\"ap\":1,\"bp\":1}}"));
+
+    iex.latestEquityQuote("SPY");
+
+    assertThat(server.takeRequest().getPath()).isEqualTo("/v2/stocks/SPY/quotes/latest?feed=iex");
+  }
+
+  @Test
+  void latestEquityQuote_httpError_throwsWithTheStatus() {
+    server.enqueue(new MockResponse().setResponseCode(403).setBody("{\"message\":\"forbidden\"}"));
+
+    assertThatThrownBy(() -> provider.latestEquityQuote("SPY")).hasMessageContaining("403");
+  }
+
+  @Test
+  void latestEquityQuote_missingField_throwsRatherThanGuessing() {
+    // No bid: a one-sided quote cannot confirm anything.
+    server.enqueue(
+        json("{\"symbol\":\"SPY\",\"quote\":{\"t\":\"2026-12-21T18:20:32Z\",\"ap\":1}}"));
+    assertThatThrownBy(() -> provider.latestEquityQuote("SPY"))
+        .isInstanceOf(IllegalStateException.class);
+    // No quote time: never stamp an old quote with the fetch time.
+    server.enqueue(json("{\"symbol\":\"SPY\",\"quote\":{\"ap\":1,\"bp\":1}}"));
+    assertThatThrownBy(() -> provider.latestEquityQuote("SPY"))
+        .isInstanceOf(IllegalStateException.class);
+    // No quote object at all.
+    server.enqueue(json("{\"symbol\":\"SPY\"}"));
+    assertThatThrownBy(() -> provider.latestEquityQuote("SPY"))
+        .isInstanceOf(IllegalStateException.class);
   }
 
   // --- #783 snapshotGreeks: entry-time IV + greeks for the trade-context recorder ---

@@ -1,0 +1,2664 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-12-21T22:24:05.049Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "WatchlistTriggerWorkflow"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJwYXlsb2FkIjp7InNjaGVtYV92ZXJzaW9uIjoxLCJ0ZW5hbnRfaWQiOiJzdGFnaW5nX3BhcGVyIiwic3RyYXRlZ3lfaWQiOiJ3YXRjaGxpc3QtdHJpZ2dlci12MSIsInRpY2tlciI6IlNQWSIsImRpcmVjdGlvbiI6IkJFTE9XIiwidHJpZ2dlciI6NzI4LCJzdHJpa2UiOjcyNywicmlnaHQiOiJQIiwiYWN0aW9uIjoiQlRPIiwiZXRfZGF0ZSI6IjIwMjYtMTItMjEiLCJzb3VyY2VfbWVzc2FnZV9pZCI6InJlcGxpY2EtMjAyNi0xMi0yMS1TUFktUCJ9LCJjb25maWciOnsic2NoZW1hX3ZlcnNpb24iOjEsInRlbmFudF9pZCI6InN0YWdpbmdfcGFwZXIiLCJzdHJhdGVneV9pZCI6IndhdGNobGlzdC10cmlnZ2VyLXYxIiwiYnJva2VyX3RhcmdldCI6ImFscGFjYS1wYXBlciIsImF1dGhvcl93aGl0ZWxpc3QiOltdLCJjYXBpdGFsX3dlaWdodCI6MC4wNSwiY2FwaXRhbF9zb3VyY2UiOiJhY2NvdW50X2Nhc2giLCJtaW5fY29udHJhY3RzIjoxLCJtYXhfY29udHJhY3RzIjo1MCwiZm9yY2VfY2xvc2VfZW9kX2V0IjoiMTU6MzAiLCJlbnRyeV9tb2RlIjoiQlJFQUtPVVQiLCJnYXBfdG9sZXJhbmNlX3BjdCI6MC4wMDUsImVxdWl0eV9lbWl0X2RlbHRhX3BjdCI6MC4wMDA1LCJlbmFibGVkIjp0cnVlLCJlbnRyeV9sYXJnZV9jYXBfb25seSI6dHJ1ZSwiZW50cnlfbWluX2F2Z19kb2xsYXJfdm9sdW1lIjoxMDAwMDAwMDAwLCJlbnRyeV9taW5fb3B0aW9uX3ZvbHVtZSI6NTAwLCJza2lwX2V2ZW50X2RheXMiOnRydWUsImVudHJ5X21heF9zcHJlYWRfcGN0IjowLjEwLCJlbnRyeV9taW5fcHJlbWl1bSI6MC4yMCwibm9fZW50cnlfd2l0aGluX2Nsb3NlX21pbnV0ZXMiOjE1fSwic2l6ZU11bHRpcGxpZXIiOjEsImNhcnJpZWRTdGF0ZSI6bnVsbCwiY2FycmllZFByZXYiOm51bGwsImV0RGF0ZSI6bnVsbCwiZmlyZWQiOmZhbHNlfQ\u003d\u003d"
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "315360000s",
+        "workflowRunTimeout": "315360000s",
+        "workflowTaskTimeout": "10s",
+        "originalExecutionRunId": "44113d92-55e0-48b7-895b-80f092f84e50",
+        "identity": "3905966@Rido-GamePC",
+        "firstExecutionRunId": "44113d92-55e0-48b7-895b-80f092f84e50",
+        "attempt": 1,
+        "header": {}
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-12-21T22:24:05.049Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-12-21T22:24:05.055Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-12-21T22:24:05.180Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {
+          "langUsedFlags": [
+            1
+          ]
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-12-21T22:24:05.180Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "Version",
+        "details": {
+          "changeId": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "IndhdGNobGlzdC1hcm0tb2NjLXJlc29sdmUi"
+              }
+            ]
+          },
+          "version": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "MQ\u003d\u003d"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "3"
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-12-21T22:24:05.180Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "aad9be8e-f528-35c8-9e4e-6884e8e92756",
+        "activityType": {
+          "name": "TradingDays"
+        },
+        "taskQueue": {
+          "name": "broker-alpaca-paper"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjIwMjYtMTItMjEi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjIwMjctMDEtMDQi"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "15s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "3",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-12-21T22:24:05.180Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "equityTick",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGlja2VyIjoiU1BZIiwibGFzdCI6NzMwLjM3LCJyZXRyaWV2ZWRfYXQiOiIyMDI2LTEyLTIxVDE4OjIwOjMyLjIyM1oiLCJzdGFsZSI6ZmFsc2V9"
+            }
+          ]
+        },
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "8",
+      "eventTime": "2026-12-21T22:24:05.180Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "equityTick",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGlja2VyIjoiU1BZIiwibGFzdCI6NzI2Ljg5NzcsInJldHJpZXZlZF9hdCI6IjIwMjYtMTItMjFUMTg6MjA6MzIuMjIzWiIsInN0YWxlIjpmYWxzZX0\u003d"
+            }
+          ]
+        },
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "9",
+      "eventTime": "2026-12-21T22:24:05.180Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 2
+      }
+    },
+    {
+      "eventId": "10",
+      "eventTime": "2026-12-21T22:24:05.184Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "9",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "11",
+      "eventTime": "2026-12-21T22:24:05.190Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "9",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "12",
+      "eventTime": "2026-12-21T22:24:05.181Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "6",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "13",
+      "eventTime": "2026-12-21T22:24:05.194Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "WyIyMDI2LTEyLTIxIiwiMjAyNi0xMi0yMiIsIjIwMjYtMTItMjMiLCIyMDI2LTEyLTI0IiwiMjAyNi0xMi0yOCIsIjIwMjYtMTItMjkiLCIyMDI2LTEyLTMwIiwiMjAyNi0xMi0zMSIsIjIwMjctMDEtMDQiLCIyMDI3LTAxLTA1IiwiMjAyNy0wMS0wNiIsIjIwMjctMDEtMDciLCIyMDI3LTAxLTA4Il0\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "6",
+        "startedEventId": "12",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "14",
+      "eventTime": "2026-12-21T22:24:05.194Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "15",
+      "eventTime": "2026-12-21T22:24:05.194Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "14",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "16",
+      "eventTime": "2026-12-21T22:24:05.200Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "14",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "17",
+      "eventTime": "2026-12-21T22:24:05.200Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "733a6aff-4461-3de1-989d-3374d91ad558",
+        "activityType": {
+          "name": "Resolve"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJ0ZW5hbnRJZCI6InN0YWdpbmdfcGFwZXIiLCJ0aWNrZXIiOiJTUFkiLCJleHBpcnkiOiIyMDI2LTEyLTI0Iiwic3RyaWtlIjo3MjcsInJpZ2h0IjoiUCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "15",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "18",
+      "eventTime": "2026-12-21T22:24:05.200Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "17",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "19",
+      "eventTime": "2026-12-21T22:24:05.205Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJvcHRpb25TeW1ib2wiOiJTUFkgICAyNjEyMjRQMDA3MjcwMDAiLCJ0aWNrZXIiOiJTUFkiLCJleHBpcnkiOiIyMDI2LTEyLTI0Iiwic3RyaWtlIjo3MjcsInJpZ2h0IjoiUCIsInNvdXJjZSI6IkdFTkVSQVRFRCJ9"
+            }
+          ]
+        },
+        "scheduledEventId": "17",
+        "startedEventId": "18",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "20",
+      "eventTime": "2026-12-21T22:24:05.205Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "21",
+      "eventTime": "2026-12-21T22:24:05.205Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "20",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "22",
+      "eventTime": "2026-12-21T22:24:05.213Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "20",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "23",
+      "eventTime": "2026-12-21T22:24:05.213Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "22fefacf-6d2b-3302-809e-1288ba9a5e42",
+        "activityType": {
+          "name": "Log"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJldmVudF9pZCI6IjcwYzA1NTAzLWYxOGMtMzcxMi05MThhLTVmYTQ1ZjM3OTRjYiIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0yMVQyMjoyNDowNS4yMDVaIiwia2luZCI6IlRyaWdnZXJBcm1lZCIsInN1YmplY3QiOnsidGlja2VyIjoiU1BZIiwiZGlyZWN0aW9uIjoiQkVMT1ciLCJ0cmlnZ2VyIjo3MjgsImVudHJ5X21vZGUiOiJCUkVBS09VVCIsInNpemVfbXVsdGlwbGllciI6MX0sImFjdG9yIjoid29ya2Zsb3c6V2F0Y2hsaXN0VHJpZ2dlcldvcmtmbG93Iiwid29ya2Zsb3dfaWQiOiJ0LXN0YWdpbmdfcGFwZXIvcy13YXRjaGxpc3QtdHJpZ2dlci12MS93bC8yMDI2LTEyLTIxL1NQWS9QIiwiY29ycmVsYXRpb25faWQiOiJyZXBsaWNhLTIwMjYtMTItMjEtU1BZLVAifQ\u003d\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "21",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "24",
+      "eventTime": "2026-12-21T22:24:05.213Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "23",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "25",
+      "eventTime": "2026-12-21T22:24:05.215Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {},
+        "scheduledEventId": "23",
+        "startedEventId": "24",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "26",
+      "eventTime": "2026-12-21T22:24:05.215Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "27",
+      "eventTime": "2026-12-21T22:24:05.215Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "26",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "28",
+      "eventTime": "2026-12-21T22:24:05.218Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "26",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "29",
+      "eventTime": "2026-12-21T22:24:05.218Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "Version",
+        "details": {
+          "changeId": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "IndhdGNobGlzdC1hcm1lZC1jYWNoZS12MSI\u003d"
+              }
+            ]
+          },
+          "version": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "MQ\u003d\u003d"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "27"
+      }
+    },
+    {
+      "eventId": "30",
+      "eventTime": "2026-12-21T22:24:05.218Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "9d7f585a-310f-33d6-9b97-be81891a9202",
+        "activityType": {
+          "name": "CacheArmedLeg"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "InN0YWdpbmdfcGFwZXIi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IndhdGNobGlzdC10cmlnZ2VyLXYxIg\u003d\u003d"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjIwMjYtMTItMjEi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "InQtc3RhZ2luZ19wYXBlci9zLXdhdGNobGlzdC10cmlnZ2VyLXYxL3dsLzIwMjYtMTItMjEvU1BZL1Ai"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "5s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "27",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s",
+          "maximumAttempts": 1
+        }
+      }
+    },
+    {
+      "eventId": "31",
+      "eventTime": "2026-12-21T22:24:05.218Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "30",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "32",
+      "eventTime": "2026-12-21T22:24:05.220Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {},
+        "scheduledEventId": "30",
+        "startedEventId": "31",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "33",
+      "eventTime": "2026-12-21T22:24:05.220Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "34",
+      "eventTime": "2026-12-21T22:24:05.220Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "33",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "35",
+      "eventTime": "2026-12-21T22:24:05.226Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "33",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "36",
+      "eventTime": "2026-12-21T22:24:05.226Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "99c55a1b-1f71-3408-a331-f77a4c2b1820",
+        "activityType": {
+          "name": "SubscribeEquity"
+        },
+        "taskQueue": {
+          "name": "market-data"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJ0aWNrZXIiOiJTUFkiLCJ0YXJnZXRfd29ya2Zsb3dfaWQiOiJ0LXN0YWdpbmdfcGFwZXIvcy13YXRjaGxpc3QtdHJpZ2dlci12MS93bC8yMDI2LTEyLTIxL1NQWS9QIiwic2lnbmFsX25hbWUiOiJlcXVpdHlUaWNrIiwidHJpZ2dlcl9sZXZlbCI6NzI4LCJlcXVpdHlfZW1pdF9kZWx0YV9wY3QiOjAuMDAwNX0\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "34",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "37",
+      "eventTime": "2026-12-21T22:24:05.226Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "36",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "38",
+      "eventTime": "2026-12-21T22:24:05.230Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwic3Vic2NyaXB0aW9uX2lkIjoic3ViLTEiLCJzdWJzY3JpYmVkX2F0IjoiMjAyNi0xMi0yMVQxNDozMTowMFoiLCJzdGF0dXMiOiJTVUJTQ1JJQkVEIn0\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "36",
+        "startedEventId": "37",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "39",
+      "eventTime": "2026-12-21T22:24:05.230Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "40",
+      "eventTime": "2026-12-21T22:24:05.230Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "39",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "41",
+      "eventTime": "2026-12-21T22:24:05.233Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "39",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "42",
+      "eventTime": "2026-12-21T22:24:05.233Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "4ba87c79-2c8f-34ee-9580-e7afcaa00e94",
+        "activityType": {
+          "name": "DurationUntilEodEt"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {},
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "40",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "43",
+      "eventTime": "2026-12-21T22:24:05.234Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "42",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "44",
+      "eventTime": "2026-12-21T22:24:05.236Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "OTYwMC4wMDAwMDAwMDA\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "42",
+        "startedEventId": "43",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "45",
+      "eventTime": "2026-12-21T22:24:05.236Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "46",
+      "eventTime": "2026-12-21T22:24:05.236Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "45",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "47",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "45",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "48",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "Version",
+        "details": {
+          "changeId": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "IndhdGNobGlzdC1lcXVpdHktc2lsZW5jZS13YXRjaGRvZy12MSI\u003d"
+              }
+            ]
+          },
+          "version": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "MQ\u003d\u003d"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "46"
+      }
+    },
+    {
+      "eventId": "49",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_TIMER_STARTED",
+      "timerStartedEventAttributes": {
+        "timerId": "6a1da4e4-0b9c-3b12-b4b0-ec7ec49795d6",
+        "startToFireTimeout": "9600s",
+        "workflowTaskCompletedEventId": "46"
+      }
+    },
+    {
+      "eventId": "50",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "Version",
+        "details": {
+          "changeId": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "IndhdGNobGlzdC1lb2QtZW50cnktZ3VhcmQtdjEi"
+              }
+            ]
+          },
+          "version": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "MQ\u003d\u003d"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "46"
+      }
+    },
+    {
+      "eventId": "51",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_TIMER_STARTED",
+      "timerStartedEventAttributes": {
+        "timerId": "98753a1a-b247-38bc-baaa-14688958f212",
+        "startToFireTimeout": "299.994s",
+        "workflowTaskCompletedEventId": "46"
+      }
+    },
+    {
+      "eventId": "52",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "6c7d2b20-6a40-3dfb-954c-4a4a973805bb",
+        "activityType": {
+          "name": "DurationUntilEodCloseEt"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjE1OjMwOjAwIg\u003d\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "46",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "53",
+      "eventTime": "2026-12-21T22:24:05.246Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "52",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "54",
+      "eventTime": "2026-12-21T22:24:05.247Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "NzgwMC4wMDAwMDAwMDA\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "52",
+        "startedEventId": "53",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "55",
+      "eventTime": "2026-12-21T22:24:05.247Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "56",
+      "eventTime": "2026-12-21T22:24:05.247Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "55",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "57",
+      "eventTime": "2026-12-21T22:24:05.249Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "55",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "58",
+      "eventTime": "2026-12-21T22:24:05.249Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "7aee8410-b3e7-304b-95c2-e956f853fa8d",
+        "activityType": {
+          "name": "ScheduledEventReason"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjIwMjYtMTItMjEi"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "56",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "59",
+      "eventTime": "2026-12-21T22:24:05.249Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "58",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "60",
+      "eventTime": "2026-12-21T22:24:05.251Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw\u003d"
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "58",
+        "startedEventId": "59",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "61",
+      "eventTime": "2026-12-21T22:24:05.251Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "62",
+      "eventTime": "2026-12-21T22:24:05.251Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "61",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "63",
+      "eventTime": "2026-12-21T22:24:05.253Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "61",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "64",
+      "eventTime": "2026-12-21T22:24:05.253Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "1fd44134-3aa0-34e3-8ae5-59009ee9560d",
+        "activityType": {
+          "name": "IsLargeCap"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IlNQWSI\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "62",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "65",
+      "eventTime": "2026-12-21T22:24:05.253Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "64",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "66",
+      "eventTime": "2026-12-21T22:24:05.254Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "dHJ1ZQ\u003d\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "64",
+        "startedEventId": "65",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "67",
+      "eventTime": "2026-12-21T22:24:05.254Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "68",
+      "eventTime": "2026-12-21T22:24:05.254Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "67",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "69",
+      "eventTime": "2026-12-21T22:24:05.256Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "67",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "70",
+      "eventTime": "2026-12-21T22:24:05.256Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "b195d0e1-c558-3c77-9ff4-28eb2a10b798",
+        "activityType": {
+          "name": "AvgDailyDollarVolume"
+        },
+        "taskQueue": {
+          "name": "market-data"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IlNQWSI\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "8s",
+        "scheduleToStartTimeout": "8s",
+        "startToCloseTimeout": "3s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "68",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s",
+          "maximumAttempts": 2
+        }
+      }
+    },
+    {
+      "eventId": "71",
+      "eventTime": "2026-12-21T22:24:05.257Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "70",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "72",
+      "eventTime": "2026-12-21T22:24:05.259Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "My41RTEw"
+            }
+          ]
+        },
+        "scheduledEventId": "70",
+        "startedEventId": "71",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "73",
+      "eventTime": "2026-12-21T22:24:05.259Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "74",
+      "eventTime": "2026-12-21T22:24:05.259Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "73",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "75",
+      "eventTime": "2026-12-21T22:24:05.262Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "73",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "76",
+      "eventTime": "2026-12-21T22:24:05.262Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "07cee36f-fa4d-3a77-b5a1-be3140a32e20",
+        "activityType": {
+          "name": "EvaluateTriggerFire"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJ0aWNrZXIiOiJTUFkiLCJkaXJlY3Rpb24iOiJCRUxPVyIsInRyaWdnZXIiOjcyOCwic3RyaWtlIjo3MjcsInJpZ2h0IjoiUCIsImFjdGlvbiI6IkJUTyIsImV0X2RhdGUiOiIyMDI2LTEyLTIxIiwic291cmNlX21lc3NhZ2VfaWQiOiJyZXBsaWNhLTIwMjYtMTItMjEtU1BZLVAifQ\u003d\u003d"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJldF9kYXRlIjoiMjAyNi0xMi0yMSJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "74",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "77",
+      "eventTime": "2026-12-21T22:24:05.262Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "76",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "78",
+      "eventTime": "2026-12-21T22:24:05.265Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJwcm9jZWVkIjp0cnVlLCJzaXplX211bHRpcGxpZXIiOjEsInJlYXNvbiI6ImRlZmF1bHQifQ\u003d\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "76",
+        "startedEventId": "77",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "79",
+      "eventTime": "2026-12-21T22:24:05.265Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "80",
+      "eventTime": "2026-12-21T22:24:05.265Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "79",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "81",
+      "eventTime": "2026-12-21T22:24:05.270Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "79",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "82",
+      "eventTime": "2026-12-21T22:24:05.270Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "db671cbf-5892-3502-832c-8bb3cdcf7b49",
+        "activityType": {
+          "name": "AccountSnapshot"
+        },
+        "taskQueue": {
+          "name": "broker-alpaca-paper"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiYnJva2VyX3RhcmdldCI6ImFscGFjYS1wYXBlciIsInRlbmFudF9pZCI6InN0YWdpbmdfcGFwZXIiLCJjb3JyZWxhdGlvbl9pZCI6InJlcGxpY2EtMjAyNi0xMi0yMS1TUFktUCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "60s",
+        "scheduleToStartTimeout": "60s",
+        "startToCloseTimeout": "15s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "80",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s",
+          "maximumAttempts": 3
+        }
+      }
+    },
+    {
+      "eventId": "83",
+      "eventTime": "2026-12-21T22:24:05.270Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "82",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "84",
+      "eventTime": "2026-12-21T22:24:05.274Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiZXF1aXR5IjoxMDAwMDAsImNhc2giOjEwMDAwMH0\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "82",
+        "startedEventId": "83",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "85",
+      "eventTime": "2026-12-21T22:24:05.274Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "86",
+      "eventTime": "2026-12-21T22:24:05.274Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "85",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "87",
+      "eventTime": "2026-12-21T22:24:05.277Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "85",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "88",
+      "eventTime": "2026-12-21T22:24:05.277Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "ae11f5b1-274a-3339-8ae9-d814456d0f9f",
+        "activityType": {
+          "name": "TradingDays"
+        },
+        "taskQueue": {
+          "name": "broker-alpaca-paper"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjIwMjYtMTItMjEi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IjIwMjctMDEtMDQi"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "15s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "86",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "89",
+      "eventTime": "2026-12-21T22:24:05.278Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "88",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "90",
+      "eventTime": "2026-12-21T22:24:05.279Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "WyIyMDI2LTEyLTIxIiwiMjAyNi0xMi0yMiIsIjIwMjYtMTItMjMiLCIyMDI2LTEyLTI0IiwiMjAyNi0xMi0yOCIsIjIwMjYtMTItMjkiLCIyMDI2LTEyLTMwIiwiMjAyNi0xMi0zMSIsIjIwMjctMDEtMDQiLCIyMDI3LTAxLTA1IiwiMjAyNy0wMS0wNiIsIjIwMjctMDEtMDciLCIyMDI3LTAxLTA4Il0\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "88",
+        "startedEventId": "89",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "91",
+      "eventTime": "2026-12-21T22:24:05.279Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "92",
+      "eventTime": "2026-12-21T22:24:05.279Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "91",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "93",
+      "eventTime": "2026-12-21T22:24:05.281Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "91",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "94",
+      "eventTime": "2026-12-21T22:24:05.281Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "150871c8-8307-3260-b6b5-6c175e52a54c",
+        "activityType": {
+          "name": "Resolve"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJ0ZW5hbnRJZCI6InN0YWdpbmdfcGFwZXIiLCJ0aWNrZXIiOiJTUFkiLCJleHBpcnkiOiIyMDI2LTEyLTI0Iiwic3RyaWtlIjo3MjcsInJpZ2h0IjoiUCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "92",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "95",
+      "eventTime": "2026-12-21T22:24:05.282Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "94",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "96",
+      "eventTime": "2026-12-21T22:24:05.283Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJvcHRpb25TeW1ib2wiOiJTUFkgICAyNjEyMjRQMDA3MjcwMDAiLCJ0aWNrZXIiOiJTUFkiLCJleHBpcnkiOiIyMDI2LTEyLTI0Iiwic3RyaWtlIjo3MjcsInJpZ2h0IjoiUCIsInNvdXJjZSI6IkdFTkVSQVRFRCJ9"
+            }
+          ]
+        },
+        "scheduledEventId": "94",
+        "startedEventId": "95",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "97",
+      "eventTime": "2026-12-21T22:24:05.283Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "98",
+      "eventTime": "2026-12-21T22:24:05.283Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "97",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "99",
+      "eventTime": "2026-12-21T22:24:05.284Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "97",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "100",
+      "eventTime": "2026-12-21T22:24:05.284Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "5183b98b-f4f2-382c-9e83-e33d38fa79e2",
+        "activityType": {
+          "name": "OptionDayVolume"
+        },
+        "taskQueue": {
+          "name": "market-data"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IlNQWSAgIDI2MTIyNFAwMDcyNzAwMCI\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "8s",
+        "scheduleToStartTimeout": "8s",
+        "startToCloseTimeout": "3s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "98",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s",
+          "maximumAttempts": 2
+        }
+      }
+    },
+    {
+      "eventId": "101",
+      "eventTime": "2026-12-21T22:24:05.285Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "100",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "102",
+      "eventTime": "2026-12-21T22:24:05.286Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "NDIwMA\u003d\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "100",
+        "startedEventId": "101",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "103",
+      "eventTime": "2026-12-21T22:24:05.286Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "104",
+      "eventTime": "2026-12-21T22:24:05.286Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "103",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "105",
+      "eventTime": "2026-12-21T22:24:05.289Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "103",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "106",
+      "eventTime": "2026-12-21T22:24:05.289Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "0dfb0ac9-44cf-3e28-8347-8e5c5bca4f14",
+        "activityType": {
+          "name": "GetOptionQuote"
+        },
+        "taskQueue": {
+          "name": "market-data"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJ0ZW5hbnRfaWQiOiJzdGFnaW5nX3BhcGVyIiwic3RyYXRlZ3lfaWQiOiJ3YXRjaGxpc3QtdHJpZ2dlci12MSIsImNvbnRyYWN0X3N5bWJvbCI6IlNQWSAgIDI2MTIyNFAwMDcyNzAwMCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "104",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "107",
+      "eventTime": "2026-12-21T22:24:05.289Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "106",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "108",
+      "eventTime": "2026-12-21T22:24:05.292Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiY29udHJhY3Rfc3ltYm9sIjoiU1BZICAgMjYxMjI0UDAwNzI3MDAwIiwiYmlkIjoxLjk2LCJtaWQiOjEuOTgsImFzayI6Mi4wMCwicmV0cmlldmVkX2F0IjoiMjAyNi0xMi0yMVQxODoyMDozMi40WiIsInN0YXR1cyI6Ik9LIn0\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "106",
+        "startedEventId": "107",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "109",
+      "eventTime": "2026-12-21T22:24:05.292Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "110",
+      "eventTime": "2026-12-21T22:24:05.292Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "109",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "111",
+      "eventTime": "2026-12-21T22:24:05.296Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "109",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "112",
+      "eventTime": "2026-12-21T22:24:05.296Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "cf6ff925-c06f-37cc-bfb3-c890bcbbb11e",
+        "activityType": {
+          "name": "CheckWatchlistEntry"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJ0aWNrZXIiOiJTUFkiLCJkaXJlY3Rpb24iOiJCRUxPVyIsInRyaWdnZXIiOjcyOCwic3RyaWtlIjo3MjcsInJpZ2h0IjoiUCIsImFjdGlvbiI6IkJUTyIsImV0X2RhdGUiOiIyMDI2LTEyLTIxIiwic291cmNlX21lc3NhZ2VfaWQiOiJyZXBsaWNhLTIwMjYtMTItMjEtU1BZLVAifQ\u003d\u003d"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJicm9rZXJfdGFyZ2V0IjoiYWxwYWNhLXBhcGVyIiwiYXV0aG9yX3doaXRlbGlzdCI6W10sImNhcGl0YWxfd2VpZ2h0IjowLjA1LCJjYXBpdGFsX3NvdXJjZSI6ImFjY291bnRfY2FzaCIsIm1pbl9jb250cmFjdHMiOjEsIm1heF9jb250cmFjdHMiOjUwLCJmb3JjZV9jbG9zZV9lb2RfZXQiOiIxNTozMCIsImVudHJ5X21vZGUiOiJCUkVBS09VVCIsImdhcF90b2xlcmFuY2VfcGN0IjowLjAwNSwiZXF1aXR5X2VtaXRfZGVsdGFfcGN0IjowLjAwMDUsImVuYWJsZWQiOnRydWUsImVudHJ5X2xhcmdlX2NhcF9vbmx5Ijp0cnVlLCJlbnRyeV9taW5fYXZnX2RvbGxhcl92b2x1bWUiOjEwMDAwMDAwMDAsImVudHJ5X21pbl9vcHRpb25fdm9sdW1lIjo1MDAsInNraXBfZXZlbnRfZGF5cyI6dHJ1ZSwiZW50cnlfbWF4X3NwcmVhZF9wY3QiOjAuMTAsImVudHJ5X21pbl9wcmVtaXVtIjowLjIwLCJub19lbnRyeV93aXRoaW5fY2xvc2VfbWludXRlcyI6MTV9"
+            },
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw\u003d"
+              }
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "MS45OA\u003d\u003d"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "MTAwMDAw"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "110",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "113",
+      "eventTime": "2026-12-21T22:24:05.296Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "112",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "114",
+      "eventTime": "2026-12-21T22:24:05.300Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJhbGxvd2VkIjp0cnVlLCJyZWFzb24iOm51bGwsImRldGFpbCI6bnVsbH0\u003d"
+            }
+          ]
+        },
+        "scheduledEventId": "112",
+        "startedEventId": "113",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "115",
+      "eventTime": "2026-12-21T22:24:05.300Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "116",
+      "eventTime": "2026-12-21T22:24:05.300Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "115",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "117",
+      "eventTime": "2026-12-21T22:24:05.306Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "115",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "118",
+      "eventTime": "2026-12-21T22:24:05.306Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "43935c5a-cb7f-3ae3-bec2-1813bba844d8",
+        "activityType": {
+          "name": "PlaceOrder"
+        },
+        "taskQueue": {
+          "name": "broker-alpaca-paper"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJpbnRlbnRfa2V5IjoidC1zdGFnaW5nX3BhcGVyL3Mtd2F0Y2hsaXN0LXRyaWdnZXItdjEvd2wvMjAyNi0xMi0yMS9TUFkvUDplbnRyeSIsInNpZ25hbF9pZCI6InJlcGxpY2EtMjAyNi0xMi0yMS1TUFktUCIsImJyb2tlcl90YXJnZXQiOiJhbHBhY2EtcGFwZXIiLCJvcHRpb25fc3ltYm9sIjoiU1BZICAgMjYxMjI0UDAwNzI3MDAwIiwic2lkZSI6IkJVWSIsInF0eSI6MjUsImxpbWl0X3ByaWNlIjoxLjk4LCJyZWNvcmRlZF9hdCI6IjIwMjYtMTItMjFUMjI6MjQ6MDUuM1oifQ\u003d\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "180s",
+        "scheduleToStartTimeout": "180s",
+        "startToCloseTimeout": "15s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "116",
+        "retryPolicy": {
+          "initialInterval": "0.500s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "5s",
+          "maximumAttempts": 6
+        }
+      }
+    },
+    {
+      "eventId": "119",
+      "eventTime": "2026-12-21T22:24:05.306Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "118",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "120",
+      "eventTime": "2026-12-21T22:24:05.310Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiaW50ZW50X2tleSI6InQtc3RhZ2luZ19wYXBlci9zLXdhdGNobGlzdC10cmlnZ2VyLXYxL3dsLzIwMjYtMTItMjEvU1BZL1A6ZW50cnkiLCJicm9rZXJfb3JkZXJfaWQiOiJicmstc3B5LTcyN3AiLCJzdGF0ZSI6IlNVQk1JVFRFRCIsImxhc3Rfc3RhdGVfYXQiOiIyMDI2LTEyLTIxVDE4OjIwOjMzWiJ9"
+            }
+          ]
+        },
+        "scheduledEventId": "118",
+        "startedEventId": "119",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "121",
+      "eventTime": "2026-12-21T22:24:05.310Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "122",
+      "eventTime": "2026-12-21T22:24:05.310Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "121",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "123",
+      "eventTime": "2026-12-21T22:24:05.314Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "121",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "124",
+      "eventTime": "2026-12-21T22:24:05.314Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "5e2c4f3b-6ca1-3ab5-aa88-54cd7fccd46a",
+        "activityType": {
+          "name": "Log"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJldmVudF9pZCI6Ijc2MmQyNWI4LTdhODItMzM1Yi05ZmU3LWE1YzQ1MDM0MzdmMSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0yMVQyMjoyNDowNS4zMVoiLCJraW5kIjoiT3JkZXJTdWJtaXR0ZWQiLCJzdWJqZWN0Ijp7ImludGVudF9rZXkiOiJ0LXN0YWdpbmdfcGFwZXIvcy13YXRjaGxpc3QtdHJpZ2dlci12MS93bC8yMDI2LTEyLTIxL1NQWS9QOmVudHJ5IiwiYnJva2VyX29yZGVyX2lkIjoiYnJrLXNweS03MjdwIiwib3B0aW9uX3N5bWJvbCI6IlNQWSAgIDI2MTIyNFAwMDcyNzAwMCIsInNpZGUiOiJCVVkiLCJxdHkiOjI1LCJsaW1pdF9wcmljZSI6MS45OCwiYnJva2VyX3RhcmdldCI6ImFscGFjYS1wYXBlciJ9LCJhY3RvciI6IndvcmtmbG93OldhdGNobGlzdFRyaWdnZXJXb3JrZmxvdyIsIndvcmtmbG93X2lkIjoidC1zdGFnaW5nX3BhcGVyL3Mtd2F0Y2hsaXN0LXRyaWdnZXItdjEvd2wvMjAyNi0xMi0yMS9TUFkvUCIsImNvcnJlbGF0aW9uX2lkIjoicmVwbGljYS0yMDI2LTEyLTIxLVNQWS1QIn0\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "122",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "125",
+      "eventTime": "2026-12-21T22:24:05.315Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "onFill",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJicm9rZXJPcmRlcklkIjoiYnJrLXNweS03MjdwIiwiZmlsbGVkUXR5IjoyNSwiYXZnRmlsbFByaWNlIjoxLjk4LCJmaWxsZWRBdCI6IjIwMjYtMTItMjFUMTg6MjA6MzMuNVoifQ\u003d\u003d"
+            }
+          ]
+        },
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "126",
+      "eventTime": "2026-12-21T22:24:05.315Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "127",
+      "eventTime": "2026-12-21T22:24:05.315Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "126",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "128",
+      "eventTime": "2026-12-21T22:24:05.318Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "126",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "129",
+      "eventTime": "2026-12-21T22:24:05.315Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "124",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "130",
+      "eventTime": "2026-12-21T22:24:05.318Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {},
+        "scheduledEventId": "124",
+        "startedEventId": "128",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "131",
+      "eventTime": "2026-12-21T22:24:05.318Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 2
+      }
+    },
+    {
+      "eventId": "132",
+      "eventTime": "2026-12-21T22:24:05.318Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "131",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "133",
+      "eventTime": "2026-12-21T22:24:05.322Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "131",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "134",
+      "eventTime": "2026-12-21T22:24:05.322Z",
+      "eventType": "EVENT_TYPE_TIMER_STARTED",
+      "timerStartedEventAttributes": {
+        "timerId": "9a7c3b07-e639-3873-8e7a-7c54efe025ee",
+        "startToFireTimeout": "90s",
+        "workflowTaskCompletedEventId": "132"
+      }
+    },
+    {
+      "eventId": "135",
+      "eventTime": "2026-12-21T22:24:05.322Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "c511f31c-dabb-30de-9760-808a033e6798",
+        "activityType": {
+          "name": "Log"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJldmVudF9pZCI6IjIwODI1YTk2LTU1OTUtM2M1NC04NTJmLTgyNDBiMmUwZGM2NSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0yMVQyMjoyNDowNS4zMThaIiwia2luZCI6IkVudHJ5RmlsbGVkIiwic3ViamVjdCI6eyJpbnRlbnRfa2V5IjoidC1zdGFnaW5nX3BhcGVyL3Mtd2F0Y2hsaXN0LXRyaWdnZXItdjEvd2wvMjAyNi0xMi0yMS9TUFkvUDplbnRyeSIsIm9wdGlvbl9zeW1ib2wiOiJTUFkgICAyNjEyMjRQMDA3MjcwMDAiLCJicm9rZXJfb3JkZXJfaWQiOiJicmstc3B5LTcyN3AiLCJmaWxsZWRfcXR5IjoyNSwiYXZnX2ZpbGxfcHJpY2UiOjEuOTgsIm91dGNvbWUiOiJGSUxMRUQifSwiYWN0b3IiOiJ3b3JrZmxvdzpXYXRjaGxpc3RUcmlnZ2VyV29ya2Zsb3ciLCJ3b3JrZmxvd19pZCI6InQtc3RhZ2luZ19wYXBlci9zLXdhdGNobGlzdC10cmlnZ2VyLXYxL3dsLzIwMjYtMTItMjEvU1BZL1AiLCJjb3JyZWxhdGlvbl9pZCI6InJlcGxpY2EtMjAyNi0xMi0yMS1TUFktUCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "132",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "136",
+      "eventTime": "2026-12-21T22:24:05.322Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "135",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "137",
+      "eventTime": "2026-12-21T22:24:05.324Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {},
+        "scheduledEventId": "135",
+        "startedEventId": "136",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "138",
+      "eventTime": "2026-12-21T22:24:05.324Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "139",
+      "eventTime": "2026-12-21T22:24:05.324Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "138",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "140",
+      "eventTime": "2026-12-21T22:24:05.346Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "138",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "141",
+      "eventTime": "2026-12-21T22:24:05.346Z",
+      "eventType": "EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED",
+      "startChildWorkflowExecutionInitiatedEventAttributes": {
+        "namespace": "default",
+        "workflowId": "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261224P00727000/replica-2026-12-21-SPY-P",
+        "workflowType": {
+          "name": "PositionWorkflow"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJzY2hlbWFfdmVyc2lvbiI6MSwidGVuYW50X2lkIjoic3RhZ2luZ19wYXBlciIsInN0cmF0ZWd5X2lkIjoid2F0Y2hsaXN0LXRyaWdnZXItdjEiLCJlbnRyeV9zaWduYWxfaWQiOiJyZXBsaWNhLTIwMjYtMTItMjEtU1BZLVAiLCJjb250cmFjdF9zeW1ib2wiOiJTUFkgICAyNjEyMjRQMDA3MjcwMDAiLCJxdHkiOjI1LCJlbnRyeV9wcmVtaXVtIjoxLjk4LCJzb3VyY2Vfc2lnbmFsX3dvcmtmbG93X2lkIjoidC1zdGFnaW5nX3BhcGVyL3Mtd2F0Y2hsaXN0LXRyaWdnZXItdjEvd2wvMjAyNi0xMi0yMS9TUFkvUCIsImJyb2tlcl90YXJnZXQiOiJhbHBhY2EtcGFwZXIiLCJmb3JjZV9jbG9zZV9lb2RfZXQiOiIxNTozMCIsImNhcnJpZWRfcHJvY2Vzc2VkX3NpZ25hbF9pZHMiOltdLCJjYXJyaWVkX2V4aXRfYm9va2VkX2J5X29yZGVyIjpbXSwiY2FycmllZF9wYXJ0aWFsX3BsYWNlX3JldHJ5X2F0dGVtcHRzIjpbXX0\u003d"
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "0s",
+        "workflowRunTimeout": "0s",
+        "workflowTaskTimeout": "10s",
+        "parentClosePolicy": "PARENT_CLOSE_POLICY_ABANDON",
+        "workflowTaskCompletedEventId": "139",
+        "header": {}
+      }
+    },
+    {
+      "eventId": "142",
+      "eventTime": "2026-12-21T22:24:05.346Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "Version",
+        "details": {
+          "changeId": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "IndhdGNobGlzdC1wb3NpdGlvbi1jYWNoZS12MSI\u003d"
+              }
+            ]
+          },
+          "version": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+                },
+                "data": "MQ\u003d\u003d"
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "139"
+      }
+    },
+    {
+      "eventId": "143",
+      "eventTime": "2026-12-21T22:24:05.349Z",
+      "eventType": "EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED",
+      "childWorkflowExecutionStartedEventAttributes": {
+        "namespace": "default",
+        "initiatedEventId": "141",
+        "workflowExecution": {
+          "workflowId": "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261224P00727000/replica-2026-12-21-SPY-P",
+          "runId": "eea3cd6d-5e11-4eaa-8026-14f4e2cad3a5"
+        },
+        "workflowType": {
+          "name": "PositionWorkflow"
+        }
+      }
+    },
+    {
+      "eventId": "144",
+      "eventTime": "2026-12-21T22:24:05.349Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "145",
+      "eventTime": "2026-12-21T22:24:05.349Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "144",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "146",
+      "eventTime": "2026-12-21T22:24:05.355Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "144",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "147",
+      "eventTime": "2026-12-21T22:24:05.355Z",
+      "eventType": "EVENT_TYPE_SIGNAL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED",
+      "signalExternalWorkflowExecutionInitiatedEventAttributes": {
+        "workflowTaskCompletedEventId": "145",
+        "workflowExecution": {
+          "workflowId": "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261224P00727000/replica-2026-12-21-SPY-P",
+          "runId": "eea3cd6d-5e11-4eaa-8026-14f4e2cad3a5"
+        },
+        "signalName": "onFill",
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "eyJicm9rZXJPcmRlcklkIjoiYnJrLXNweS03MjdwIiwiZmlsbGVkUXR5IjoyNSwiYXZnRmlsbFByaWNlIjoxLjk4LCJmaWxsZWRBdCI6IjIwMjYtMTItMjFUMTg6MjA6MzMuNVoifQ\u003d\u003d"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eventId": "148",
+      "eventTime": "2026-12-21T22:24:05.356Z",
+      "eventType": "EVENT_TYPE_EXTERNAL_WORKFLOW_EXECUTION_SIGNALED",
+      "externalWorkflowExecutionSignaledEventAttributes": {
+        "initiatedEventId": "147",
+        "workflowExecution": {
+          "workflowId": "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261224P00727000/replica-2026-12-21-SPY-P",
+          "runId": "eea3cd6d-5e11-4eaa-8026-14f4e2cad3a5"
+        }
+      }
+    },
+    {
+      "eventId": "149",
+      "eventTime": "2026-12-21T22:24:05.356Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "150",
+      "eventTime": "2026-12-21T22:24:05.356Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "149",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "151",
+      "eventTime": "2026-12-21T22:24:05.358Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "149",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "152",
+      "eventTime": "2026-12-21T22:24:05.358Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "741b220a-57cf-3903-adf4-2b81949a968b",
+        "activityType": {
+          "name": "CachePositionMapping"
+        },
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "InN0YWdpbmdfcGFwZXIi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IndhdGNobGlzdC10cmlnZ2VyLXYxIg\u003d\u003d"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "IlNQWSAgIDI2MTIyNFAwMDcyNzAwMCI\u003d"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "InQtc3RhZ2luZ19wYXBlci9zLXdhdGNobGlzdC10cmlnZ2VyLXYxL3Bvcy9TUFkgICAyNjEyMjRQMDA3MjcwMDAvcmVwbGljYS0yMDI2LTEyLTIxLVNQWS1QIg\u003d\u003d"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "10s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "150",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "100s"
+        }
+      }
+    },
+    {
+      "eventId": "153",
+      "eventTime": "2026-12-21T22:24:05.358Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "152",
+        "identity": "3905966@Rido-GamePC",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "154",
+      "eventTime": "2026-12-21T22:24:05.360Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {},
+        "scheduledEventId": "152",
+        "startedEventId": "153",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "155",
+      "eventTime": "2026-12-21T22:24:05.360Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "156",
+      "eventTime": "2026-12-21T22:24:05.360Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "155",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "157",
+      "eventTime": "2026-12-21T22:24:05.365Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_FAILED",
+      "workflowTaskFailedEventAttributes": {
+        "scheduledEventId": "155",
+        "startedEventId": "156",
+        "cause": "WORKFLOW_TASK_FAILED_CAUSE_UNHANDLED_COMMAND",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "158",
+      "eventTime": "2026-12-21T22:24:05.365Z",
+      "eventType": "EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_COMPLETED",
+      "childWorkflowExecutionCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "InJlcGxpY2EtMjAyNi0xMi0yMS1TUFktUCI\u003d"
+            }
+          ]
+        },
+        "namespace": "default",
+        "workflowExecution": {
+          "workflowId": "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261224P00727000/replica-2026-12-21-SPY-P",
+          "runId": "eea3cd6d-5e11-4eaa-8026-14f4e2cad3a5"
+        },
+        "workflowType": {
+          "name": "PositionWorkflow"
+        },
+        "initiatedEventId": "141",
+        "startedEventId": "143"
+      }
+    },
+    {
+      "eventId": "159",
+      "eventTime": "2026-12-21T22:24:05.365Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "orchestrator-core"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 2
+      }
+    },
+    {
+      "eventId": "160",
+      "eventTime": "2026-12-21T22:24:05.365Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "159",
+        "identity": "3905966@Rido-GamePC"
+      }
+    },
+    {
+      "eventId": "161",
+      "eventTime": "2026-12-21T22:24:05.387Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "159",
+        "identity": "3905966@Rido-GamePC",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "162",
+      "eventTime": "2026-12-21T22:24:05.387Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+      "workflowExecutionCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg\u003d\u003d"
+              },
+              "data": "InJlcGxpY2EtMjAyNi0xMi0yMS1TUFktUDpmaXJlZCI\u003d"
+            }
+          ]
+        },
+        "workflowTaskCompletedEventId": "160"
+      }
+    }
+  ]
+}
