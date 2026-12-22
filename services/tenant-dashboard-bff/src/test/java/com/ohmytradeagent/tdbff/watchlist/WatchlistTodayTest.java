@@ -12,12 +12,16 @@ import static org.mockito.Mockito.when;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.EquityBar;
 import com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea;
+import com.ohmytradeagent.tdbff.watchlist.WatchlistLegOutcomes.Day;
+import com.ohmytradeagent.tdbff.watchlist.WatchlistLegOutcomes.LegOutcome;
+import com.ohmytradeagent.tdbff.watchlist.WatchlistToday.IdeaView;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class WatchlistTodayTest {
@@ -72,7 +76,7 @@ class WatchlistTodayTest {
     when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL, NVDA_PUT));
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
 
-    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today("acme");
 
     assertThat(today.ideas()).hasSize(2);
     WatchlistToday.IdeaView call = today.ideas().get(0);
@@ -93,7 +97,7 @@ class WatchlistTodayTest {
     when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(null);
 
-    WatchlistToday.IdeaView v = service(reader, md, MIDDAY).today().ideas().get(0);
+    WatchlistToday.IdeaView v = service(reader, md, MIDDAY).today("acme").ideas().get(0);
 
     assertThat(v.status()).isEqualTo("unknown");
     assertThat(v.crossedAt()).isNull();
@@ -106,7 +110,7 @@ class WatchlistTodayTest {
     when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
 
     WatchlistToday.IdeaView v =
-        service(reader, md, Instant.parse("2026-10-15T12:20:00Z")).today().ideas().get(0);
+        service(reader, md, Instant.parse("2026-10-15T12:20:00Z")).today("acme").ideas().get(0);
 
     assertThat(v.status()).isEqualTo("waiting");
     verify(md, never()).equityBars1m(any(), any(), any());
@@ -119,7 +123,7 @@ class WatchlistTodayTest {
     when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
 
-    service(reader, md, Instant.parse("2026-10-15T22:00:00Z")).today();
+    service(reader, md, Instant.parse("2026-10-15T22:00:00Z")).today("acme");
 
     verify(md)
         .equityBars1m(
@@ -131,7 +135,8 @@ class WatchlistTodayTest {
     WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
     when(reader.ideasFor(DAY)).thenReturn(null);
 
-    WatchlistToday.Today today = service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today();
+    WatchlistToday.Today today =
+        service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today("acme");
 
     assertThat(today.etDate()).isEqualTo(DAY);
     assertThat(today.ideas()).isNull();
@@ -146,7 +151,8 @@ class WatchlistTodayTest {
     when(reader.ideasFor(DAY)).thenReturn(null);
     when(reader.latestBefore(DAY)).thenReturn(earlier);
 
-    WatchlistToday.Today today = service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today();
+    WatchlistToday.Today today =
+        service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today("acme");
 
     assertThat(today.ideas()).isNull();
     assertThat(today.previous()).isEqualTo(earlier);
@@ -165,7 +171,7 @@ class WatchlistTodayTest {
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
     when(md.equityBars1m(eq("SPY"), any(), any())).thenReturn(null);
 
-    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today("acme");
 
     assertThat(today.ideas()).hasSize(1);
     WatchlistToday.Replica replica = today.replica();
@@ -186,7 +192,7 @@ class WatchlistTodayTest {
         .thenReturn(new WatchlistDailyReader.DatedIdeas(DAY, List.of(NVDA_CALL)));
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
 
-    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today("acme");
 
     assertThat(today.ideas()).isNull();
     assertThat(today.replica().views().get(0).status()).isEqualTo("crossed");
@@ -202,7 +208,7 @@ class WatchlistTodayTest {
     when(reader.replicaOnOrBefore(DAY)).thenReturn(earlier);
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
 
-    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today("acme");
 
     assertThat(today.replica().etDate()).isEqualTo(DAY.minusDays(1));
     assertThat(today.replica().ideas()).containsExactly(SPY_PUT);
@@ -215,7 +221,7 @@ class WatchlistTodayTest {
     WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
     when(reader.ideasFor(DAY)).thenReturn(null);
 
-    assertThat(service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today().replica())
+    assertThat(service(reader, mock(MarketDataQuoteClient.class), MIDDAY).today("acme").replica())
         .isNull();
   }
 
@@ -228,7 +234,7 @@ class WatchlistTodayTest {
         .thenThrow(new IllegalStateException("relation does not exist"));
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
 
-    WatchlistToday.Today today = service(reader, md, MIDDAY).today();
+    WatchlistToday.Today today = service(reader, md, MIDDAY).today("acme");
 
     assertThat(today.ideas()).hasSize(1);
     assertThat(today.ideas().get(0).status()).isEqualTo("crossed");
@@ -243,14 +249,115 @@ class WatchlistTodayTest {
     when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
     WatchlistToday svc = service(reader, md, MIDDAY);
 
-    svc.today();
-    svc.today();
+    svc.today("acme");
+    svc.today("acme");
 
     verify(md, times(1)).equityBars1m(eq("NVDA"), any(), any());
   }
 
+  // ---------- engine outcomes ----------
+
+  private static LegOutcome outcome(String state) {
+    return new LegOutcome(
+        state,
+        Instant.parse("2026-10-15T14:43:00Z"),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        List.of(),
+        null);
+  }
+
+  /** The replica's NVDA call: same stock and side as the posted one, its own level and strike. */
+  private static final Idea NVDA_CALL_REPLICA =
+      new Idea("NVDA", "C", new BigDecimal("183"), "ABOVE", new BigDecimal("180.50"));
+
+  @Test
+  void today_outcomesGoOnTheListTheEngineArmed_only() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    WatchlistLegOutcomes outcomes = mock(WatchlistLegOutcomes.class);
+    when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
+    when(reader.replicaOnOrBefore(DAY))
+        .thenReturn(new WatchlistDailyReader.DatedIdeas(DAY, List.of(NVDA_CALL_REPLICA, SPY_PUT)));
+    when(md.equityBars1m(any(), any(), any())).thenReturn(SESSION);
+    when(outcomes.read("acme", DAY))
+        .thenReturn(
+            new Day(
+                "replicated", Map.of("NVDA/C", outcome("closed"), "SPY/P", outcome("rejected"))));
+
+    WatchlistToday.Today today = service(reader, md, outcomes, MIDDAY).today("acme");
+
+    assertThat(today.engineList()).isEqualTo("replicated");
+    assertThat(today.replica().views())
+        .extracting(v -> v.outcome().state())
+        .containsExactly("closed", "rejected");
+    // The posted NVDA call is a different contract the engine never armed today.
+    assertThat(today.ideas()).singleElement().extracting(IdeaView::outcome).isNull();
+    verify(outcomes).read("acme", DAY);
+  }
+
+  @Test
+  void today_postedListArmed_carriesTheOutcomes_andTheReplicaNone() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    WatchlistLegOutcomes outcomes = mock(WatchlistLegOutcomes.class);
+    when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL, NVDA_PUT));
+    when(reader.replicaOnOrBefore(DAY))
+        .thenReturn(new WatchlistDailyReader.DatedIdeas(DAY, List.of(NVDA_CALL_REPLICA)));
+    when(md.equityBars1m(any(), any(), any())).thenReturn(SESSION);
+    when(outcomes.read("acme", DAY))
+        .thenReturn(new Day("posted", Map.of("NVDA/C", outcome("open"))));
+
+    WatchlistToday.Today today = service(reader, md, outcomes, MIDDAY).today("acme");
+
+    assertThat(today.engineList()).isEqualTo("posted");
+    assertThat(today.ideas().get(0).outcome().state()).isEqualTo("open");
+    // Matched on ticker AND side: the put has no outcome of its own.
+    assertThat(today.ideas().get(1).outcome()).isNull();
+    assertThat(today.replica().views()).singleElement().extracting(IdeaView::outcome).isNull();
+  }
+
+  @Test
+  void today_outcomesUnreadable_isUnknown_andTheListsStayIntact() {
+    WatchlistDailyReader reader = mock(WatchlistDailyReader.class);
+    MarketDataQuoteClient md = mock(MarketDataQuoteClient.class);
+    WatchlistLegOutcomes outcomes = mock(WatchlistLegOutcomes.class);
+    when(reader.ideasFor(DAY)).thenReturn(List.of(NVDA_CALL));
+    when(md.equityBars1m(eq("NVDA"), any(), any())).thenReturn(SESSION);
+    when(outcomes.read(any(), any())).thenThrow(new IllegalStateException("connection refused"));
+
+    WatchlistToday.Today today = service(reader, md, outcomes, MIDDAY).today("acme");
+
+    assertThat(today.engineList()).isEqualTo("unknown");
+    assertThat(today.ideas())
+        .singleElement()
+        .satisfies(
+            v -> {
+              assertThat(v.status()).isEqualTo("crossed");
+              assertThat(v.outcome()).isNull();
+            });
+  }
+
   private static WatchlistToday service(
       WatchlistDailyReader reader, MarketDataQuoteClient md, Instant now) {
-    return new WatchlistToday(reader, md, Clock.fixed(now, ZoneOffset.UTC));
+    WatchlistLegOutcomes outcomes = mock(WatchlistLegOutcomes.class);
+    when(outcomes.read(any(), any())).thenReturn(new Day("none", Map.of()));
+    return service(reader, md, outcomes, now);
+  }
+
+  private static WatchlistToday service(
+      WatchlistDailyReader reader,
+      MarketDataQuoteClient md,
+      WatchlistLegOutcomes outcomes,
+      Instant now) {
+    return new WatchlistToday(reader, md, outcomes, Clock.fixed(now, ZoneOffset.UTC));
   }
 }

@@ -3,7 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 // Type-only import (erased at compile): lib/bff is server-only, only its shape crosses here.
 import type { WatchlistTodayResult } from "@/lib/bff";
-import { ideaLabel, type WatchlistIdea, type WatchlistPastIdea } from "@/lib/watchlist";
+import {
+  engineNote,
+  ideaLabel,
+  outcomeText,
+  outcomeTone,
+  type EngineList,
+  type LegOutcome,
+  type WatchlistIdea,
+  type WatchlistPastIdea,
+} from "@/lib/watchlist";
 import { IdeaStatusPill } from "./OptionChain";
 import { fmtCurrency } from "./Pnl";
 import { useBuyIdea } from "./WatchlistBuyBridge";
@@ -77,7 +86,10 @@ export function WatchlistBoard({
               strikes from our formula.
             </div>
             {result.replicated.today ? (
-              <LiveRows ideas={result.replicated.ideas} buyIdea={buyIdea} />
+              <>
+                <EngineNote engine={result.engineList} list="replicated" />
+                <LiveRows ideas={result.replicated.ideas} buyIdea={buyIdea} />
+              </>
             ) : (
               <PastRows ideas={result.replicated.ideas} />
             )}
@@ -93,6 +105,7 @@ export function WatchlistBoard({
       ) : (
         <>
           <TodayHeading etDate={result.etDate} />
+          <EngineNote engine={result.engineList} list="posted" />
           <LiveRows ideas={result.ideas} buyIdea={buyIdea} />
         </>
       )}
@@ -146,7 +159,45 @@ function PreviousHeading({ what, today, shown }: { what: string; today: string; 
   );
 }
 
-/** Today's ideas: last price, crossing status and, when there is a panel to buy through, Buy. */
+/** Why a live list's rows carry no engine outcome, when the reason is the engine, not the idea. */
+function EngineNote({
+  engine,
+  list,
+}: {
+  engine: EngineList | null;
+  list: "posted" | "replicated";
+}) {
+  const note = engineNote(engine, list);
+  if (!note) return null;
+  return (
+    <div
+      className={`px-1 pb-1 text-xs ${engine === "unknown" ? "text-amber-300/90" : "text-slate-500"}`}
+    >
+      {note}
+    </div>
+  );
+}
+
+const OUTCOME_TONE: Record<ReturnType<typeof outcomeTone>, string> = {
+  gain: "text-emerald-400",
+  loss: "text-rose-400",
+  live: "text-sky-300",
+  muted: "text-slate-500",
+};
+
+/** What the engine did with the idea: bought (open or closed, with the result) or why not. */
+function OutcomeLine({ outcome }: { outcome: LegOutcome }) {
+  return (
+    <span className={`text-xs tabular-nums ${OUTCOME_TONE[outcomeTone(outcome)]}`}>
+      {outcomeText(outcome)}
+    </span>
+  );
+}
+
+/**
+ * Today's ideas: last price, crossing status, what the engine did and, when there is a panel to buy
+ * through, Buy.
+ */
 function LiveRows({
   ideas,
   buyIdea,
@@ -165,10 +216,13 @@ function LiveRows({
             <span className="font-semibold text-slate-100">{idea.ticker}</span>
             <span className="text-xs tabular-nums text-slate-400">{fmtCurrency(idea.last)}</span>
           </span>
-          {/* Label and pill share a cell so the pill drops under the label on a phone. */}
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="tabular-nums text-slate-300">{ideaLabel(idea)}</span>
-            <IdeaStatusPill idea={idea} />
+          <span className="flex flex-col gap-0.5">
+            {/* Label and pill share a line so the pill drops under the label on a phone. */}
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="tabular-nums text-slate-300">{ideaLabel(idea)}</span>
+              <IdeaStatusPill idea={idea} />
+            </span>
+            {idea.outcome && <OutcomeLine outcome={idea.outcome} />}
           </span>
           {buyIdea && (
             <button

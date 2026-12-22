@@ -12,7 +12,12 @@ import type {
 } from "@/lib/types";
 import { auth } from "@/auth";
 import { occFromParts } from "@/lib/occ";
-import type { WatchlistIdea, WatchlistPastIdea, WatchlistReplica } from "@/lib/watchlist";
+import type {
+  EngineList,
+  WatchlistIdea,
+  WatchlistPastIdea,
+  WatchlistReplica,
+} from "@/lib/watchlist";
 import type { DarkpoolPrintsPage, DarkpoolSummary } from "@/lib/darkpool";
 
 // Server-ONLY client for the off-ingress tenant-dashboard BFF. Never import this from a client
@@ -612,6 +617,9 @@ export type WatchlistTodayResult =
       // The replicated list (today's, else the most recent earlier one); null when there is none or
       // the BFF could not read it. Also kept out of `ideas`.
       replicated: WatchlistReplica | null;
+      // The list this account's engine armed today, whose live ideas carry `outcome`; null from a
+      // BFF that predates it.
+      engineList: EngineList | null;
     }
   | ChainReadFailure;
 
@@ -627,6 +635,7 @@ export async function getWatchlistToday(): Promise<WatchlistTodayResult> {
     replicated_et_date?: string;
     // Live status (WatchlistIdea) when it is today's list, static rows otherwise.
     replicated_ideas?: WatchlistIdea[];
+    engine_list?: EngineList | null;
   };
   return {
     ok: true,
@@ -643,6 +652,7 @@ export async function getWatchlistToday(): Promise<WatchlistTodayResult> {
           ? { etDate: b.replicated_et_date, today: true, ideas: b.replicated_ideas }
           : { etDate: b.replicated_et_date, today: false, ideas: b.replicated_ideas }
         : null,
+    engineList: b.engine_list ?? null,
   };
 }
 
