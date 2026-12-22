@@ -1,6 +1,7 @@
 package com.ohmytradeagent.tdbff.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -246,7 +247,7 @@ class ManualEntryControllerWebMvcTest {
 
   @Test
   void watchlist_returnsEachIdeaWithItsCrossing() throws Exception {
-    when(watchlistToday.today())
+    when(watchlistToday.today("acme"))
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
                 java.time.LocalDate.of(2026, 10, 15),
@@ -257,14 +258,18 @@ class ManualEntryControllerWebMvcTest {
                         "crossed",
                         java.time.Instant.parse("2026-10-15T14:42:00Z"),
                         new BigDecimal("182.40"),
-                        new BigDecimal("0.77"))),
+                        new BigDecimal("0.77"),
+                        null)),
                 null,
-                null));
+                null,
+                "none"));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.et_date").value("2026-10-15"))
         .andExpect(jsonPath("$.posted").value(true))
+        .andExpect(jsonPath("$.engine_list").value("none"))
+        .andExpect(jsonPath("$.ideas[0].outcome").value(nullValue()))
         .andExpect(jsonPath("$.ideas[0].ticker").value("NVDA"))
         .andExpect(jsonPath("$.ideas[0].right").value("C"))
         .andExpect(jsonPath("$.ideas[0].strike").value(185))
@@ -280,10 +285,10 @@ class ManualEntryControllerWebMvcTest {
 
   @Test
   void watchlist_nothingPostedToday_isPostedFalse() throws Exception {
-    when(watchlistToday.today())
+    when(watchlistToday.today("acme"))
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
-                java.time.LocalDate.of(2026, 10, 15), null, null, null));
+                java.time.LocalDate.of(2026, 10, 15), null, null, null, "none"));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -296,7 +301,7 @@ class ManualEntryControllerWebMvcTest {
   // entry picker reads as today's.
   @Test
   void watchlist_nothingPostedToday_returnsThePreviousListWithItsDate() throws Exception {
-    when(watchlistToday.today())
+    when(watchlistToday.today("acme"))
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
                 java.time.LocalDate.of(2026, 10, 17),
@@ -310,7 +315,8 @@ class ManualEntryControllerWebMvcTest {
                             new BigDecimal("185"),
                             "ABOVE",
                             new BigDecimal("181.00")))),
-                null));
+                null,
+                "none"));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -329,7 +335,7 @@ class ManualEntryControllerWebMvcTest {
     var spyPut =
         new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
             "SPY", "P", new BigDecimal("580"), "BELOW", new BigDecimal("582.00"));
-    when(watchlistToday.today())
+    when(watchlistToday.today("acme"))
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
                 java.time.LocalDate.of(2026, 10, 15),
@@ -344,7 +350,9 @@ class ManualEntryControllerWebMvcTest {
                             "waiting",
                             null,
                             new BigDecimal("583.10"),
-                            new BigDecimal("0.19"))))));
+                            new BigDecimal("0.19"),
+                            null))),
+                "replicated"));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -363,7 +371,7 @@ class ManualEntryControllerWebMvcTest {
   // An earlier replicated list: dated, static rows like `previous_ideas`.
   @Test
   void watchlist_replicaOnlyForAnEarlierDate_isStaticRows() throws Exception {
-    when(watchlistToday.today())
+    when(watchlistToday.today("acme"))
         .thenReturn(
             new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
                 java.time.LocalDate.of(2026, 10, 17),
@@ -374,7 +382,8 @@ class ManualEntryControllerWebMvcTest {
                     List.of(
                         new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
                             "QQQ", "C", new BigDecimal("500"), "ABOVE", new BigDecimal("498.50"))),
-                    null)));
+                    null),
+                "none"));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isOk())
@@ -386,9 +395,101 @@ class ManualEntryControllerWebMvcTest {
         .andExpect(jsonPath("$.replicated_ideas[0].status").doesNotExist());
   }
 
+  // The engine's outcome per idea: codes and numbers, every key present (null when n/a), so the
+  // dashboard's LegOutcome type reads one shape. 2026-12-21: AAPL stopped out, MSFT vetoed.
+  @Test
+  void watchlist_outcomes_areCodesAndNumbers_onTheListTheEngineArmed() throws Exception {
+    var aapl =
+        new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
+            "AAPL", "C", new BigDecimal("345"), "ABOVE", new BigDecimal("341"));
+    var msft =
+        new com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader.Idea(
+            "MSFT", "C", new BigDecimal("470"), "ABOVE", new BigDecimal("465"));
+    var stopped =
+        new com.ohmytradeagent.tdbff.watchlist.WatchlistLegOutcomes.LegOutcome(
+            "closed",
+            java.time.Instant.parse("2026-12-21T14:42:33Z"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "AAPL  261224C00345000",
+            37L,
+            new BigDecimal("1.6"),
+            new BigDecimal("1.59"),
+            List.of(
+                new com.ohmytradeagent.tdbff.watchlist.WatchlistLegOutcomes.Exit(
+                    "stop_loss",
+                    37L,
+                    new BigDecimal("1.10"),
+                    java.time.Instant.parse("2026-12-21T14:53:03Z"))),
+            new BigDecimal("-30.82"));
+    var vetoed =
+        new com.ohmytradeagent.tdbff.watchlist.WatchlistLegOutcomes.LegOutcome(
+            "rejected",
+            java.time.Instant.parse("2026-12-21T15:19:48Z"),
+            "entry_veto",
+            "spread_too_wide",
+            null,
+            new BigDecimal("3.05"),
+            new BigDecimal("3.5"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(),
+            null);
+    when(watchlistToday.today("acme"))
+        .thenReturn(
+            new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Today(
+                java.time.LocalDate.of(2026, 12, 21),
+                List.of(),
+                null,
+                new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.Replica(
+                    java.time.LocalDate.of(2026, 12, 21),
+                    List.of(aapl, msft),
+                    List.of(
+                        new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.IdeaView(
+                            aapl, "crossed", null, null, null, stopped),
+                        new com.ohmytradeagent.tdbff.watchlist.WatchlistToday.IdeaView(
+                            msft, "crossed", null, null, null, vetoed))),
+                "replicated"));
+
+    mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.engine_list").value("replicated"))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.state").value("closed"))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.at").value("2026-12-21T14:42:33Z"))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.reason").value(nullValue()))
+        .andExpect(
+            jsonPath("$.replicated_ideas[0].outcome.option_symbol").value("AAPL  261224C00345000"))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.qty").value(37))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.limit_price").value(1.6))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.entry_price").value(1.59))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.exits[0].rule").value("stop_loss"))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.exits[0].qty").value(37))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.exits[0].price").value(1.10))
+        .andExpect(
+            jsonPath("$.replicated_ideas[0].outcome.exits[0].at").value("2026-12-21T14:53:03Z"))
+        .andExpect(jsonPath("$.replicated_ideas[0].outcome.result_pct").value(-30.82))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.state").value("rejected"))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.reason").value("entry_veto"))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.detail").value("spread_too_wide"))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.reason_code").value(nullValue()))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.bid").value(3.05))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.ask").value(3.5))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.tick").value(nullValue()))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.qty").value(nullValue()))
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.exits").isEmpty())
+        .andExpect(jsonPath("$.replicated_ideas[1].outcome.result_pct").value(nullValue()));
+  }
+
   @Test
   void watchlist_unreadable_is503_notAnEmptyList() throws Exception {
-    when(watchlistToday.today()).thenThrow(new RuntimeException("db down"));
+    when(watchlistToday.today("acme")).thenThrow(new RuntimeException("db down"));
 
     mvc.perform(get("/api/entries/watchlist").header("X-Tenant-Id", "acme"))
         .andExpect(status().isServiceUnavailable())

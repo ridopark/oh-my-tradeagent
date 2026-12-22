@@ -15,6 +15,7 @@ import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.ChainExpirations
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.ChainRow;
 import com.ohmytradeagent.tdbff.proximity.MarketDataQuoteClient.OptionQuote;
 import com.ohmytradeagent.tdbff.watchlist.WatchlistDailyReader;
+import com.ohmytradeagent.tdbff.watchlist.WatchlistLegOutcomes;
 import com.ohmytradeagent.tdbff.watchlist.WatchlistToday;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
 import io.temporal.client.WorkflowClient;
@@ -317,21 +318,23 @@ public class ManualEntryController {
 
   /**
    * Today's shared watchlist for the /live chain picker: each idea with whether and when the stock
-   * crossed its level and where it is now. {@code posted:false} when no list was posted today; 503
-   * when the list itself cannot be read. Display-only — nothing here orders anything.
+   * crossed its level, where it is now and what this tenant's engine did with it ({@code outcome},
+   * on the list named by {@code engine_list}). {@code posted:false} when no list was posted today;
+   * 503 when the list itself cannot be read. Display-only — nothing here orders anything.
    */
   @GetMapping("/watchlist")
   public ResponseEntity<Map<String, Object>> watchlist(HttpServletRequest req) {
     if (!manualEntryWriteEnabled) {
       return disabled();
     }
-    if (!allowedForTenant(ctx.tenantId(req))) {
+    String tenant = ctx.tenantId(req); // the tenant is NEVER a client parameter
+    if (!allowedForTenant(tenant)) {
       return disabled();
     }
 
     WatchlistToday.Today today;
     try {
-      today = watchlistToday.today();
+      today = watchlistToday.today(tenant);
     } catch (RuntimeException e) {
       log.warn("watchlist read failed: {}", e.getMessage());
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -346,6 +349,7 @@ public class ManualEntryController {
     body.put("et_date", today.etDate().toString());
     body.put("posted", today.ideas() != null);
     body.put("ideas", ideas);
+    body.put("engine_list", today.engineList());
     // Display only, and deliberately NOT in `ideas`: the entry picker treats `ideas` as today's.
     if (today.previous() != null) {
       body.put("previous_et_date", today.previous().etDate().toString());
@@ -381,7 +385,37 @@ public class ManualEntryController {
     i.put("crossed_at", v.crossedAt() == null ? null : v.crossedAt().toString());
     i.put("last", v.last());
     i.put("distance_pct", v.distancePct());
+    i.put("outcome", v.outcome() == null ? null : outcomeJson(v.outcome()));
     return i;
+  }
+
+  /** Codes and numbers only; the dashboard words them. Every key is present, null when n/a. */
+  private static Map<String, Object> outcomeJson(WatchlistLegOutcomes.LegOutcome o) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("state", o.state());
+    m.put("at", o.at() == null ? null : o.at().toString());
+    m.put("reason", o.reason());
+    m.put("detail", o.detail());
+    m.put("reason_code", o.reasonCode());
+    m.put("bid", o.bid());
+    m.put("ask", o.ask());
+    m.put("tick", o.tick());
+    m.put("option_symbol", o.optionSymbol());
+    m.put("qty", o.qty());
+    m.put("limit_price", o.limitPrice());
+    m.put("entry_price", o.entryPrice());
+    List<Map<String, Object>> exits = new ArrayList<>();
+    for (WatchlistLegOutcomes.Exit e : o.exits()) {
+      Map<String, Object> x = new LinkedHashMap<>();
+      x.put("rule", e.rule());
+      x.put("qty", e.qty());
+      x.put("price", e.price());
+      x.put("at", e.at() == null ? null : e.at().toString());
+      exits.add(x);
+    }
+    m.put("exits", exits);
+    m.put("result_pct", o.resultPct());
+    return m;
   }
 
   /** Start the entry. 202 == the workflow is running; the gates run inside it. */
