@@ -565,7 +565,7 @@ class WatchlistLegOutcomesTest {
   // ---------- the read ----------
 
   @Test
-  void read_isScopedToTheTenantTheStrategyAndTheEtDay_newestFirst() {
+  void read_isScopedToTheTenantTheStrategyAndTheEtDay_oldestFirst() {
     AtomicReference<String> sql = new AtomicReference<>();
     AtomicReference<Object[]> binds = new AtomicReference<>();
     WatchlistLegOutcomes reader =
@@ -577,13 +577,13 @@ class WatchlistLegOutcomesTest {
                       binds.set(ctx.bindings());
                       return answering(
                           new Object[] {
+                            "2026-12-21T14:20:00Z", "WatchlistSessionStarted", WL + "session", "{}"
+                          },
+                          new Object[] {
                             "2026-12-21T14:54:01Z",
                             "TriggerFireRejected",
                             WL + "QQQ/P",
                             "{\"reason\":\"entry_filter\",\"detail\":\"option_volume_below_min\"}"
-                          },
-                          new Object[] {
-                            "2026-12-21T14:20:00Z", "WatchlistSessionStarted", WL + "session", "{}"
                           });
                     }),
                 SQLDialect.POSTGRES),
@@ -600,12 +600,32 @@ class WatchlistLegOutcomesTest {
         .contains("occurred_at >= cast(? as timestamp with time zone)")
         .contains("occurred_at < cast(? as timestamp with time zone)")
         .contains("kind in (")
-        .contains("order by occurred_at desc, id desc");
+        .contains("order by occurred_at asc, id asc");
     assertThat(binds.get()[0]).isEqualTo(TENANT);
     assertThat(binds.get()[1]).isEqualTo("watchlist-trigger-v1");
     // The ET day: midnight to midnight New York time.
     assertThat(binds.get()[2]).hasToString("2026-12-21 00:00:00-05:00");
     assertThat(binds.get()[3]).hasToString("2026-12-22 00:00:00-05:00");
+  }
+
+  // A read that reaches the cap is missing part of the day (a close, an entry), so an outcome
+  // derived from it could be wrong: it fails, and the page says the outcomes are unknown.
+  @Test
+  void read_atTheRowCap_throws_ratherThanDeriveFromPartOfTheDay() {
+    Object[][] rows = new Object[WatchlistLegOutcomes.MAX_ROWS][];
+    for (int i = 0; i < rows.length; i++) {
+      rows[i] =
+          new Object[] {
+            "2026-12-21T14:20:00Z", "TriggerFireRejected", WL + "QQQ/P", "{\"reason\":\"risk\"}"
+          };
+    }
+    WatchlistLegOutcomes capped =
+        new WatchlistLegOutcomes(
+            DSL.using(new MockConnection(ctx -> answering(rows)), SQLDialect.POSTGRES), JSON);
+
+    assertThatThrownBy(() -> capped.read(TENANT, DAY))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("cap");
   }
 
   @Test
@@ -623,7 +643,7 @@ class WatchlistLegOutcomesTest {
     assertThatThrownBy(() -> failing.read(TENANT, DAY)).isInstanceOf(RuntimeException.class);
   }
 
-  /** A mock result of (occurred_at, kind, workflow_id, subject) rows, given newest first. */
+  /** A mock result of (occurred_at, kind, workflow_id, subject) rows, given oldest first. */
   private static MockResult[] answering(Object[]... rows) {
     DSLContext create = DSL.using(SQLDialect.POSTGRES);
     Field<OffsetDateTime> at = DSL.field("occurred_at", OffsetDateTime.class);
