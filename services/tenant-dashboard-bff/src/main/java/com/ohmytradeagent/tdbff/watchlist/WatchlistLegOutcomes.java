@@ -17,8 +17,6 @@ import org.jooq.DSLContext;
 import org.jooq.Record4;
 import org.jooq.Result;
 import org.jooq.impl.DSL;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -42,17 +40,19 @@ import org.springframework.stereotype.Component;
  *       list a day, the posted one or the replicated one, so an outcome belongs to that list only.
  * </ul>
  *
- * <p>Read-only, one query per call. Throws on a database error so the caller can say the outcome is
- * unknown rather than show every idea as untouched.
+ * <p>Read-only, one query per call. Throws on a database error, or a day past {@link #MAX_ROWS}, so
+ * the caller can say the outcome is unknown rather than show every idea as untouched.
  */
 @Component
 public class WatchlistLegOutcomes {
 
-  private static final Logger log = LoggerFactory.getLogger(WatchlistLegOutcomes.class);
-
   static final String STRATEGY_ID = "watchlist-trigger-v1";
 
-  /** A day is a few dozen rows; the cap only bounds a runaway, keeping the newest rows. */
+  /**
+   * A day is a few dozen rows; the cap only bounds a runaway. A read that reaches it is missing
+   * part of the day (an entry, a close), so it fails and the page says unknown rather than derive
+   * outcomes from part of it.
+   */
   static final int MAX_ROWS = 5000;
 
   /** The entry signal id ManualEntryController gives /live's own buys ({@code manual:<key>}). */
@@ -89,7 +89,10 @@ public class WatchlistLegOutcomes {
           SESSION_STARTED,
           REPLICA_BUILT);
 
-  /** One exit order's fills, merged: the rule that sold, how many, the average price, when. */
+  /**
+   * One exit order's fills, merged: the rule that sold, how many, their average price and the time
+   * of the last fill.
+   */
   public record Exit(String rule, long qty, BigDecimal price, Instant at) {}
 
   /**
@@ -161,20 +164,20 @@ public class WatchlistLegOutcomes {
                     .and(DSL.field("occurred_at", OffsetDateTime.class).ge(from))
                     .and(DSL.field("occurred_at", OffsetDateTime.class).lt(to))
                     .and(DSL.field("kind", String.class).in(KINDS)))
-            // Newest first, so a capped read keeps the latest (decisive) rows.
-            .orderBy(DSL.field("occurred_at").desc(), DSL.field("id").desc())
+            .orderBy(DSL.field("occurred_at").asc(), DSL.field("id").asc())
             .limit(MAX_ROWS)
             .fetch();
     if (fetched.size() >= MAX_ROWS) {
-      log.warn(
-          "watchlist outcome read hit its {}-row cap tenant={} et_date={}",
-          MAX_ROWS,
-          tenantId,
-          etDate);
+      throw new IllegalStateException(
+          "watchlist outcome read hit its "
+              + MAX_ROWS
+              + "-row cap tenant="
+              + tenantId
+              + " et_date="
+              + etDate);
     }
     List<Row> rows = new ArrayList<>(fetched.size());
-    for (int i = fetched.size() - 1; i >= 0; i--) {
-      Record4<OffsetDateTime, String, String, String> r = fetched.get(i);
+    for (Record4<OffsetDateTime, String, String, String> r : fetched) {
       rows.add(new Row(r.value1().toInstant(), r.value2(), r.value3(), parse(r.value4())));
     }
     return derive(tenantId, etDate, rows);
