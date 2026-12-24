@@ -1,5 +1,6 @@
 package com.ohmytradeagent.orchestrator.domain;
 
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -24,6 +25,9 @@ import java.util.List;
  *
  * <p>Both methods return {@code null} when {@code tradingDays} is empty or contains no qualifying
  * date.
+ *
+ * <p>{@link #nextWeekdayFallback} is a calendar-free fallback used by {@code AdoptionWorkflowImpl}
+ * when the trading-calendar activity cannot answer (failure or empty list).
  *
  * <p>Pure: no network, no {@code Instant.now()}, no Temporal activity access.
  */
@@ -99,5 +103,37 @@ public final class NextSessionExit {
       return null;
     }
     return ZonedDateTime.of(nextTradingDay, exitEt, ET).toInstant();
+  }
+
+  /**
+   * Calendar-free fallback sell instant used when the trading-calendar activity cannot answer.
+   *
+   * <p>Rule (treats weekdays as trading days, no holiday awareness):
+   *
+   * <ul>
+   *   <li>If today is a weekday <em>and</em> {@code nowEt} is strictly before {@link
+   *       #SAME_DAY_CUTOFF} (15:50 ET): return {@code exitEt} today. The returned instant may be in
+   *       the past (adoption at 10:00 with exit 09:45 → due now), matching the {@link #forAdoption}
+   *       semantics.
+   *   <li>Otherwise: return {@code exitEt} on the next weekday strictly after today.
+   * </ul>
+   *
+   * @param nowEt the current time in US/Eastern time (workflow-clock, deterministic)
+   * @param exitEt the wall-clock sell time in US/Eastern time
+   * @return the sell instant — never {@code null}
+   */
+  public static Instant nextWeekdayFallback(ZonedDateTime nowEt, LocalTime exitEt) {
+    LocalDate today = nowEt.toLocalDate();
+    LocalTime now = nowEt.toLocalTime();
+    DayOfWeek dow = today.getDayOfWeek();
+    if (dow != DayOfWeek.SATURDAY && dow != DayOfWeek.SUNDAY && now.isBefore(SAME_DAY_CUTOFF)) {
+      return ZonedDateTime.of(today, exitEt, ET).toInstant();
+    }
+    LocalDate fallback = today;
+    do {
+      fallback = fallback.plusDays(1);
+    } while (fallback.getDayOfWeek() == DayOfWeek.SATURDAY
+        || fallback.getDayOfWeek() == DayOfWeek.SUNDAY);
+    return ZonedDateTime.of(fallback, exitEt, ET).toInstant();
   }
 }

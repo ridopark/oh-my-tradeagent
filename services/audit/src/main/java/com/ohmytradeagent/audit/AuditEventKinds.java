@@ -374,6 +374,15 @@ public final class AuditEventKinds {
           "NextSessionFlattenRequested",
           "NextSessionFlattened",
           "NextSessionMalformedInstant",
+          // PLAN-2026-12-23 Phase 2: AdoptionWorkflowImpl emits NextSessionExitCalendarFailed when
+          // the MarketCalendarActivity.tradingDays call fails (ActivityFailure) or returns no
+          // qualifying date — the fallback weekday instant is used instead.
+          // NextSessionExitMalformedEt
+          // is emitted when next_session_exit_et on the StrategyConfig cannot be parsed as HH:MM;
+          // the adopted lot receives no scheduled_exit_at in that case. Both are observability-only
+          // neutral events — in ALL_KINDS only, not in any *_KINDS lifecycle group.
+          "NextSessionExitCalendarFailed",
+          "NextSessionExitMalformedEt",
           // KillSwitchWorkflowImpl
           "KillSwitchTripped",
           "KillSwitchResetApproved",

@@ -22,6 +22,7 @@ import com.ohmytradeagent.orchestrator.activities.MarketCalendarActivities;
 import com.ohmytradeagent.orchestrator.activities.SubscribePremiumActivity;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
+import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import java.math.BigDecimal;
@@ -328,6 +329,314 @@ class PositionWorkflowNextSessionExitTest {
         .isEmpty();
   }
 
+  // ------------------------------------------------------------------ Finding 5: pinned
+  // Friday→Monday
+
+  /**
+   * PLAN-2026-12-23 Fix Round 1 Finding 5: virtual clock pinned to Friday 2027-01-08 15:56 ET;
+   * timer fires 2 real seconds after start. Time-skipping is DISABLED so the "just before" check is
+   * unambiguous — without disabling it, auto-skip fires the timer the moment the workflow blocks,
+   * defeating the "nothing sold before" assertion.
+   *
+   * <p>The 65h49m Friday→Monday gap is not tested in wall-clock terms (that would take 65 hours);
+   * instead the pinned clock at Friday 15:56 ET proves the EOD/expiry timers do NOT arm — only the
+   * next-session timer fires. The 2-second real-time duration exercises the same guard path as the
+   * real 65h49m interval would, without blocking CI.
+   */
+  @Test
+  void nextSessionTimer_fridayToMonday_noSellBeforeMonday() throws Exception {
+    // Pinned to Friday 2027-01-08 15:56 ET. The exit is set 2 seconds after the pinned start.
+    // EOD is disabled so no competing timer arms while the next-session timer rests.
+    Instant pinnedFriday = Instant.parse("2027-01-08T20:56:00Z");
+    Instant exitAt = pinnedFriday.plusSeconds(2);
+
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    // Time-skipping disabled: env.sleep(d) blocks the test thread for d real seconds but lets
+    // the workflow timer fire only when the virtual clock actually reaches the trigger instant.
+    TestWorkflowEnvironment pinnedEnv =
+        TestWorkflowEnvironment.newInstance(
+            TestEnvironmentOptions.newBuilder()
+                .setInitialTime(pinnedFriday)
+                .setUseTimeskipping(false)
+                .build());
+    Worker coreWorker = pinnedEnv.newWorker(CORE_QUEUE);
+    coreWorker.registerWorkflowImplementationTypes(PositionWorkflowImpl.class);
+    coreWorker.registerActivitiesImplementations(audit, calendar);
+    Worker brokerWorker =
+        pinnedEnv.newWorker(CopytradeSignalWorkflowImpl.EXEC_TASK_QUEUE_ALPACA_PAPER);
+    brokerWorker.registerActivitiesImplementations(exec);
+    Worker mdWorker = pinnedEnv.newWorker(PositionWorkflowImpl.MARKET_DATA_TASK_QUEUE);
+    mdWorker.registerActivitiesImplementations(marketData, optionQuote);
+    pinnedEnv.start();
+
+    try {
+      PositionWorkflowInput in = futureInput(5L);
+      in.setScheduledExitAt(exitAt.toString());
+      in.setEodForceFlatten(Boolean.FALSE); // prove EOD timer does not arm at Friday 15:56 ET
+      in.setExitFloorAbs(new BigDecimal("0.05"));
+
+      PositionWorkflow stub =
+          pinnedEnv
+              .getWorkflowClient()
+              .newWorkflowStub(
+                  PositionWorkflow.class,
+                  WorkflowOptions.newBuilder()
+                      .setTaskQueue(CORE_QUEUE)
+                      .setWorkflowId("wf-friday-to-monday")
+                      .build());
+      WorkflowStub.fromTyped(stub).start(in);
+      stub.onFill(fill("brk-entry", 5L, new BigDecimal("2.30")));
+
+      // Sleep 1 real second — timer fires at 2s, so it should NOT have fired yet.
+      pinnedEnv.sleep(Duration.ofSeconds(1));
+      Mockito.verify(exec, Mockito.never())
+          .placeOrder(Mockito.argThat(o -> OrderIntent.Side.SELL.equals(o.getSide())));
+
+      // Sleep 2 more seconds (3s total, past the 2-second exit mark) — timer fires.
+      pinnedEnv.sleep(Duration.ofSeconds(2));
+
+      long deadline = System.currentTimeMillis() + WAIT_DEADLINE_MS;
+      while (System.currentTimeMillis() < deadline) {
+        try {
+          ArgumentCaptor<OrderIntent> c = ArgumentCaptor.forClass(OrderIntent.class);
+          Mockito.verify(exec, Mockito.atLeastOnce()).placeOrder(c.capture());
+          if (c.getAllValues().stream().anyMatch(o -> OrderIntent.Side.SELL.equals(o.getSide()))) {
+            break;
+          }
+        } catch (AssertionError ignored) {
+          Thread.sleep(POLL_INTERVAL_MS);
+        }
+        Thread.sleep(POLL_INTERVAL_MS);
+      }
+
+      ArgumentCaptor<OrderIntent> captor = ArgumentCaptor.forClass(OrderIntent.class);
+      Mockito.verify(exec, Mockito.atLeastOnce()).placeOrder(captor.capture());
+      List<OrderIntent> sells =
+          captor.getAllValues().stream()
+              .filter(o -> OrderIntent.Side.SELL.equals(o.getSide()))
+              .toList();
+      assertThat(sells).as("SELL placed after exit timer fires").isNotEmpty();
+      assertThat(sells.get(0).getQty()).as("full lot (5) sold").isEqualTo(5L);
+    } finally {
+      pinnedEnv.close();
+    }
+  }
+
+  // ------------------------------------------------------------------ Finding 6a:
+  // limit-then-market
+
+  /**
+   * PLAN-2026-12-23 Fix Round 1 Finding 6a: with {@code exit_market_fallback_secs=30}, when only 2
+   * of 5 fill on the initial limit order and the 30-second market-fallback timeout fires, the
+   * workflow cancels the resting limit and places a market SELL for the remaining 3.
+   *
+   * <p>Timeline (virtual): timer fires → limit for 5 placed → partial fill (2) → 30s timeout →
+   * cancel → market order for 3 → fill → PositionClosed.
+   */
+  @Test
+  void nextSessionTimer_limitPartialFill_thenMarketForResidue() throws Exception {
+    when(exec.cancelOrder(any())).thenReturn(cancelledResult());
+    when(exec.getOrderStatus(any())).thenReturn(cancelledResult());
+    when(calendar.isMarketOpen()).thenReturn(true);
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    Instant sellAt = Instant.now().plusMillis(100);
+    PositionWorkflowInput in = futureInput(5L);
+    in.setScheduledExitAt(sellAt.toString());
+    in.setExitFloorAbs(new BigDecimal("0.05"));
+    in.setExitMarketFallbackSecs(30L); // 30 virtual seconds
+
+    PositionWorkflow stub = newStub("wf-limit-then-market");
+    WorkflowStub.fromTyped(stub).start(in);
+    stub.onFill(fill("brk-entry", 5L, new BigDecimal("2.30")));
+
+    // Advance past the next-session timer (100ms) + partial fill window (< 30s).
+    env.sleep(Duration.ofSeconds(2));
+    waitForPlaceOrderCount(1); // limit order placed
+
+    // Send partial fill: 2 of 5 — booked immediately via onFill before the market fallback.
+    stub.onFill(fill("brk-limit-partial", 2L, new BigDecimal("2.50")));
+
+    // Advance past the 30-second market-fallback timer — cancel then market order.
+    env.sleep(Duration.ofSeconds(31));
+    waitForPlaceOrderCount(2); // market order placed for the residual 3
+
+    // Confirm the market fill.
+    stub.onFill(fill("brk-market", 3L, new BigDecimal("2.48")));
+
+    WorkflowStub.fromTyped(stub).getResult(String.class);
+
+    ArgumentCaptor<OrderIntent> captor = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(captor.capture());
+    List<OrderIntent> sells =
+        captor.getAllValues().stream()
+            .filter(o -> OrderIntent.Side.SELL.equals(o.getSide()))
+            .toList();
+    assertThat(sells).as("two SELL orders placed (limit + market)").hasSizeGreaterThanOrEqualTo(2);
+
+    // Last sell is the market order for the residual.
+    OrderIntent marketOrder = sells.get(sells.size() - 1);
+    assertThat(marketOrder.getLimitPrice()).as("market order has null limitPrice").isNull();
+    assertThat(marketOrder.getQty()).as("market order sells remaining 3").isEqualTo(3L);
+
+    // Audit: FlattenMarketFallback emitted after the limit cancel.
+    captureKind("FlattenMarketFallback");
+    captureKind("NextSessionFlattened");
+    captureKind("PositionClosed");
+  }
+
+  // ------------------------------------------------------------------ Finding 6b: market closed
+
+  /**
+   * PLAN-2026-12-23 Fix Round 1 Finding 6b: when the next-session-exit timer fires and the market
+   * is closed (the limit-then-market path hits {@code !calendar.isMarketOpen()}), the lot is NOT
+   * lost. The workflow arms the retry timer ({@code durationUntilNextRthOpenEt}), retries the
+   * flatten once the market reopens, and the lot is sold exactly once.
+   *
+   * <p>Time-skipping is DISABLED so the test thread controls exactly how far virtual time advances.
+   * Without disabling it, the auto-skipper would fire all three retry attempts inside a single
+   * env.sleep call, reaching 7 placeOrder calls before assertions run.
+   *
+   * <p>Timeline (virtual and real, with time-skipping disabled): timer(1s) → limit placed → limit
+   * TTL(1s) → cancel → isMarketOpen()=false → retry timer(1s) fires → retry limit placed → fill
+   * sent → workflow completes. Total real time ≈ 3–5 s.
+   */
+  @Test
+  void nextSessionTimer_marketClosed_retriesAtNextOpen() throws Exception {
+    // Cancel returns CANCELLED with no fill (order never executed — market was closed).
+    when(exec.cancelOrder(any())).thenReturn(cancelledResult());
+    when(exec.getOrderStatus(any())).thenReturn(cancelledResult());
+    // First flatten: market is closed. Second flatten (retry at next open): market is open.
+    when(calendar.isMarketOpen()).thenReturn(false, true);
+    // Retry timer set to 1 second so the total test duration stays in single-digit seconds.
+    when(calendar.durationUntilNextRthOpenEt()).thenReturn(Duration.ofSeconds(1));
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    // Use a dedicated env with time-skipping disabled for this test.
+    TestWorkflowEnvironment tsEnv =
+        TestWorkflowEnvironment.newInstance(
+            TestEnvironmentOptions.newBuilder().setUseTimeskipping(false).build());
+    Worker coreWorker = tsEnv.newWorker(CORE_QUEUE);
+    coreWorker.registerWorkflowImplementationTypes(PositionWorkflowImpl.class);
+    coreWorker.registerActivitiesImplementations(audit, calendar);
+    Worker brokerWorker = tsEnv.newWorker(CopytradeSignalWorkflowImpl.EXEC_TASK_QUEUE_ALPACA_PAPER);
+    brokerWorker.registerActivitiesImplementations(exec);
+    Worker mdWorker = tsEnv.newWorker(PositionWorkflowImpl.MARKET_DATA_TASK_QUEUE);
+    mdWorker.registerActivitiesImplementations(marketData, optionQuote);
+    tsEnv.start();
+
+    try {
+      // Exit in 1 real second.
+      Instant sellAt = Instant.now().plusSeconds(1);
+      PositionWorkflowInput in = futureInput(5L);
+      in.setScheduledExitAt(sellAt.toString());
+      in.setExitFloorAbs(new BigDecimal("0.05"));
+      in.setExitMarketFallbackSecs(1L); // 1-second TTL for the limit order
+      in.setExitFillTtlSecs(1L); // 1-second TTL for the fill await (overrides 90s default)
+
+      PositionWorkflow stub =
+          tsEnv
+              .getWorkflowClient()
+              .newWorkflowStub(
+                  PositionWorkflow.class,
+                  WorkflowOptions.newBuilder()
+                      .setTaskQueue(CORE_QUEUE)
+                      .setWorkflowId("wf-market-closed-retry")
+                      .build());
+      WorkflowStub.fromTyped(stub).start(in);
+      stub.onFill(fill("brk-entry", 5L, new BigDecimal("2.30")));
+
+      // Advance past: timer(1s) + limit-TTL(1s) + retry-timer(1s). After ~3s the retry limit
+      // should be placed but its own TTL (1s) has NOT yet expired.
+      tsEnv.sleep(Duration.ofMillis(3500));
+
+      // The retry limit has been placed: 2 placeOrder calls so far (closed-market limit + retry).
+      long deadline = System.currentTimeMillis() + WAIT_DEADLINE_MS;
+      while (System.currentTimeMillis() < deadline) {
+        try {
+          ArgumentCaptor<OrderIntent> c = ArgumentCaptor.forClass(OrderIntent.class);
+          Mockito.verify(exec, Mockito.atLeastOnce()).placeOrder(c.capture());
+          if (c.getAllValues().stream()
+                  .filter(o -> OrderIntent.Side.SELL.equals(o.getSide()))
+                  .count()
+              >= 2) {
+            break;
+          }
+        } catch (AssertionError ignored) {
+          // ignore
+        }
+        Thread.sleep(POLL_INTERVAL_MS);
+      }
+
+      // Confirm the retry fill — lot drains completely, workflow completes.
+      stub.onFill(fill("brk-retry-fill", 5L, new BigDecimal("2.48")));
+      WorkflowStub.fromTyped(stub).getResult(String.class);
+
+      // The retry audit kind confirms the lot was held overnight and re-attempted.
+      captureKind("FlattenRetryScheduled");
+      captureKind("NextSessionFlattened");
+      captureKind("PositionClosed");
+
+      // Exactly 2 SELL orders placed: the market-closed limit and the successful retry limit.
+      ArgumentCaptor<OrderIntent> captor = ArgumentCaptor.forClass(OrderIntent.class);
+      Mockito.verify(exec, Mockito.atLeastOnce()).placeOrder(captor.capture());
+      long sellCount =
+          captor.getAllValues().stream()
+              .filter(o -> OrderIntent.Side.SELL.equals(o.getSide()))
+              .count();
+      assertThat(sellCount).as("exactly 2 SELL orders: market-closed + retry").isEqualTo(2L);
+    } finally {
+      tsEnv.close();
+    }
+  }
+
+  // ------------------------------------------------------------------ Finding 6c: partial entry
+  // fill
+
+  /**
+   * PLAN-2026-12-23 Fix Round 1 Finding 6c: when {@code scheduled_exit_at} is already in the past
+   * ("due now") and the entry fill is PARTIAL (3 of 10 filled), the flatten sells only the 3 that
+   * actually filled — never the full 10.
+   *
+   * <p>This guards against the risk that "due-now" takes remainingQty from {@code input.qty} (10)
+   * rather than from {@code firstFilledQty} (3).
+   */
+  @Test
+  void nextSessionTimer_dueNow_partialEntryFill_sellsOnlyFilled() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    // scheduled_exit_at in the past → "due now" → nextSessionFired immediately.
+    Instant sellAt = Instant.now().minusSeconds(60);
+    PositionWorkflowInput in = futureInput(10L); // input qty = 10
+    in.setScheduledExitAt(sellAt.toString());
+
+    PositionWorkflow stub = newStub("wf-due-now-partial-entry");
+    WorkflowStub.fromTyped(stub).start(in);
+
+    // Only 3 of 10 fill (partial entry). remainingQty = firstFilledQty = 3.
+    stub.onFill(fill("brk-entry", 3L, new BigDecimal("2.30")));
+
+    waitForPlaceOrderCount(1);
+
+    ArgumentCaptor<OrderIntent> captor = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(captor.capture());
+    List<OrderIntent> sells =
+        captor.getAllValues().stream()
+            .filter(o -> OrderIntent.Side.SELL.equals(o.getSide()))
+            .toList();
+    assertThat(sells).as("SELL placed for the partial fill").isNotEmpty();
+    assertThat(sells.get(0).getQty())
+        .as("sells only the 3 that filled, not the full input qty of 10")
+        .isEqualTo(3L);
+
+    stub.onFill(fill("brk-flatten", 3L, new BigDecimal("2.50")));
+    WorkflowStub.fromTyped(stub).getResult(String.class);
+
+    captureKind("NextSessionFlattenRequested");
+    captureKind("NextSessionFlattened");
+  }
+
   // ------------------------------------------------------------------ fixture helpers
 
   private PositionWorkflow newStub(String workflowId) {
@@ -431,5 +740,20 @@ class PositionWorkflowNextSessionExitTest {
   private static long asLong(Object o) {
     if (o instanceof Number n) return n.longValue();
     throw new AssertionError("expected Number, got " + o);
+  }
+
+  /**
+   * Returns an {@link OrderIntentResult} in state {@code CANCELLED} with no fill (filledQty null).
+   * Used to simulate a cancel-confirmed-but-unfilled order (e.g. the broker closed it without
+   * executing, as occurs when the market is closed).
+   */
+  private OrderIntentResult cancelledResult() {
+    OrderIntentResult r = new OrderIntentResult();
+    r.setSchemaVersion(1L);
+    r.setIntentKey("cancel-key");
+    r.setBrokerOrderId("brk-cancel");
+    r.setState(OrderIntentResult.State.CANCELLED);
+    r.setLastStateAt(OffsetDateTime.now());
+    return r;
   }
 }

@@ -198,4 +198,81 @@ class NextSessionExitTest {
 
     assertThat(result).isEqualTo(ZonedDateTime.of(wednesday, EXIT_09_45, ET).toInstant());
   }
+
+  // ---------------------------------------------------------------------------
+  // nextWeekdayFallback
+  // ---------------------------------------------------------------------------
+
+  /** Weekday before 15:50 ET → returns today at exitEt (may be in the past — due now). */
+  @Test
+  void nextWeekdayFallback_weekdayBefore1550_returnsToday() {
+    // Tuesday 2026-01-06 at 10:00 ET — before the 15:50 cutoff.
+    LocalDate tuesday = LocalDate.of(2026, 1, 6);
+    ZonedDateTime nowEt = ZonedDateTime.of(tuesday, LocalTime.of(10, 0), ET);
+
+    Instant result = NextSessionExit.nextWeekdayFallback(nowEt, EXIT_09_45);
+
+    assertThat(result).isEqualTo(ZonedDateTime.of(tuesday, EXIT_09_45, ET).toInstant());
+  }
+
+  /** Weekday at or after 15:50 ET → returns NEXT weekday at exitEt. */
+  @Test
+  void nextWeekdayFallback_weekdayAt1550_returnsNextWeekday() {
+    // Tuesday 2026-01-06 at 15:50 ET — at the cutoff, NOT before it.
+    LocalDate tuesday = LocalDate.of(2026, 1, 6);
+    LocalDate wednesday = LocalDate.of(2026, 1, 7);
+    ZonedDateTime nowEt = ZonedDateTime.of(tuesday, LocalTime.of(15, 50), ET);
+
+    Instant result = NextSessionExit.nextWeekdayFallback(nowEt, EXIT_09_45);
+
+    assertThat(result).isEqualTo(ZonedDateTime.of(wednesday, EXIT_09_45, ET).toInstant());
+  }
+
+  /** Friday after 15:50 ET → returns Monday (skips Saturday and Sunday). */
+  @Test
+  void nextWeekdayFallback_fridayAfter1550_returnsMondayAt09_45() {
+    // Friday 2027-01-08 at 15:57 ET (the precise scenario from the plan).
+    LocalDate friday = LocalDate.of(2027, 1, 8);
+    LocalDate monday = LocalDate.of(2027, 1, 11);
+    ZonedDateTime nowEt = ZonedDateTime.of(friday, LocalTime.of(15, 57), ET);
+
+    Instant result = NextSessionExit.nextWeekdayFallback(nowEt, EXIT_09_45);
+
+    assertThat(result).isEqualTo(ZonedDateTime.of(monday, EXIT_09_45, ET).toInstant());
+  }
+
+  /** Saturday → returns Monday (skips both weekend days). */
+  @Test
+  void nextWeekdayFallback_saturday_returnsMondayAt09_45() {
+    LocalDate saturday = LocalDate.of(2026, 1, 3);
+    LocalDate monday = LocalDate.of(2026, 1, 5);
+    ZonedDateTime nowEt = ZonedDateTime.of(saturday, LocalTime.of(10, 0), ET);
+
+    Instant result = NextSessionExit.nextWeekdayFallback(nowEt, EXIT_09_45);
+
+    assertThat(result).isEqualTo(ZonedDateTime.of(monday, EXIT_09_45, ET).toInstant());
+  }
+
+  /** Sunday → returns Monday (single day skip). */
+  @Test
+  void nextWeekdayFallback_sunday_returnsMondayAt09_45() {
+    LocalDate sunday = LocalDate.of(2026, 1, 4);
+    LocalDate monday = LocalDate.of(2026, 1, 5);
+    ZonedDateTime nowEt = ZonedDateTime.of(sunday, LocalTime.of(10, 0), ET);
+
+    Instant result = NextSessionExit.nextWeekdayFallback(nowEt, EXIT_09_45);
+
+    assertThat(result).isEqualTo(ZonedDateTime.of(monday, EXIT_09_45, ET).toInstant());
+  }
+
+  /** Never returns null — the fallback is always computable without a calendar. */
+  @Test
+  void nextWeekdayFallback_neverReturnsNull() {
+    // Friday 15:57 ET — a case that would return null from forAdoption with an empty list.
+    ZonedDateTime nowEt = ZonedDateTime.of(LocalDate.of(2027, 1, 8), LocalTime.of(15, 57), ET);
+
+    Instant result = NextSessionExit.nextWeekdayFallback(nowEt, EXIT_09_45);
+
+    assertThat(result).isNotNull();
+  }
 }
