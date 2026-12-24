@@ -172,7 +172,7 @@ public class BounceScheduleBootstrapper implements ApplicationRunner {
                         .build()))
             .setTimeZoneName(TIME_ZONE)
             .build();
-    // MEDIUM-5: 1-minute catch-up window so a missed Tuesday fire does not create a catch-up run
+    // 1-minute catch-up window so a missed Tuesday fire does not create a catch-up run
     // on Wednesday when the worker restarts (the default is unbounded catch-up).
     SchedulePolicy policy =
         SchedulePolicy.newBuilder().setCatchupWindow(Duration.ofMinutes(1)).build();

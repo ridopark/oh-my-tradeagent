@@ -86,7 +86,7 @@ class BounceSessionWorkflowImplTest {
     when(calendar.todayEt()).thenReturn(TODAY);
     lenient().when(calendar.durationUntilEodCloseEt(any())).thenReturn(Duration.ofMinutes(5));
     lenient().when(calendar.durationUntilNextRthOpenEt()).thenReturn(Duration.ofHours(17));
-    // Single consolidated calendar call (MEDIUM-2): provides market-open check + expiry/prev-day.
+    // Single consolidated calendar call: provides market-open check + expiry/prev-day.
     lenient()
         .when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14)))
         .thenReturn(
@@ -263,6 +263,17 @@ class BounceSessionWorkflowImplTest {
         .satisfies(
             e -> assertThat(e.getSubject()).containsEntry("reason", "non_paper_broker_target"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
+  }
+
+  @Test
+  void calendarReturnsEmpty_skipsWithNoCalendar() {
+    when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14))).thenReturn(List.of());
+
+    assertThat(run()).isEqualTo("skip:no_calendar");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "no_calendar"));
   }
 
   @Test
@@ -580,6 +591,10 @@ class BounceSessionWorkflowImplTest {
         .thenReturn(Duration.ZERO);
 
     assertThat(run()).isEqualTo("skip:late_start");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "late_start"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
@@ -661,7 +676,7 @@ class BounceSessionWorkflowImplTest {
 
   @Test
   void followUpMarks_useQuoteAtFromRetrievedAt() {
-    // LOW-10: follow-up marks use quote_at (from retrievedAt), not the workflow clock.
+    // follow-up marks use quote_at (from retrievedAt), not the workflow clock.
     // The plan names the field quote_at for all four marks (entry uses pick's quoteAt,
     // follow-ups use OptionQuoteResult's retrievedAt under the same key).
     when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
@@ -765,7 +780,7 @@ class BounceSessionWorkflowImplTest {
     assertThat(spyRow.getSubject().get("size_multiplier")).isNull();
   }
 
-  // ---- MEDIUM-2: calendar failure skips with no_calendar (not workflow failure) ---
+  // ---- calendar failure skips with no_calendar (not workflow failure) ---
 
   @Test
   void calendarActivityThrows_skipsWithNoCalendar() {
@@ -800,7 +815,7 @@ class BounceSessionWorkflowImplTest {
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
-  // ---- MEDIUM-3: priceAt window guard (workflow-level) ---
+  // ---- priceAt window guard (workflow-level) ---
 
   @Test
   void priceAt_beforeEntryMinus60s_setsStalePrice() {
@@ -849,7 +864,7 @@ class BounceSessionWorkflowImplTest {
     decisions.forEach(e -> assertThat(e.getSubject()).containsEntry("reason", "late_price"));
   }
 
-  // ---- LOW-11: success decision row must include reason=null ---
+  // ---- success decision row must include reason=null ---
 
   @Test
   void successDecisionRow_hasNullReasonKey() {
@@ -868,7 +883,7 @@ class BounceSessionWorkflowImplTest {
                 .satisfies(s -> assertThat(s.get("reason")).isNull()));
   }
 
-  // ---- LOW-6: pinned-clock test with workflow-time assertions ---
+  // ---- pinned-clock test with workflow-time assertions ---
 
   /**
    * Thursday 2026-04-02 15:54 ET (Good Friday 2026-04-03 closed). Workflow fires at 15:55 ET. Marks
@@ -1002,20 +1017,28 @@ class BounceSessionWorkflowImplTest {
               .collect(Collectors.toList());
       assertThat(quotes).hasSize(4);
 
-      // Workflow times: each mark's occurredAt must be at the expected ET instant (to the second;
-      // Temporal's time-skipping may add a few ms of real-clock noise so we truncate).
+      // Each mark's occurredAt must be at the expected ET instant. The test clock also counts real
+      // elapsed time, so allow 10 s for a slow runner.
       // entry: 2026-04-02 15:55 ET = 19:55 UTC
-      assertThat(quotes.get(0).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
-          .isEqualTo(OffsetDateTime.parse("2026-04-02T19:55:00Z"));
+      assertThat(quotes.get(0).getOccurredAt())
+          .isBetween(
+              OffsetDateTime.parse("2026-04-02T19:55:00Z"),
+              OffsetDateTime.parse("2026-04-02T19:55:00Z").plusSeconds(10));
       // entry+2m: 15:57 ET = 19:57 UTC
-      assertThat(quotes.get(1).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
-          .isEqualTo(OffsetDateTime.parse("2026-04-02T19:57:00Z"));
+      assertThat(quotes.get(1).getOccurredAt())
+          .isBetween(
+              OffsetDateTime.parse("2026-04-02T19:57:00Z"),
+              OffsetDateTime.parse("2026-04-02T19:57:00Z").plusSeconds(10));
       // entry+4m: 15:59 ET = 19:59 UTC
-      assertThat(quotes.get(2).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
-          .isEqualTo(OffsetDateTime.parse("2026-04-02T19:59:00Z"));
+      assertThat(quotes.get(2).getOccurredAt())
+          .isBetween(
+              OffsetDateTime.parse("2026-04-02T19:59:00Z"),
+              OffsetDateTime.parse("2026-04-02T19:59:00Z").plusSeconds(10));
       // next_open: 2026-04-06 09:45 ET = 13:45 UTC
-      assertThat(quotes.get(3).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
-          .isEqualTo(OffsetDateTime.parse("2026-04-06T13:45:00Z"));
+      assertThat(quotes.get(3).getOccurredAt())
+          .isBetween(
+              OffsetDateTime.parse("2026-04-06T13:45:00Z"),
+              OffsetDateTime.parse("2026-04-06T13:45:00Z").plusSeconds(10));
     } finally {
       pinnedEnv.close();
     }

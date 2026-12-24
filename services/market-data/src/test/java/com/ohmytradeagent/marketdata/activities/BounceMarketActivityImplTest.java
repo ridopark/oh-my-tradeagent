@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -657,12 +656,10 @@ class BounceMarketActivityImplTest {
     assertThat(req.getMethod()).isEqualTo("GET");
   }
 
-  // --- HIGH-1: VIX 307 redirect, production-configured client ---
+  // --- VIX 307 redirect, production-configured client ---
 
   @Test
   void vixPrevClose_productionClient_follows307Redirect() throws IOException {
-    // The production constructor builds an HttpClient with followRedirects(NORMAL).
-    // This test uses that same configuration so a 307 is followed.
     MockWebServer redirectServer = new MockWebServer();
     redirectServer.start();
     // The final server serves the CSV.
@@ -680,14 +677,9 @@ class BounceMarketActivityImplTest {
               .setResponseCode(200)
               .setBody("DATE,OPEN,HIGH,LOW,CLOSE\n12/22/2026,13.0,14.0,12.0,13.5\n"));
 
-      // Build the client exactly as the production constructor does (followRedirects NORMAL).
-      HttpClient productionClient =
-          HttpClient.newBuilder()
-              .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
-              .connectTimeout(Duration.ofSeconds(10))
-              .build();
       BounceMarketActivityImpl productionActivity =
-          new BounceMarketActivityImpl(provider, productionClient, CLOCK, redirectUrl);
+          new BounceMarketActivityImpl(
+              provider, BounceMarketActivityImpl.productionHttpClient(), CLOCK, redirectUrl);
 
       VixClose result = productionActivity.vixPrevClose();
 
@@ -700,7 +692,7 @@ class BounceMarketActivityImplTest {
     }
   }
 
-  // --- MEDIUM-4: retry once inside underlying() before returning no_price ---
+  // --- retry once inside underlying() before returning no_price ---
 
   @Test
   void underlying_transientFailure_retriedOnceBeforeNoPrice() {

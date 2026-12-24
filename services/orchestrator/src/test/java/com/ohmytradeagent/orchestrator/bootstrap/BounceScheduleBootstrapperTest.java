@@ -73,7 +73,7 @@ class BounceScheduleBootstrapperTest {
 
   @Test
   void schedule_hasCatchUpWindowOfOneMinute() {
-    // MEDIUM-5: catch-up window must be 1 minute so a missed Tuesday fire on Wednesday
+    // catch-up window must be 1 minute so a missed Tuesday fire on Wednesday
     // does not create a catch-up run.
     when(registry.list()).thenReturn(List.of(TS));
     when(registry.get("staging_paper", "bounce_v1")).thenReturn(bounce());

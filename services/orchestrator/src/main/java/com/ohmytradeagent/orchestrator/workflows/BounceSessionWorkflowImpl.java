@@ -41,13 +41,13 @@ import java.util.Map;
  * no wall clock and no RNG except via {@code Workflow.*} helpers and Activity results; no signal
  * handlers. No exec activities are ever called; this is a pure data-and-audit session.
  *
- * <p>Flow: load config → dark/disabled/non-paper → market closed (broker calendar) → event skip
- * (EventDayActivities) → half-day (CondorDayActivities, skipEventDays=false) → late-start → read
- * VIX → read trading-days window → no_calendar guard → sleep to entry → late-start re-check → read
- * BOTH underlying prices → decide + pick contract per fund → audit one {@code BounceDecision} row
- * per fund → on a signal (occ present): audit entry BounceQuote → sleep 2m → audit +2m BounceQuote
- * → sleep 2m → audit +4m BounceQuote → sleep to 09:45 ET next trading day (from the broker
- * calendar, holiday-aware) → audit next_open BounceQuote. One fund failing never stops the other.
+ * <p>Flow: load config → dark/disabled/non-paper → event skip (EventDayActivities) → half-day
+ * (CondorDayActivities, skipEventDays=false) → late-start → read VIX → read trading-days window →
+ * no_calendar / market_closed guards → sleep to entry → late-start re-check → read BOTH underlying
+ * prices → decide + pick contract per fund → audit one {@code BounceDecision} row per fund → on a
+ * signal (occ present): audit entry BounceQuote → sleep 2m → audit +2m BounceQuote → sleep 2m →
+ * audit +4m BounceQuote → sleep to 09:45 ET next trading day (from the broker calendar,
+ * holiday-aware) → audit next_open BounceQuote. One fund failing never stops the other.
  */
 public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
 
@@ -88,7 +88,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
   // Market-data reads: short timeout so the entry quote is taken within ~30 seconds total (two
   // attempts × ~12s each). The activity never throws on stale/missing data; retries are for
   // transient infra failures only.
-  // MEDIUM-3: 30 s schedule-to-close, 12 s start-to-close, 2 attempts. A queued task
+  // 30 s schedule-to-close, 12 s start-to-close, 2 attempts. A queued task
   // must start within 18 s and finish within 12 s or fail fast.
   private static final ActivityOptions MARKET_DATA_OPTIONS =
       ActivityOptions.newBuilder()
@@ -169,7 +169,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     // VIX (read before the entry sleep; it is a daily CSV row that does not change intraday).
     VixClose vix = readVix();
 
-    // MEDIUM-2: One consolidated calendar call covers market_closed, prev-day stale-closes check,
+    // One consolidated calendar call covers market_closed, prev-day stale-closes check,
     // expiry, and next-open mark. Read BEFORE the entry sleep so a calendar failure is detected
     // before we waste time sleeping, and so all derived values use the same consistent snapshot.
     List<LocalDate> tradingDays;
@@ -179,7 +179,9 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     } catch (ActivityFailure e) {
       tradingDays = null;
     }
-    if (tradingDays == null) {
+    // The broker adapter returns an empty list when it gets no answer; the window always holds
+    // days.
+    if (tradingDays == null || tradingDays.isEmpty()) {
       return skip("no_calendar");
     }
     if (!tradingDays.contains(today)) {
@@ -225,12 +227,12 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       }
     }
 
-    // MEDIUM-3b: entry instant for the priceAt window guard.
+    // entry instant for the priceAt window guard.
     Instant entryInstant = today.atTime(entryTime).atZone(ET_ZONE).toInstant();
 
     // --- Per-fund decision loop ---
 
-    // LOW-9: FundSignal carries only what the follow-up quote loop needs (occ for the quote
+    // FundSignal carries only what the follow-up quote loop needs (occ for the quote
     // request, symbol for the audit row). bid/ask/mid/quoteAt from the pick are not read later.
     record FundSignal(String symbol, String occ) {}
     List<FundSignal> signals = new ArrayList<>();
@@ -257,7 +259,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       }
 
       if (snap.reason() != null) {
-        // LOW-8: snap.reason() catches "no_closes" (set by the activity when closes is empty),
+        // snap.reason() catches "no_closes" (set by the activity when closes is empty),
         // making a later workflow-side closes==null/empty check dead. Include price/bid/ask/vix
         // here so "no_closes" rows carry the same fields as "stale_closes" rows.
         logAudit(
@@ -278,7 +280,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         continue;
       }
 
-      // MEDIUM-3b: workflow-level price-window guard. The activity's own stale check runs before
+      // workflow-level price-window guard. The activity's own stale check runs before
       // this, but cannot detect a late price caused by a backed-up Temporal task queue (the
       // activity considers its quote fresh even if the queue delayed it past the entry window).
       if (snap.priceAt() != null) {
@@ -322,8 +324,6 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       }
 
       // Stale closes check: last close date must be the previous trading day.
-      // LOW-8: the dead closes==null/empty block has been removed; the activity sets
-      // reason="no_closes" before returning, which is caught by the snap.reason() block above.
       List<DailyClose> closes = snap.closes();
       LocalDate lastCloseDate = closes.get(closes.size() - 1).date();
       if (!lastCloseDate.equals(prevTradingDay)) {
@@ -376,7 +376,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
               "vix_date", vixDateStr(vix),
               "size_multiplier", size.multiplier(),
               "size_reason", size.reason(),
-              "reason", null, // LOW-11: always present; null = no skip reason
+              "reason", null, // always present; null = no skip reason
               "expiry", expiry == null ? null : expiry.toString(),
               "max_contracts", (long) BounceRules.maxContracts(symbol)));
 
@@ -530,6 +530,8 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         ActivityOptions.newBuilder()
             .setTaskQueue("broker-" + brokerTarget)
             .setStartToCloseTimeout(Duration.ofSeconds(15))
+            // Bounds a broker worker outage, so the day still gets a no_calendar row.
+            .setScheduleToCloseTimeout(Duration.ofSeconds(60))
             .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build())
             .build());
   }

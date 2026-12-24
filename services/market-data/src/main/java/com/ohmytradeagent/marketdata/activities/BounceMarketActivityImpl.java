@@ -53,14 +53,15 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
 
   @Autowired
   public BounceMarketActivityImpl(MarketDataProvider provider) {
-    this(
-        provider,
-        HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build(),
-        Clock.systemUTC(),
-        VIX_CSV_URL);
+    this(provider, productionHttpClient(), Clock.systemUTC(), VIX_CSV_URL);
+  }
+
+  /** Cboe redirects the VIX file to another host, and the JDK client does not follow by default. */
+  static HttpClient productionHttpClient() {
+    return HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .followRedirects(HttpClient.Redirect.NORMAL)
+        .build();
   }
 
   /** Visible for tests: inject clock, http client, and VIX URL. */
@@ -75,7 +76,7 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
   @Override
   public UnderlyingSnapshot underlying(String symbol, int closes) {
     // A3: use the NBBO mid from latestEquityQuote (not the last trade, which can be an off-market
-    // print). Retry once for transient failures before returning no_price (MEDIUM-4).
+    // print). Retry once for transient failures before returning no_price.
     Quote quote;
     try {
       quote = provider.latestEquityQuote(symbol);

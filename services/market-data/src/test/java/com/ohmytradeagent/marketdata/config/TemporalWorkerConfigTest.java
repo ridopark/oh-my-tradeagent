@@ -117,7 +117,7 @@ class TemporalWorkerConfigTest {
     assertThat(registered).contains(equityQuote);
   }
 
-  /** R2: the bounce-market activity must be registered so the bounce session's stub resolves. */
+  /** The bounce-market activity must be registered so the bounce session's stub resolves. */
   @Test
   void worker_registersTheBounceMarketActivity() {
     WorkerFactory factory = mock(WorkerFactory.class);
