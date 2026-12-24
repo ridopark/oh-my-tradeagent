@@ -440,6 +440,11 @@
     "condor_hold_to_settle": {
       "type": "boolean",
       "description": "PLAN-2026-10-05 gated-condor: hold the condor to cash settlement — no stops, no targets, no premium exits. Null/absent is treated as true (the frozen rule has no other exit mode). The condor's own workflow (not PositionWorkflow) owns its lifecycle, so PositionWorkflow exit fields such as force_close_0dte_et, force_close_eod_et, eod_force_flatten, sl_pct and tp_ratio do NOT apply to it. Spec-only field in this PR; the condor workflow lands in a later phase."
+    },
+    "next_session_exit_et": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+      "description": "PLAN-2026-12-23 closing-bell-bounce: wall-clock time (HH:MM in US/Eastern) at which PositionWorkflow sells the lot on the next trading session. When set, AdoptionWorkflowImpl resolves the sell instant via NextSessionExit and stores it in PositionWorkflowInput.scheduled_exit_at. The timer arms in the workflow only when that field is set; legacy inputs without it replay unchanged. Null/absent = off, paper strategy only."
     }
   }
 }
