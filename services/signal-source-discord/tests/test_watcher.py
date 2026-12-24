@@ -19,6 +19,7 @@ import pathlib
 from datetime import date
 
 import pytest
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from ohmytradeagent_sidecar.emitter import InMemoryEmitter
 from ohmytradeagent_sidecar.parser import ParsedSignal
@@ -421,3 +422,44 @@ async def test_derisk_fans_out_to_all_targets(tmp_path: pathlib.Path) -> None:
         ("dev", "copytrade-v1"),
         ("staging_paper", "copytrade-v1"),
     }
+
+
+class _LoadPage:
+    """Page double whose first ``failures`` loads time out waiting for messages."""
+
+    url = "https://discord/channel/x"
+
+    def __init__(self, failures: int) -> None:
+        self._failures = failures
+        self.loads = 0
+
+    async def goto(self, url: str, wait_until: str) -> None:
+        self.loads += 1
+
+    async def wait_for_selector(self, selector: str, timeout: int) -> None:
+        if self.loads <= self._failures:
+            raise PlaywrightTimeoutError("Timeout exceeded.")
+
+
+async def test_load_channel_loads_once_when_the_first_load_works(
+    tmp_path: pathlib.Path,
+) -> None:
+    page = _LoadPage(failures=0)
+    await _make_watcher(tmp_path)._load_channel(page)
+    assert page.loads == 1
+    assert not (tmp_path / "heartbeat").exists()
+
+
+async def test_load_channel_reloads_after_a_timeout(tmp_path: pathlib.Path) -> None:
+    page = _LoadPage(failures=2)
+    await _make_watcher(tmp_path)._load_channel(page)
+    assert page.loads == 3
+    # Kept fresh between attempts so the liveness probe does not kill the pod mid-retry.
+    assert (tmp_path / "heartbeat").exists()
+
+
+async def test_run_on_page_raises_when_every_load_times_out(tmp_path: pathlib.Path) -> None:
+    page = _LoadPage(failures=99)
+    with pytest.raises(PlaywrightTimeoutError):
+        await _make_watcher(tmp_path).run_on_page(page)
+    assert page.loads == Watcher.LOAD_ATTEMPTS

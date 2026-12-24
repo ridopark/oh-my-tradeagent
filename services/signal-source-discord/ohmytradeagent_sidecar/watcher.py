@@ -28,6 +28,7 @@ from ohmytradeagent_contract.models.copytrade_signal_payload import (
     Right,
 )
 from playwright.async_api import Page
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .derisk_tracker import RecentBto, RecentBtoTracker
 from .discord_dom import MESSAGES_LI_SELECTOR, extract_recent
@@ -58,7 +59,10 @@ class Watcher:
     DEFAULT_LRU_CAPACITY = 500
     INITIAL_SCRAPE_LIMIT = 50
     TICK_SCRAPE_LIMIT = 25
-    DOM_READY_TIMEOUT_MS = 30_000
+    # Discord loads slower than 30s at times, and a second load in the same browser often works when
+    # the first did not. Exiting instead starts a cold browser that fails the same way.
+    DOM_READY_TIMEOUT_MS = 45_000
+    LOAD_ATTEMPTS = 3
     # De-risk attribution look-back (PLAN-2026-08-04): a cue can only attach to a
     # BTO from the same author within this window, so it never grabs a stale entry.
     DERISK_WINDOW_SECS = 3600.0
@@ -139,11 +143,7 @@ class Watcher:
         and context so the signal and watchlist watchers share ONE Chromium
         (two tabs) — a second browser would roughly double memory.
         """
-        self._log.info("navigating to %s", self._channel_url)
-        await page.goto(self._channel_url, wait_until="domcontentloaded")
-        await page.wait_for_selector(
-            MESSAGES_LI_SELECTOR, timeout=self.DOM_READY_TIMEOUT_MS
-        )
+        await self._load_channel(page)
 
         # Seed the LRU with currently-visible message IDs so a fresh
         # process doesn't replay the channel backlog. Identical to the
@@ -160,6 +160,32 @@ class Watcher:
                 self._log.exception("tick error")
             self._heartbeat_path.touch()
             await asyncio.sleep(self._poll_interval)
+
+    async def _load_channel(self, page: Page) -> None:
+        """Open the channel and wait for its messages, reloading on a timeout.
+
+        Raises after ``LOAD_ATTEMPTS`` so k8s still restarts a reader that cannot load.
+        """
+        for attempt in range(1, self.LOAD_ATTEMPTS + 1):
+            self._log.info("navigating to %s", self._channel_url)
+            try:
+                await page.goto(self._channel_url, wait_until="domcontentloaded")
+                await page.wait_for_selector(
+                    MESSAGES_LI_SELECTOR, timeout=self.DOM_READY_TIMEOUT_MS
+                )
+                return
+            except PlaywrightTimeoutError:
+                # page.url shows a redirect to /login, which means the session expired.
+                self._log.warning(
+                    "channel did not load (%d/%d), page is at %s",
+                    attempt,
+                    self.LOAD_ATTEMPTS,
+                    page.url,
+                )
+                if attempt == self.LOAD_ATTEMPTS:
+                    raise
+                # Three attempts outlast the liveness probe's window; keep it alive between them.
+                self._heartbeat_path.touch()
 
     async def _tick(self, page: Page) -> None:
         msgs = await extract_recent(page, limit=self.TICK_SCRAPE_LIMIT)
