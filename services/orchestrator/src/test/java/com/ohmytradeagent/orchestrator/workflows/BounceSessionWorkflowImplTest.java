@@ -31,13 +31,17 @@ import io.temporal.client.WorkflowOptions;
 import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
+import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -104,7 +108,9 @@ class BounceSessionWorkflowImplTest {
     lenient().when(optionQuote.getOptionQuote(any())).thenReturn(okQuote());
 
     Worker core = env.newWorker(CORE_QUEUE);
-    core.registerWorkflowImplementationTypes(BounceSessionWorkflowImpl.class);
+    core.registerWorkflowImplementationTypes(
+        BounceSessionWorkflowImpl.class, RecordingBounceEntryWorkflowImpl.class);
+    RecordingBounceEntryWorkflowImpl.STARTED.clear();
     core.registerActivitiesImplementations(audit, strategy, calendar, eventDay, condorDay);
     env.newWorker(MD_QUEUE).registerActivitiesImplementations(bounceMarket, optionQuote);
     env.newWorker(BROKER_QUEUE).registerActivitiesImplementations(tradingCalendar);
@@ -1042,5 +1048,153 @@ class BounceSessionWorkflowImplTest {
     } finally {
       pinnedEnv.close();
     }
+  }
+
+  // --- Paper orders (PLAN-2026-12-24 Phase 3) ---
+
+  /** Records what the session handed over instead of buying. */
+  public static class RecordingBounceEntryWorkflowImpl implements BounceEntryWorkflow {
+    static final Map<String, BounceEntryWorkflowInput> STARTED =
+        Collections.synchronizedMap(new LinkedHashMap<>());
+
+    @Override
+    public void run(BounceEntryWorkflowInput input) {
+      STARTED.put(Workflow.getInfo().getWorkflowId(), input);
+    }
+  }
+
+  private static final String SPY_ENTRY_ID = "t-staging_paper/s-bounce_v1/bounce/2026-12-23/SPY";
+  private static final String QQQ_ENTRY_ID = "t-staging_paper/s-bounce_v1/bounce/2026-12-23/QQQ";
+
+  /** SPY has a call signal and a good contract; QQQ has no signal. */
+  private void spySignal(StrategyConfig config, ContractPick pick) {
+    when(strategy.get("staging_paper", "bounce_v1")).thenReturn(config);
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+    when(bounceMarket.pickContract(eq("SPY"), eq("C"), any(), any())).thenReturn(pick);
+  }
+
+  private static StrategyConfig ordersOn() {
+    return bounceConfig().withBouncePlaceOrders(true).withNextSessionExitEt("09:45");
+  }
+
+  private void assertNoEntryStarted(String reason) {
+    assertThat(run()).isEqualTo("decided");
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED).isEmpty();
+    List<AuditEvent> skipped = auditsOfKind(BounceEntryWorkflowImpl.KIND_SKIPPED);
+    assertThat(skipped).hasSize(1);
+    assertThat(skipped.get(0).getSubject())
+        .containsEntry("symbol", "SPY")
+        .containsEntry("et_date", "2026-12-23")
+        .containsEntry("reason", reason);
+  }
+
+  @Test
+  void ordersOff_startsNothing_andWritesTheSameRowsAsBefore() {
+    spySignal(bounceConfig().withNextSessionExitEt("09:45"), goodPick());
+
+    run();
+
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED).isEmpty();
+    assertThat(audits().stream().map(AuditEvent::getKind))
+        .containsExactly(
+            "BounceDecision",
+            "BounceQuote",
+            "BounceDecision",
+            "BounceQuote",
+            "BounceQuote",
+            "BounceQuote");
+  }
+
+  @Test
+  void ordersOn_startsOneEntryWithTheSaleAndCancelTimes() {
+    spySignal(ordersOn(), goodPick());
+
+    run();
+
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED).containsOnlyKeys(SPY_ENTRY_ID);
+    BounceEntryWorkflowInput entry = RecordingBounceEntryWorkflowImpl.STARTED.get(SPY_ENTRY_ID);
+    assertThat(entry.getTenantId()).isEqualTo("staging_paper");
+    assertThat(entry.getStrategyId()).isEqualTo("bounce_v1");
+    assertThat(entry.getEtDate()).isEqualTo("2026-12-23");
+    assertThat(entry.getSymbol()).isEqualTo("SPY");
+    assertThat(entry.getRight()).isEqualTo("C");
+    assertThat(entry.getOcc()).isEqualTo(goodPick().occ());
+    assertThat(entry.getExpiry()).isEqualTo("2026-12-29");
+    assertThat(entry.getDecisionTimeBid()).isEqualByComparingTo("1.00");
+    assertThat(entry.getDecisionTimeAsk()).isEqualByComparingTo("1.20");
+    assertThat(entry.getSizeMultiplier()).isEqualByComparingTo("1.0");
+    assertThat(entry.getScheduledExitAt()).isEqualTo("2026-12-24T14:45:00Z");
+    assertThat(entry.getCancelAt()).isEqualTo("2026-12-23T20:59:00Z");
+    assertThat(entry.getBrokerTarget()).isEqualTo("alpaca-paper");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE)).hasSize(4);
+    assertThat(auditsOfKind(BounceEntryWorkflowImpl.KIND_SKIPPED)).isEmpty();
+  }
+
+  @Test
+  void ordersOn_bothFundsSignal_startsBoth() {
+    when(strategy.get("staging_paper", "bounce_v1")).thenReturn(ordersOn());
+    when(bounceMarket.pickContract(anyString(), anyString(), any(), any())).thenReturn(goodPick());
+
+    run();
+
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED)
+        .containsOnlyKeys(SPY_ENTRY_ID, QQQ_ENTRY_ID);
+  }
+
+  @Test
+  void ordersOn_highVix_passesHalfSize() {
+    spySignal(ordersOn(), goodPick());
+    when(bounceMarket.vixPrevClose()).thenReturn(new VixClose(PREV_TRADING_DAY, 25.0, null));
+
+    run();
+
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED.get(SPY_ENTRY_ID).getSizeMultiplier())
+        .isEqualByComparingTo("0.5");
+  }
+
+  @Test
+  void ordersOn_noSaleTimeSet_buysNothing() {
+    spySignal(bounceConfig().withBouncePlaceOrders(true), goodPick());
+    assertNoEntryStarted("no_exit_time_configured");
+  }
+
+  @Test
+  void ordersOn_noContract_buysNothing() {
+    spySignal(ordersOn(), noChain());
+    assertNoEntryStarted("no_chain");
+  }
+
+  @Test
+  void ordersOn_staleQuote_buysNothing() {
+    ContractPick good = goodPick();
+    spySignal(
+        ordersOn(),
+        new ContractPick(
+            good.occ(),
+            good.strike(),
+            good.bid(),
+            good.ask(),
+            good.mid(),
+            good.quoteAt(),
+            "stale_quote"));
+    assertNoEntryStarted("stale_quote");
+  }
+
+  @Test
+  void ordersOn_entryAlreadyRanToday_isNotStartedAgain_andMarksContinue() {
+    spySignal(ordersOn(), goodPick());
+    env.getWorkflowClient()
+        .newWorkflowStub(
+            BounceEntryWorkflow.class,
+            WorkflowOptions.newBuilder()
+                .setTaskQueue(CORE_QUEUE)
+                .setWorkflowId(SPY_ENTRY_ID)
+                .build())
+        .run(new BounceEntryWorkflowInput());
+    RecordingBounceEntryWorkflowImpl.STARTED.clear();
+
+    assertNoEntryStarted("already_started_today");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE)).hasSize(4);
   }
 }
