@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.ohmytradeagent.contract.activities.BounceMarketActivity;
 import com.ohmytradeagent.contract.activities.CondorMarketActivity;
 import com.ohmytradeagent.contract.activities.EntryLiquidityActivity;
 import com.ohmytradeagent.contract.activities.GetEquityQuoteActivity;
@@ -104,7 +105,8 @@ class TemporalWorkerConfigTest {
             mock(SubscribeEquityActivity.class),
             mock(CondorMarketActivity.class),
             mock(EntryLiquidityActivity.class),
-            mock(WatchlistReferenceActivity.class));
+            mock(WatchlistReferenceActivity.class),
+            mock(BounceMarketActivity.class));
 
     Object[] registered =
         Mockito.mockingDetails(worker).getInvocations().stream()
@@ -113,6 +115,35 @@ class TemporalWorkerConfigTest {
             .findFirst()
             .orElseThrow();
     assertThat(registered).contains(equityQuote);
+  }
+
+  /** R2: the bounce-market activity must be registered so the bounce session's stub resolves. */
+  @Test
+  void worker_registersTheBounceMarketActivity() {
+    WorkerFactory factory = mock(WorkerFactory.class);
+    Worker worker = mock(Worker.class);
+    when(factory.newWorker(any())).thenReturn(worker);
+    BounceMarketActivity bounceMarket = mock(BounceMarketActivity.class);
+
+    new TemporalWorkerConfig()
+        .worker(
+            factory,
+            mock(SubscribePremiumActivity.class),
+            mock(GetOptionQuoteActivity.class),
+            mock(GetEquityQuoteActivity.class),
+            mock(SubscribeEquityActivity.class),
+            mock(CondorMarketActivity.class),
+            mock(EntryLiquidityActivity.class),
+            mock(WatchlistReferenceActivity.class),
+            bounceMarket);
+
+    Object[] registered =
+        Mockito.mockingDetails(worker).getInvocations().stream()
+            .filter(i -> i.getMethod().getName().equals("registerActivitiesImplementations"))
+            .map(i -> (Object[]) i.getRawArguments()[0])
+            .findFirst()
+            .orElseThrow();
+    assertThat(registered).contains(bounceMarket);
   }
 
   private static ExecutorService dispatcherOf(Object activity) throws Exception {

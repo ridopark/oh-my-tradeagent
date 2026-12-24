@@ -2,6 +2,7 @@ package com.ohmytradeagent.marketdata.provider.alpaca;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ohmytradeagent.contract.activities.BounceMarketActivity;
 import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity;
 import com.ohmytradeagent.contract.activities.WatchlistReferenceActivity.Reference;
 import com.ohmytradeagent.marketdata.MarketHours;
@@ -289,6 +290,45 @@ public class AlpacaMarketData implements MarketDataProvider {
     } catch (RuntimeException e) {
       log.warn("Alpaca avgDailyDollarVolume failed for {}: {}", ticker, e.getMessage());
       return Optional.empty();
+    }
+  }
+
+  @Override
+  public List<BounceMarketActivity.DailyClose> dailyCloses(String ticker, int sessions) {
+    // Same endpoint as avgDailyDollarVolume (timeframe=1Day, feed=sip, adjustment=raw); today's
+    // partial bar is excluded so the EMA is not contaminated by an in-progress day.
+    LocalDate today = LocalDate.now(ET_ZONE);
+    try {
+      JsonNode body =
+          rest.get()
+              .uri(
+                  u ->
+                      u.path("/v2/stocks/{s}/bars")
+                          .queryParam("timeframe", "1Day")
+                          .queryParam("start", today.minusDays(sessions * 2L + 10).toString())
+                          .queryParam("feed", "sip")
+                          .queryParam("adjustment", "raw")
+                          .queryParam("limit", 1000)
+                          .build(ticker))
+              .retrieve()
+              .body(JsonNode.class);
+      if (body == null) {
+        return List.of();
+      }
+      List<BounceMarketActivity.DailyClose> result = new ArrayList<>();
+      for (JsonNode b : body.path("bars")) {
+        if (!b.path("t").isTextual() || !b.path("c").isNumber()) {
+          continue;
+        }
+        LocalDate day = Instant.parse(b.path("t").asText()).atZone(ET_ZONE).toLocalDate();
+        if (day.isBefore(today)) {
+          result.add(new BounceMarketActivity.DailyClose(day, b.path("c").asDouble()));
+        }
+      }
+      return result;
+    } catch (RuntimeException e) {
+      log.warn("Alpaca dailyCloses failed for {}: {}", ticker, e.getMessage());
+      return List.of();
     }
   }
 
