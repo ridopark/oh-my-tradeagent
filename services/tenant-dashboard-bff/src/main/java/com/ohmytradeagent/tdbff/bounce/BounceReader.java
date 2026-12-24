@@ -1,7 +1,6 @@
 package com.ohmytradeagent.tdbff.bounce;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.tdbff.positions.PositionsReader.OpenPosition;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -9,9 +8,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pure derivation of the Closing Bell Bounce view from {@code audit_log} rows.
@@ -142,6 +144,8 @@ public final class BounceReader {
       String sessionSkipReason,
       List<FundRow> funds,
       List<OpenLot> open,
+      /** Whether the open-positions read succeeded. {@code "ok"} or {@code "unknown"}. */
+      String openStatus,
       List<HistoryRow> history) {}
 
   /**
@@ -164,9 +168,11 @@ public final class BounceReader {
    * Derives the bounce view for one strategy from literal audit rows and open-position state.
    *
    * <p>Returns {@code status="unknown"} when {@code rows} is null (the caller saw the cap). Returns
-   * an empty {@code strategies} list when no {@code BounceDecision} rows exist (the page hides the
-   * section). Otherwise returns one {@code StrategyEntry} per strategy (always one here — the
-   * caller creates a new BounceReader invocation per strategy).
+   * an empty {@code strategies} list when neither {@code BounceDecision} nor {@code
+   * BounceSessionSkip} rows exist (the page hides the section). Otherwise returns one {@code
+   * StrategyEntry} (always one — the caller invokes this method per strategy). {@code openStatus}
+   * is always {@code "ok"} here; callers that experienced a positions-read failure should replace
+   * it with {@code "unknown"}.
    */
   public static StrategyResult derive(
       String tenantId,
@@ -179,29 +185,48 @@ public final class BounceReader {
       return new StrategyResult("unknown", List.of());
     }
 
-    // Check for BounceDecision rows — if none, the section is hidden.
-    boolean hasDecision = false;
+    // Fix 3: show the strategy when it has any bounce activity row (Decision or Skip).
+    boolean hasBounceActivity = false;
     for (BounceRow r : rows) {
-      if (KIND_DECISION.equals(r.kind())) {
-        hasDecision = true;
+      if (KIND_DECISION.equals(r.kind()) || KIND_SESSION_SKIP.equals(r.kind())) {
+        hasBounceActivity = true;
         break;
       }
     }
-    if (!hasDecision) {
+    if (!hasBounceActivity) {
       return new StrategyResult("ok", List.of());
+    }
+
+    // -----------------------------------------------------------------------
+    // Fix 7: build wfId → et_date map first (single map, no "@wf:" trick).
+    // This lets BounceQuote rows be indexed directly by et_date.
+    // -----------------------------------------------------------------------
+
+    Map<String, String> wfToEtDate = new LinkedHashMap<>();
+    for (BounceRow r : rows) {
+      if (KIND_DECISION.equals(r.kind())) {
+        String etDate = text(r.subject(), "et_date");
+        if (etDate != null && r.workflowId() != null) {
+          wfToEtDate.put(r.workflowId(), etDate);
+        }
+      }
+    }
+    for (BounceRow r : rows) {
+      if (KIND_SESSION_SKIP.equals(r.kind()) && r.workflowId() != null) {
+        String etDate = r.at().atZone(ET).toLocalDate().toString();
+        wfToEtDate.putIfAbsent(r.workflowId(), etDate);
+      }
     }
 
     // -----------------------------------------------------------------------
     // Partition rows by role
     // -----------------------------------------------------------------------
 
-    String sessionPrefix = WorkflowIds.bounceSessionPrefix(tenantId, strategyId);
-
     // Session-level rows: BounceSessionSkip grouped by ET date, keyed by date string.
     Map<String, String> skipByDate = new LinkedHashMap<>(); // et_date → reason
     // Per-(et_date, symbol) decision rows — keep last seen.
     Map<String, Map<String, BounceRow>> decisionByDateAndSymbol = new LinkedHashMap<>();
-    // Per-(et_date, symbol) entry BounceQuote rows.
+    // Per-(et_date, symbol) entry BounceQuote rows (indexed directly by et_date).
     Map<String, Map<String, BounceRow>> entryQuoteByDateAndSymbol = new LinkedHashMap<>();
     // Per-(et_date, symbol) next_open BounceQuote rows.
     Map<String, Map<String, BounceRow>> nextOpenQuoteByDateAndSymbol = new LinkedHashMap<>();
@@ -209,8 +234,11 @@ public final class BounceReader {
     Map<String, Map<String, BounceRow>> entryStateByDateAndSymbol = new LinkedHashMap<>();
     // Per-(et_date, symbol) EntryFilled rows — for fill_price and scheduled_exit_at.
     Map<String, Map<String, BounceRow>> entryFilledByDateAndSymbol = new LinkedHashMap<>();
-    // Per-(et_date, symbol) sell-price from PartialExitFilled (signal=flatten-next_session).
-    Map<String, Map<String, BigDecimal>> sellPriceByDateAndSymbol = new LinkedHashMap<>();
+    // Fix 5: per-position-workflow sell fills (signal=flatten-next_session), keyed by wfId.
+    // Value: list of (dedupeKey, qty, price) triples.
+    Map<String, List<long[]>> sellFillQtyByWfId = new LinkedHashMap<>();
+    Map<String, List<BigDecimal>> sellFillPriceByWfId = new LinkedHashMap<>();
+    Map<String, Set<String>> sellFillSeenKeyByWfId = new LinkedHashMap<>();
 
     for (BounceRow r : rows) {
       String wfId = r.workflowId();
@@ -219,7 +247,6 @@ public final class BounceReader {
 
       switch (kind) {
         case KIND_SESSION_SKIP -> {
-          // No et_date in subject: derive from occurred_at → ET date.
           String etDate = r.at().atZone(ET).toLocalDate().toString();
           skipByDate.put(etDate, text(s, "reason"));
         }
@@ -237,31 +264,27 @@ public final class BounceReader {
         case KIND_QUOTE -> {
           String symbol = text(s, "symbol");
           String mark = text(s, "mark");
-          if (symbol != null && mark != null) {
-            // et_date not in subject: derive from the session's et_date by looking at the workflow.
-            // The session workflow emits BounceQuote rows; we infer the session date from
-            // BounceDecision rows in the same workflow.
-            if ("entry".equals(mark) && wfId != null && wfId.startsWith(sessionPrefix)) {
-              // Store by workflow_id + symbol; resolve et_date in a second pass.
+          String etDate = wfId != null ? wfToEtDate.get(wfId) : null;
+          if (symbol != null && mark != null && etDate != null) {
+            if ("entry".equals(mark)) {
               entryQuoteByDateAndSymbol
-                  .computeIfAbsent("@wf:" + wfId, k -> new LinkedHashMap<>())
+                  .computeIfAbsent(etDate, k -> new LinkedHashMap<>())
                   .put(symbol, r);
-            } else if ("next_open".equals(mark) && wfId != null && wfId.startsWith(sessionPrefix)) {
+            } else if ("next_open".equals(mark)) {
               nextOpenQuoteByDateAndSymbol
-                  .computeIfAbsent("@wf:" + wfId, k -> new LinkedHashMap<>())
+                  .computeIfAbsent(etDate, k -> new LinkedHashMap<>())
                   .put(symbol, r);
             }
           }
         }
 
         case KIND_ENTRY_SKIPPED, KIND_ORDER_SUBMITTED, KIND_ENTRY_UNFILLED -> {
-          // All have et_date + symbol in subject.
           String etDate = text(s, "et_date");
           String symbol = text(s, "symbol");
           if (etDate != null && symbol != null) {
             entryStateByDateAndSymbol
                 .computeIfAbsent(etDate, k -> new LinkedHashMap<>())
-                .merge(symbol, r, (old, newer) -> higherPriority(old, newer));
+                .merge(symbol, r, BounceReader::higherPriority);
           }
         }
 
@@ -272,111 +295,37 @@ public final class BounceReader {
             entryFilledByDateAndSymbol
                 .computeIfAbsent(etDate, k -> new LinkedHashMap<>())
                 .put(symbol, r);
-            // EntryFilled also wins as the entry state.
             entryStateByDateAndSymbol
                 .computeIfAbsent(etDate, k -> new LinkedHashMap<>())
-                .merge(symbol, r, (old, newer) -> higherPriority(old, newer));
+                .merge(symbol, r, BounceReader::higherPriority);
           }
         }
 
         case KIND_PARTIAL_EXIT_FILLED -> {
-          // signal_id=flatten-next_session → sell price for a bounce lot.
+          // Fix 5: collect all PartialExitFilled rows with signal_id=flatten-next_session;
+          // dedup by (broker_order_id, qty_filled, remaining_qty_after).
           String signalId = text(s, "signal_id");
           if (FLATTEN_NEXT_SESSION_SIGNAL.equals(signalId) && wfId != null) {
-            // wfId = t-<tenant>/s-<strategy>/pos/<OCC>/bounce/<etDate>/<SYMBOL>
-            String entrySignalId = WorkflowIds.entrySignalIdFromPosition(wfId);
-            if (entrySignalId != null && entrySignalId.startsWith("bounce/")) {
-              // parse "bounce/<etDate>/<SYMBOL>"
-              String[] parts = entrySignalId.split("/", 3);
-              if (parts.length == 3) {
-                String etDate = parts[1];
-                String symbol = parts[2];
-                BigDecimal price = decimal(s, "avg_fill_price");
-                if (price != null) {
-                  sellPriceByDateAndSymbol
-                      .computeIfAbsent(etDate, k -> new LinkedHashMap<>())
-                      .put(symbol, price);
-                }
+            String brokerId = text(s, "broker_order_id");
+            Long qtyFilled = whole(s, "qty_filled");
+            Long remainingAfter = whole(s, "remaining_qty_after");
+            BigDecimal price = decimal(s, "avg_fill_price");
+            if (qtyFilled != null && qtyFilled > 0 && price != null) {
+              String dedupeKey = brokerId + ":" + qtyFilled + ":" + remainingAfter;
+              Set<String> seen = sellFillSeenKeyByWfId.computeIfAbsent(wfId, k -> new HashSet<>());
+              if (seen.add(dedupeKey)) {
+                sellFillQtyByWfId
+                    .computeIfAbsent(wfId, k -> new ArrayList<>())
+                    .add(new long[] {qtyFilled});
+                sellFillPriceByWfId.computeIfAbsent(wfId, k -> new ArrayList<>()).add(price);
               }
             }
           }
         }
 
         default -> {
-          // Other kinds (NextSessionFlattened, NextSessionFlattenRequested, PositionClosed)
-          // are carried but not directly processed here.
+          // NextSessionFlattened, NextSessionFlattenRequested, PositionClosed — context only.
         }
-      }
-    }
-
-    // Resolve BounceQuote rows from "@wf:<wfId>" keys to et_date keys by matching workflow_id
-    // to the et_date seen in BounceDecision rows from the same workflow.
-    Map<String, String> wfToEtDate = new LinkedHashMap<>();
-    for (BounceRow r : rows) {
-      if (KIND_DECISION.equals(r.kind())) {
-        String etDate = text(r.subject(), "et_date");
-        if (etDate != null && r.workflowId() != null) {
-          wfToEtDate.put(r.workflowId(), etDate);
-        }
-      }
-    }
-    // Also derive et_date for session skips (from occurred_at).
-    for (BounceRow r : rows) {
-      if (KIND_SESSION_SKIP.equals(r.kind()) && r.workflowId() != null) {
-        String etDate = r.at().atZone(ET).toLocalDate().toString();
-        wfToEtDate.putIfAbsent(r.workflowId(), etDate);
-      }
-    }
-
-    // Re-index BounceQuote maps from "@wf:<wfId>" to actual et_date.
-    Map<String, Map<String, BounceRow>> resolvedEntryQuote = new LinkedHashMap<>();
-    for (Map.Entry<String, Map<String, BounceRow>> e : entryQuoteByDateAndSymbol.entrySet()) {
-      String key = e.getKey();
-      if (key.startsWith("@wf:")) {
-        String wfId = key.substring(4);
-        String etDate = wfToEtDate.get(wfId);
-        if (etDate != null) {
-          resolvedEntryQuote.merge(
-              etDate,
-              e.getValue(),
-              (a, b) -> {
-                a.putAll(b);
-                return a;
-              });
-        }
-      } else {
-        resolvedEntryQuote.merge(
-            key,
-            e.getValue(),
-            (a, b) -> {
-              a.putAll(b);
-              return a;
-            });
-      }
-    }
-    Map<String, Map<String, BounceRow>> resolvedNextOpenQuote = new LinkedHashMap<>();
-    for (Map.Entry<String, Map<String, BounceRow>> e : nextOpenQuoteByDateAndSymbol.entrySet()) {
-      String key = e.getKey();
-      if (key.startsWith("@wf:")) {
-        String wfId = key.substring(4);
-        String etDate = wfToEtDate.get(wfId);
-        if (etDate != null) {
-          resolvedNextOpenQuote.merge(
-              etDate,
-              e.getValue(),
-              (a, b) -> {
-                a.putAll(b);
-                return a;
-              });
-        }
-      } else {
-        resolvedNextOpenQuote.merge(
-            key,
-            e.getValue(),
-            (a, b) -> {
-              a.putAll(b);
-              return a;
-            });
       }
     }
 
@@ -395,18 +344,16 @@ public final class BounceReader {
       String symbol = de.getKey();
       JsonNode ds = de.getValue().subject();
 
-      // Entry BounceQuote for the entry mark.
-      BounceRow entryQuoteRow = resolvedEntryQuote.getOrDefault(todayStr, Map.of()).get(symbol);
-
+      BounceRow entryQuoteRow =
+          entryQuoteByDateAndSymbol.getOrDefault(todayStr, Map.of()).get(symbol);
       String occ = entryQuoteRow != null ? text(entryQuoteRow.subject(), "occ") : null;
       BigDecimal bid = entryQuoteRow != null ? decimal(entryQuoteRow.subject(), "bid") : null;
       BigDecimal ask = entryQuoteRow != null ? decimal(entryQuoteRow.subject(), "ask") : null;
 
-      // Determine entry state.
       BounceRow stateRow = entryStateByDateAndSymbol.getOrDefault(todayStr, Map.of()).get(symbol);
       EntryState entryState = entryState(stateRow);
 
-      FundRow fund =
+      todayFunds.add(
           new FundRow(
               symbol,
               text(ds, "decision"),
@@ -422,16 +369,15 @@ public final class BounceReader {
               bid,
               ask,
               text(ds, "expiry"),
-              entryState);
-      todayFunds.add(fund);
+              entryState));
     }
 
     // -----------------------------------------------------------------------
-    // Build open lots (filtered to this strategy's bounce positions)
+    // Fix 6: open lots filtered by strategy_id only (not bounce/ signal prefix).
+    // scheduled_exit_at falls back to EntryFilled matching option_symbol.
     // -----------------------------------------------------------------------
 
-    // Index EntryFilled by contract_symbol (option_symbol field) for joining.
-    // Keep the most-recent EntryFilled per contract symbol (or per workflow_id).
+    // Index EntryFilled by position_workflow_id for primary lookup.
     Map<String, BounceRow> entryFilledByPositionWfId = new LinkedHashMap<>();
     for (Map<String, BounceRow> bySymbol : entryFilledByDateAndSymbol.values()) {
       for (BounceRow r : bySymbol.values()) {
@@ -447,14 +393,16 @@ public final class BounceReader {
       if (!strategyId.equals(pos.strategyId())) {
         continue;
       }
-      // Verify this is a bounce position: entrySignalId starts with "bounce/"
-      String entrySignalId = WorkflowIds.entrySignalIdFromPosition(pos.workflowId());
-      if (entrySignalId == null || !entrySignalId.startsWith("bounce/")) {
-        continue;
-      }
+      // Fix 6: filter by strategy_id only — the bounce/ signal prefix check is removed so that
+      // recon-adopted positions (whose entry signal id is not "bounce/...") are still shown.
 
       String scheduledExitAt = null;
+      // Primary: match by position_workflow_id
       BounceRow ef = entryFilledByPositionWfId.get(pos.workflowId());
+      if (ef == null) {
+        // Fallback: match by contract_symbol (option_symbol field in EntryFilled subject)
+        ef = findEntryFilledByOptionSymbol(entryFilledByDateAndSymbol, pos.contractSymbol());
+      }
       if (ef != null) {
         scheduledExitAt = text(ef.subject(), "scheduled_exit_at");
       }
@@ -469,12 +417,12 @@ public final class BounceReader {
     }
 
     // -----------------------------------------------------------------------
-    // Build history rows (all et_dates before today that have a BounceDecision)
+    // Fix 4: history includes only days with an entry BounceQuote with a non-null occ.
+    // Fix 4: history is newest first.
+    // Fix 5: sell price is quantity-weighted across all matching PartialExitFilled rows.
     // -----------------------------------------------------------------------
 
     List<HistoryRow> historyRows = new ArrayList<>();
-    // Collect all (et_date, symbol) pairs from BounceDecision rows, excluding today.
-    // Use a LinkedHashMap to dedup by (et_date, symbol) and preserve order.
     Map<String, Map<String, Boolean>> historySeen = new LinkedHashMap<>();
     for (BounceRow r : rows) {
       if (!KIND_DECISION.equals(r.kind())) {
@@ -491,37 +439,45 @@ public final class BounceReader {
     for (Map.Entry<String, Map<String, Boolean>> dateEntry : historySeen.entrySet()) {
       String etDate = dateEntry.getKey();
       for (String symbol : dateEntry.getValue().keySet()) {
-        // Entry quote (ask_entry)
-        BounceRow eq = resolvedEntryQuote.getOrDefault(etDate, Map.of()).get(symbol);
-        BigDecimal askEntry = eq != null ? decimal(eq.subject(), "ask") : null;
+        // Fix 4: skip days where no contract was picked (no entry BounceQuote with an occ).
+        BounceRow eq = entryQuoteByDateAndSymbol.getOrDefault(etDate, Map.of()).get(symbol);
+        if (eq == null) {
+          continue;
+        }
+        String occ = text(eq.subject(), "occ");
+        if (occ == null) {
+          continue;
+        }
 
-        // Next-open quote (bid_next_open)
-        BounceRow nq = resolvedNextOpenQuote.getOrDefault(etDate, Map.of()).get(symbol);
+        BigDecimal askEntry = decimal(eq.subject(), "ask");
+
+        BounceRow nq = nextOpenQuoteByDateAndSymbol.getOrDefault(etDate, Map.of()).get(symbol);
         BigDecimal bidNextOpen = nq != null ? decimal(nq.subject(), "bid") : null;
 
-        // OCC from entry quote
-        String occ = eq != null ? text(eq.subject(), "occ") : null;
-
-        // quote_pct = (bid_next_open - ask_entry) / ask_entry
         BigDecimal quotePct = null;
         if (askEntry != null && askEntry.signum() > 0 && bidNextOpen != null) {
           quotePct = bidNextOpen.subtract(askEntry).divide(askEntry, 4, RoundingMode.HALF_UP);
         }
 
-        // fill_price from EntryFilled.avg_fill_price
         BounceRow ef = entryFilledByDateAndSymbol.getOrDefault(etDate, Map.of()).get(symbol);
         BigDecimal fillPrice = ef != null ? decimal(ef.subject(), "avg_fill_price") : null;
+        Long entryFilledQty = ef != null ? whole(ef.subject(), "filled_qty") : null;
 
-        // sell_price from PartialExitFilled (signal_id=flatten-next_session)
-        BigDecimal sellPrice = sellPriceByDateAndSymbol.getOrDefault(etDate, Map.of()).get(symbol);
+        // Fix 5: compute quantity-weighted sell price from all matching PartialExitFilled rows,
+        // keyed by the position workflow id from EntryFilled.
+        BigDecimal sellPrice = null;
+        if (ef != null) {
+          String posWfId = text(ef.subject(), "position_workflow_id");
+          sellPrice =
+              computeWeightedSellPrice(
+                  posWfId, entryFilledQty, sellFillQtyByWfId, sellFillPriceByWfId);
+        }
 
-        // fill_pct = (sell_price - fill_price) / fill_price
         BigDecimal fillPct = null;
         if (fillPrice != null && fillPrice.signum() > 0 && sellPrice != null) {
           fillPct = sellPrice.subtract(fillPrice).divide(fillPrice, 4, RoundingMode.HALF_UP);
         }
 
-        // state: "traded" if there's a fill_price (order was filled); "untraded" otherwise.
         String state = fillPrice != null ? "traded" : "untraded";
 
         historyRows.add(
@@ -539,13 +495,16 @@ public final class BounceReader {
       }
     }
 
+    // Fix 4: sort history newest first.
+    historyRows.sort(Comparator.comparing(HistoryRow::etDate).reversed());
+
     // -----------------------------------------------------------------------
-    // Compose the result
+    // Compose the result — openStatus is "ok" here; callers override when needed.
     // -----------------------------------------------------------------------
 
     StrategyEntry strategyEntry =
         new StrategyEntry(
-            strategyId, todayStr, "ok", sessionSkipReason, todayFunds, openLots, historyRows);
+            strategyId, todayStr, "ok", sessionSkipReason, todayFunds, openLots, "ok", historyRows);
 
     return new StrategyResult("ok", List.of(strategyEntry));
   }
@@ -655,5 +614,62 @@ public final class BounceReader {
   private static Long whole(JsonNode subject, String key) {
     BigDecimal v = decimal(subject, key);
     return v == null ? null : v.longValue();
+  }
+
+  /**
+   * Fix 6: searches all EntryFilled rows for one whose {@code option_symbol} matches {@code
+   * contractSymbol}. Returns the first match, or {@code null} if none found.
+   */
+  private static BounceRow findEntryFilledByOptionSymbol(
+      Map<String, Map<String, BounceRow>> entryFilledByDateAndSymbol, String contractSymbol) {
+    if (contractSymbol == null) {
+      return null;
+    }
+    for (Map<String, BounceRow> bySymbol : entryFilledByDateAndSymbol.values()) {
+      for (BounceRow r : bySymbol.values()) {
+        if (contractSymbol.equals(text(r.subject(), "option_symbol"))) {
+          return r;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Fix 5: computes the quantity-weighted sell price from all PartialExitFilled rows collected for
+   * the position workflow. Returns {@code null} when the total sold quantity is less than the entry
+   * filled quantity (position not yet fully closed) or when there are no sell fills.
+   *
+   * @param posWfId the position workflow id from the EntryFilled subject
+   * @param entryFilledQty the entry filled quantity; if null the qty check is skipped
+   */
+  private static BigDecimal computeWeightedSellPrice(
+      String posWfId,
+      Long entryFilledQty,
+      Map<String, List<long[]>> sellFillQtyByWfId,
+      Map<String, List<BigDecimal>> sellFillPriceByWfId) {
+    if (posWfId == null) {
+      return null;
+    }
+    List<long[]> qtys = sellFillQtyByWfId.get(posWfId);
+    List<BigDecimal> prices = sellFillPriceByWfId.get(posWfId);
+    if (qtys == null || qtys.isEmpty()) {
+      return null;
+    }
+    long totalQty = 0;
+    BigDecimal totalWeighted = BigDecimal.ZERO;
+    for (int i = 0; i < qtys.size(); i++) {
+      long q = qtys.get(i)[0];
+      totalQty += q;
+      totalWeighted = totalWeighted.add(prices.get(i).multiply(BigDecimal.valueOf(q)));
+    }
+    if (totalQty <= 0) {
+      return null;
+    }
+    // Only report the sell price when the sold quantity covers the entry filled quantity.
+    if (entryFilledQty != null && totalQty < entryFilledQty) {
+      return null;
+    }
+    return totalWeighted.divide(BigDecimal.valueOf(totalQty), 4, RoundingMode.HALF_UP);
   }
 }

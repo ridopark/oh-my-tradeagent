@@ -104,6 +104,7 @@ class BounceControllerWebMvcTest {
             null,
             List.of(fund),
             List.of(open),
+            "ok",
             List.of(history));
 
     when(bounceService.bounce(eq("staging_paper"), any()))
@@ -115,6 +116,7 @@ class BounceControllerWebMvcTest {
         .andExpect(jsonPath("$.strategies[0].strategy_id").value("closing-bell-bounce-v1"))
         .andExpect(jsonPath("$.strategies[0].et_date").value("2026-12-24"))
         .andExpect(jsonPath("$.strategies[0].status").value("ok"))
+        .andExpect(jsonPath("$.strategies[0].open_status").value("ok"))
         .andExpect(jsonPath("$.strategies[0].funds[0].symbol").value("SPY"))
         .andExpect(jsonPath("$.strategies[0].funds[0].decision").value("C"))
         .andExpect(jsonPath("$.strategies[0].funds[0].entry.state").value("filled"))

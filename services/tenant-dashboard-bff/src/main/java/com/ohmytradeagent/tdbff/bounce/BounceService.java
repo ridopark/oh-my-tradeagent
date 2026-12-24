@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ohmytradeagent.tdbff.bounce.BounceReader.BounceRow;
 import com.ohmytradeagent.tdbff.bounce.BounceReader.StrategyResult;
-import com.ohmytradeagent.tdbff.platform.TenantStrategyResolver;
 import com.ohmytradeagent.tdbff.positions.PositionsReader;
 import com.ohmytradeagent.tdbff.positions.PositionsReader.OpenPosition;
 import java.time.LocalDate;
@@ -59,17 +58,14 @@ public class BounceService {
 
   private final DSLContext orchestratorDsl;
   private final ObjectMapper objectMapper;
-  private final TenantStrategyResolver strategyResolver;
   private final PositionsReader positionsReader;
 
   public BounceService(
       @Qualifier("orchestratorDsl") DSLContext orchestratorDsl,
       ObjectMapper objectMapper,
-      TenantStrategyResolver strategyResolver,
       PositionsReader positionsReader) {
     this.orchestratorDsl = orchestratorDsl;
     this.objectMapper = objectMapper;
-    this.strategyResolver = strategyResolver;
     this.positionsReader = positionsReader;
   }
 
@@ -82,25 +78,53 @@ public class BounceService {
    * today's.
    */
   public StrategyResult bounce(String tenantId, LocalDate today) {
+    // Fix 1: find only strategies that have bounce activity — do NOT query all tenant strategies.
+    List<String> bouncingIds = findBouncingStrategyIds(tenantId);
+    if (bouncingIds.isEmpty()) {
+      return new StrategyResult("ok", List.of());
+    }
+
+    // Fix 2: call openPositions only when bounce strategies exist; track success/failure.
+    String openStatus;
     List<OpenPosition> openPositions;
     try {
       openPositions = positionsReader.openPositions(tenantId);
+      openStatus = "ok";
     } catch (RuntimeException e) {
       log.warn("open-positions read failed for bounce tenant={}: {}", tenantId, e.getMessage());
       openPositions = List.of();
+      openStatus = "unknown";
     }
 
     List<BounceReader.StrategyEntry> allEntries = new ArrayList<>();
-    for (String strategyId : strategyResolver.strategyIdsForTenant(tenantId)) {
+    for (String strategyId : bouncingIds) {
       List<BounceRow> rows = queryRows(tenantId, strategyId);
       StrategyResult sr = BounceReader.derive(tenantId, strategyId, rows, today, openPositions);
       if ("unknown".equals(sr.status())) {
-        // Cap hit: surface it as the overall result for this strategy (single-strategy unknown).
         allEntries.add(
             new BounceReader.StrategyEntry(
-                strategyId, today.toString(), "unknown", null, List.of(), List.of(), List.of()));
+                strategyId,
+                today.toString(),
+                "unknown",
+                null,
+                List.of(),
+                List.of(),
+                openStatus,
+                List.of()));
       } else {
-        allEntries.addAll(sr.strategies());
+        // Fix 2: patch each entry with the actual openStatus from this positions read.
+        for (BounceReader.StrategyEntry e : sr.strategies()) {
+          allEntries.add(
+              new BounceReader.StrategyEntry(
+                  e.strategyId(),
+                  e.etDate(),
+                  e.status(),
+                  e.sessionSkipReason(),
+                  e.funds(),
+                  e.open(),
+                  openStatus,
+                  e.history()));
+        }
       }
     }
 
@@ -108,10 +132,35 @@ public class BounceService {
   }
 
   /**
+   * Fix 1: returns the strategy ids for this tenant that have at least one {@code BounceDecision}
+   * or {@code BounceSessionSkip} row since {@link #HISTORY_FROM}. Called once per request; each
+   * strategy returned will then have its full row set fetched by {@link #queryRows}.
+   *
+   * <p>Package-private for testability (overridable in a test subclass).
+   */
+  List<String> findBouncingStrategyIds(String tenantId) {
+    OffsetDateTime from = HISTORY_FROM.atStartOfDay(BounceReader.ET).toOffsetDateTime();
+    return orchestratorDsl
+        .selectDistinct(DSL.field("strategy_id", String.class))
+        .from(DSL.table("audit_log"))
+        .where(
+            DSL.field("tenant_id", String.class)
+                .eq(tenantId)
+                .and(
+                    DSL.field("kind", String.class)
+                        .in(BounceReader.KIND_DECISION, BounceReader.KIND_SESSION_SKIP))
+                .and(DSL.field("occurred_at", OffsetDateTime.class).ge(from)))
+        .orderBy(DSL.field("strategy_id").asc())
+        .fetch(DSL.field("strategy_id", String.class));
+  }
+
+  /**
    * Queries audit rows for one strategy. Returns null when the row count hits the cap (the caller
    * treats null as unknown).
+   *
+   * <p>Package-private for testability (overridable in a test subclass).
    */
-  private List<BounceRow> queryRows(String tenantId, String strategyId) {
+  List<BounceRow> queryRows(String tenantId, String strategyId) {
     OffsetDateTime from = HISTORY_FROM.atStartOfDay(BounceReader.ET).toOffsetDateTime();
 
     Result<Record4<OffsetDateTime, String, String, String>> fetched =

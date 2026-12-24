@@ -135,6 +135,7 @@ public class BounceController {
     m.put("et_date", entry.etDate());
     m.put("status", entry.status());
     m.put("session_skip_reason", entry.sessionSkipReason());
+    m.put("open_status", entry.openStatus());
     m.put("funds", funds);
     m.put("open", open);
     m.put("history", history);

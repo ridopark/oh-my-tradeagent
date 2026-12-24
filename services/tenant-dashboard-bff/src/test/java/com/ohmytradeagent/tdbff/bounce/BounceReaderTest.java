@@ -185,18 +185,19 @@ class BounceReaderTest {
   // Session skip day
   // -----------------------------------------------------------------------
 
-  // A session skip alone (no BounceDecision anywhere) means no recorded decisions → the section
-  // is hidden. The plan says: "A tenant with no BounceDecision rows → strategies: []".
+  // Fix 3: a session skip on its own is enough to show the strategy (first days may all be skips).
   @Test
-  void sessionSkipWithNoDecisions_strategiesEmpty() {
+  void sessionSkipWithNoDecisions_strategyIsShown() {
     List<BounceRow> rows =
         List.of(row(DEC_24, "15:55:00", "BounceSessionSkip", SESSION_24, "{\"reason\":\"fomc\"}"));
 
     StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
 
     assertThat(result.status()).isEqualTo("ok");
-    // No BounceDecision rows → section is hidden.
-    assertThat(result.strategies()).isEmpty();
+    // Fix 3: a skip-only strategy is shown so the operator knows the check ran but was skipped.
+    assertThat(result.strategies()).hasSize(1);
+    assertThat(result.strategies().get(0).sessionSkipReason()).isEqualTo("fomc");
+    assertThat(result.strategies().get(0).history()).isEmpty();
   }
 
   // When a session skip happens on a day that is within a strategy that has prior decisions,
@@ -213,6 +214,15 @@ class BounceReaderTest {
                 "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
                     + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
                     + "\"max_contracts\":100}"),
+            // Fix 4: entry BounceQuote with an occ is required for a history row.
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"),
             row(DEC_24, "15:55:00", "BounceSessionSkip", SESSION_24, "{\"reason\":\"fomc\"}"));
 
     StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
@@ -588,17 +598,11 @@ class BounceReaderTest {
   // -----------------------------------------------------------------------
 
   @Test
-  void noBounceDecisionRows_emptyStrategies() {
-    // Only a session skip row, no BounceDecision
-    List<BounceRow> rows =
-        List.of(row(DEC_24, "15:55:00", "BounceSessionSkip", SESSION_24, "{\"reason\":\"fomc\"}"));
+  void noBouncingRows_emptyStrategies() {
+    // No BounceDecision or BounceSessionSkip rows → section is hidden.
+    List<BounceRow> rows = List.of(); // truly empty
 
     StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
-    // A session skip IS a bounce day — the strategy should appear
-    // but we should still have an entry since it's a valid skip.
-    // The rule is: empty when there are no BounceDecision rows at all AND no skip rows.
-    // Actually re-reading the plan: "A tenant with no BounceDecision rows → strategies: []"
-    // So session skip alone is NOT enough to show the strategy.
     assertThat(result.strategies()).isEmpty();
   }
 
@@ -694,6 +698,437 @@ class BounceReaderTest {
     StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
     // Should have one history entry for SPY on DEC_23, not two
     assertThat(result.strategies().get(0).history()).hasSize(1);
+  }
+
+  // -----------------------------------------------------------------------
+  // Fix 3: strategy with only BounceSessionSkip rows must be returned
+  // -----------------------------------------------------------------------
+
+  @Test
+  void sessionSkipOnly_strategyIsShown() {
+    // Before fix 3: strategies would be empty when no BounceDecision rows.
+    // After fix 3: a strategy with only BounceSessionSkip rows is returned (first days are skips).
+    List<BounceRow> rows =
+        List.of(row(DEC_24, "15:55:00", "BounceSessionSkip", SESSION_24, "{\"reason\":\"fomc\"}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    assertThat(result.strategies()).hasSize(1);
+    BounceReader.StrategyEntry entry = result.strategies().get(0);
+    assertThat(entry.sessionSkipReason()).isEqualTo("fomc");
+    assertThat(entry.funds()).isEmpty();
+    assertThat(entry.history()).isEmpty();
+  }
+
+  // -----------------------------------------------------------------------
+  // Fix 4: history only contains days where a contract was picked
+  // (entry BounceQuote with a non-null occ). No-pick days must not appear.
+  // History must be newest first.
+  // -----------------------------------------------------------------------
+
+  @Test
+  void history_noEntryQuote_notInHistory() {
+    // BounceDecision for DEC_23 but no entry BounceQuote → no history row.
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":\"stale_quote\",\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    assertThat(result.strategies().get(0).history()).isEmpty();
+  }
+
+  @Test
+  void history_entryQuoteNullOcc_notInHistory() {
+    // BounceQuote with reason=no_chain has occ=null → no contract picked → no history row.
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":null,\"reason\":\"no_chain\",\"expiry\":null,"
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":null,"
+                    + "\"bid\":null,\"ask\":null,\"reason\":\"no_chain\"}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    assertThat(result.strategies().get(0).history()).isEmpty();
+  }
+
+  private static final LocalDate DEC_22 = LocalDate.of(2026, 12, 22);
+  private static final String SESSION_22 = BASE + "/bounce-session/2026-12-22";
+
+  @Test
+  void history_newestFirst() {
+    // DEC_22 and DEC_23 decisions with entry BounceQuotes; today is DEC_24.
+    // History must be newest first: DEC_23 at index 0, DEC_22 at index 1.
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_22,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_22,
+                "{\"et_date\":\"2026-12-22\",\"symbol\":\"SPY\",\"price\":577.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_22,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_22,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.00,\"ask\":1.10,\"reason\":null}"),
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    List<BounceReader.HistoryRow> history = result.strategies().get(0).history();
+    assertThat(history).hasSize(2);
+    assertThat(history.get(0).etDate()).isEqualTo("2026-12-23"); // newest first
+    assertThat(history.get(1).etDate()).isEqualTo("2026-12-22");
+  }
+
+  // -----------------------------------------------------------------------
+  // Fix 5: sell price is quantity-weighted across all PartialExitFilled rows;
+  // set only when total sold qty covers entry filled qty; dedup on retry.
+  // -----------------------------------------------------------------------
+
+  @Test
+  void sellPrice_weighted_twoPartialFills() {
+    // Entry: filled_qty=66. Two flatten fills: 40@1.35 and 26@1.42.
+    // Weighted avg = (40*1.35 + 26*1.42) / 66 = (54.00 + 36.92) / 66 = 90.92 / 66 ≈ 1.3776
+    String posWfId = SPY_POS;
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"),
+            row(
+                DEC_23,
+                "15:55:05",
+                "EntryFilled",
+                SESSION_23 + "-spy",
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\","
+                    + "\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\",\"filled_qty\":66,\"avg_fill_price\":1.21,"
+                    + "\"limit_price\":1.20,\"scheduled_exit_at\":\"2026-12-24T14:45:00Z\","
+                    + "\"position_workflow_id\":\""
+                    + posWfId
+                    + "\"}"),
+            row(
+                DEC_24,
+                "09:45:01",
+                "PartialExitFilled",
+                posWfId,
+                "{\"signal_id\":\"flatten-next_session\","
+                    + "\"qty_filled\":40,\"remaining_qty_after\":26,"
+                    + "\"broker_order_id\":\"ord-limit-1\","
+                    + "\"avg_fill_price\":1.35,\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\"}"),
+            row(
+                DEC_24,
+                "09:45:02",
+                "PartialExitFilled",
+                posWfId,
+                "{\"signal_id\":\"flatten-next_session\","
+                    + "\"qty_filled\":26,\"remaining_qty_after\":0,"
+                    + "\"broker_order_id\":\"ord-mkt-2\","
+                    + "\"avg_fill_price\":1.42,\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\"}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    BounceReader.HistoryRow h = result.strategies().get(0).history().get(0);
+    assertThat(h.fillPrice()).isEqualByComparingTo("1.21");
+    // Weighted avg sell price
+    BigDecimal expected =
+        new BigDecimal("40")
+            .multiply(new BigDecimal("1.35"))
+            .add(new BigDecimal("26").multiply(new BigDecimal("1.42")))
+            .divide(new BigDecimal("66"), 4, java.math.RoundingMode.HALF_UP);
+    assertThat(h.sellPrice()).isEqualByComparingTo(expected);
+    assertThat(h.sellPrice()).isNotNull();
+  }
+
+  @Test
+  void sellPrice_notSet_whenTotalQtyBelowFilledQty() {
+    // Entry: filled_qty=66. Only 30 sold so far — position not fully closed.
+    // sell_price and fill_pct must be null (incomplete sale).
+    String posWfId = SPY_POS;
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"),
+            row(
+                DEC_23,
+                "15:55:05",
+                "EntryFilled",
+                SESSION_23 + "-spy",
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\","
+                    + "\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\",\"filled_qty\":66,\"avg_fill_price\":1.21,"
+                    + "\"limit_price\":1.20,\"scheduled_exit_at\":\"2026-12-24T14:45:00Z\","
+                    + "\"position_workflow_id\":\""
+                    + posWfId
+                    + "\"}"),
+            row(
+                DEC_24,
+                "09:45:01",
+                "PartialExitFilled",
+                posWfId,
+                "{\"signal_id\":\"flatten-next_session\","
+                    + "\"qty_filled\":30,\"remaining_qty_after\":36,"
+                    + "\"broker_order_id\":\"ord-partial\","
+                    + "\"avg_fill_price\":1.38,\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\"}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    BounceReader.HistoryRow h = result.strategies().get(0).history().get(0);
+    assertThat(h.sellPrice()).isNull();
+    assertThat(h.fillPct()).isNull();
+  }
+
+  @Test
+  void sellPrice_deduplicated_onTemporalRetry() {
+    // Same PartialExitFilled row emitted twice (Temporal retry).
+    // Dedup by (broker_order_id, qty_filled, remaining_qty_after): count it once.
+    // Total sold = 66 (not 132), sell_price = 1.38, not 1.38 from double-counted.
+    String posWfId = SPY_POS;
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"),
+            row(
+                DEC_23,
+                "15:55:05",
+                "EntryFilled",
+                SESSION_23 + "-spy",
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\","
+                    + "\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\",\"filled_qty\":66,\"avg_fill_price\":1.21,"
+                    + "\"limit_price\":1.20,\"scheduled_exit_at\":\"2026-12-24T14:45:00Z\","
+                    + "\"position_workflow_id\":\""
+                    + posWfId
+                    + "\"}"),
+            // Same fill emitted twice (Temporal retry)
+            row(
+                DEC_24,
+                "09:45:01",
+                "PartialExitFilled",
+                posWfId,
+                "{\"signal_id\":\"flatten-next_session\","
+                    + "\"qty_filled\":66,\"remaining_qty_after\":0,"
+                    + "\"broker_order_id\":\"ord-flat\","
+                    + "\"avg_fill_price\":1.38,\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\"}"),
+            row(
+                DEC_24,
+                "09:45:01",
+                "PartialExitFilled",
+                posWfId,
+                "{\"signal_id\":\"flatten-next_session\","
+                    + "\"qty_filled\":66,\"remaining_qty_after\":0,"
+                    + "\"broker_order_id\":\"ord-flat\","
+                    + "\"avg_fill_price\":1.38,\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\"}"));
+
+    StrategyResult result = BounceReader.derive(TENANT, STRATEGY, rows, DEC_24);
+
+    BounceReader.HistoryRow h = result.strategies().get(0).history().get(0);
+    // After dedup, total qty = 66 (not 132), sell_price is set
+    assertThat(h.sellPrice()).isEqualByComparingTo("1.38");
+    assertThat(h.fillPct()).isNotNull();
+  }
+
+  // -----------------------------------------------------------------------
+  // Fix 6: open lots filtered by strategy_id only (not bounce/ signal prefix).
+  // scheduled_exit_at falls back to EntryFilled matching contract_symbol.
+  // -----------------------------------------------------------------------
+
+  private static final String SPY_POS_ADOPTED =
+      BASE + "/pos/" + SPY_OCC + "/adopt/SPY261231C00580000";
+
+  @Test
+  void openLot_reconAdoptedPosition_shown() {
+    // Position adopted by recon: workflowId does NOT contain bounce/ in entry signal.
+    // Currently filtered out (entrySignalId does not start with "bounce/").
+    // After fix 6: shown because strategy_id matches.
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"));
+
+    com.ohmytradeagent.tdbff.positions.PositionsReader.OpenPosition adoptedPos =
+        new com.ohmytradeagent.tdbff.positions.PositionsReader.OpenPosition(
+            SPY_POS_ADOPTED,
+            STRATEGY,
+            SPY_OCC,
+            66L,
+            new BigDecimal("1.21"),
+            new BigDecimal("12826.00"));
+
+    StrategyResult result =
+        BounceReader.derive(TENANT, STRATEGY, rows, DEC_24, List.of(adoptedPos));
+
+    // After fix 6: adopted position should appear in open lots
+    assertThat(result.strategies().get(0).open()).hasSize(1);
+    assertThat(result.strategies().get(0).open().get(0).workflowId()).isEqualTo(SPY_POS_ADOPTED);
+  }
+
+  @Test
+  void openLot_fallback_scheduledExitAt_byContractSymbol() {
+    // Open position whose workflowId doesn't match any EntryFilled's position_workflow_id,
+    // but the contract_symbol matches an EntryFilled's option_symbol.
+    // scheduled_exit_at must be derived from that EntryFilled.
+    String entryFilledWfId = SESSION_23 + "-spy";
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_23,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_23,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"),
+            row(
+                DEC_23,
+                "15:55:01",
+                "BounceQuote",
+                SESSION_23,
+                "{\"symbol\":\"SPY\",\"mark\":\"entry\",\"occ\":\""
+                    + SPY_OCC
+                    + "\",\"bid\":1.10,\"ask\":1.20,\"reason\":null}"),
+            // EntryFilled records SPY_POS as position_workflow_id,
+            // but the open position has a different id (SPY_POS_ADOPTED)
+            row(
+                DEC_23,
+                "15:55:05",
+                "EntryFilled",
+                entryFilledWfId,
+                "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\","
+                    + "\"option_symbol\":\""
+                    + SPY_OCC
+                    + "\",\"filled_qty\":66,\"avg_fill_price\":1.21,"
+                    + "\"limit_price\":1.20,\"scheduled_exit_at\":\"2026-12-29T14:45:00Z\","
+                    + "\"position_workflow_id\":\""
+                    + SPY_POS
+                    + "\"}"));
+
+    // Open position with a DIFFERENT workflowId than what EntryFilled recorded
+    com.ohmytradeagent.tdbff.positions.PositionsReader.OpenPosition adoptedPos =
+        new com.ohmytradeagent.tdbff.positions.PositionsReader.OpenPosition(
+            SPY_POS_ADOPTED, // different from SPY_POS in EntryFilled
+            STRATEGY,
+            SPY_OCC,
+            66L,
+            new BigDecimal("1.21"),
+            new BigDecimal("12826.00"));
+
+    StrategyResult result =
+        BounceReader.derive(TENANT, STRATEGY, rows, DEC_24, List.of(adoptedPos));
+
+    assertThat(result.strategies().get(0).open()).hasSize(1);
+    // scheduled_exit_at should be found by contract_symbol fallback
+    assertThat(result.strategies().get(0).open().get(0).scheduledExitAt())
+        .isEqualTo("2026-12-29T14:45:00Z");
   }
 
   // -----------------------------------------------------------------------
