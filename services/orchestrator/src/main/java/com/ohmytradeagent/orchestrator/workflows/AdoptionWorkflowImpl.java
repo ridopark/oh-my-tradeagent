@@ -226,7 +226,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     // The MarketCalendarActivity call is guarded by a null-check so old histories (config never
     // had the field) replay unchanged — no new Temporal command is recorded for a null field.
     // Falls back to the next weekday when the calendar activity fails or cannot answer.
-    Instant scheduledExitAt = resolveScheduledExitAt(config, tenantId, strategyId, occ);
+    Instant scheduledExitAt =
+        resolveScheduledExitAt(config, tenantId, strategyId, occ, posWfId, entrySignalId);
 
     PositionWorkflowInput posInput =
         buildInput(
@@ -413,7 +414,12 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
    * </ol>
    */
   private Instant resolveScheduledExitAt(
-      StrategyConfig config, String tenantId, String strategyId, String occ) {
+      StrategyConfig config,
+      String tenantId,
+      String strategyId,
+      String occ,
+      String posWfId,
+      String entrySignalId) {
     if (config == null || config.getNextSessionExitEt() == null) {
       return null;
     }
@@ -428,6 +434,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
           simpleAuditEvent(
               tenantId,
               strategyId,
+              posWfId,
+              entrySignalId,
               KIND_NEXT_SESSION_EXIT_MALFORMED_ET,
               Map.of(
                   "next_session_exit_et",
@@ -462,6 +470,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
           simpleAuditEvent(
               tenantId,
               strategyId,
+              posWfId,
+              entrySignalId,
               KIND_NEXT_SESSION_EXIT_CALENDAR_FAILED,
               Map.of(
                   "reason",
@@ -476,6 +486,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
           simpleAuditEvent(
               tenantId,
               strategyId,
+              posWfId,
+              entrySignalId,
               KIND_NEXT_SESSION_EXIT_CALENDAR_FAILED,
               Map.of(
                   "reason",
@@ -494,7 +506,12 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
 
   /** Minimal audit event for observability-only (non-lifecycle) kinds in this workflow. */
   private AuditEvent simpleAuditEvent(
-      String tenantId, String strategyId, String kind, Map<String, Object> subject) {
+      String tenantId,
+      String strategyId,
+      String posWfId,
+      String entrySignalId,
+      String kind,
+      Map<String, Object> subject) {
     AuditEvent event = new AuditEvent();
     event.setSchemaVersion(1L);
     event.setTenantId(tenantId);
@@ -504,6 +521,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     event.setKind(kind);
     event.setSubject(new LinkedHashMap<>(subject));
     event.setActor("adoption");
+    event.setWorkflowId(posWfId);
+    event.setCorrelationId(entrySignalId);
     return event;
   }
 

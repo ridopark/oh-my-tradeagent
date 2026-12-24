@@ -1334,15 +1334,15 @@ class PositionWorkflowImplContinueAsNewTest {
    * continue-as-new roll. The carried run must re-arm the timer and fire the flatten when virtual
    * time reaches the exit instant.
    *
-   * <p>Setup: {@code scheduledExitAt} set 10 seconds in the future (safely past the roll so it has
+   * <p>Setup: {@code scheduledExitAt} set one hour in the future (safely past the roll so it has
    * not fired before the continuation). After the roll, the new run re-arms the timer. {@code
-   * env.sleep(11s)} advances virtual time past the exit instant; the sell should follow.
+   * env.sleep(61m)} advances virtual time past the exit instant; the sell should follow.
    */
   @Test
   void scheduledExitAt_carriedThroughContinueAsNew_timerReArmsAndSells() throws Exception {
     when(exec.placeOrder(any())).thenReturn(submittedResult());
 
-    Instant exitAt = Instant.now().plusSeconds(10);
+    Instant exitAt = Instant.now().plusSeconds(3600);
     PositionWorkflowInput in = futureInput(5);
     in.setScheduledExitAt(exitAt.toString());
     in.setExitFloorAbs(new BigDecimal("0.05"));
@@ -1362,7 +1362,7 @@ class PositionWorkflowImplContinueAsNewTest {
     assertThat(secondRunId).as("workflow rolled to a new run").isNotEqualTo(firstRunId);
 
     // Advance virtual time past the exit instant — the carried timer should fire.
-    env.sleep(Duration.ofSeconds(12));
+    env.sleep(Duration.ofMinutes(61));
 
     // Entry fills arrive via onFill (no BUY placeOrder); exactly 1 SELL is expected once the
     // next-session timer fires on the carried run.
