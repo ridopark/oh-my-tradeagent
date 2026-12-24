@@ -9,11 +9,13 @@ import com.ohmytradeagent.contract.FillSignalPayload;
 import com.ohmytradeagent.contract.JournalEntry;
 import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.StrategyConfig;
+import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.activities.ReconciliationExecActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.PositionLookupActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
+import com.ohmytradeagent.orchestrator.domain.NextSessionExit;
 import com.ohmytradeagent.orchestrator.domain.OccSymbol;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.api.enums.v1.ParentClosePolicy;
@@ -212,8 +214,22 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     // 3. Reconstruct PositionWorkflowInput from broker truth + journal + config.
     long qty = brokerLot.getQty();
 
+    // PLAN-2026-12-23 Phase 2: resolve the next-session sell instant when the config opts in.
+    // The MarketCalendarActivity call is guarded by a null-check so old histories (config never
+    // had the field) replay unchanged — no new Temporal command is recorded for a null field.
+    // Falls back to the next weekday when the calendar activity fails or cannot answer.
+    Instant scheduledExitAt = resolveScheduledExitAt(config, exec);
+
     PositionWorkflowInput posInput =
-        buildInput(tenantId, strategyId, canonicalOcc, entrySignalId, qty, entryPremium, config);
+        buildInput(
+            tenantId,
+            strategyId,
+            canonicalOcc,
+            entrySignalId,
+            qty,
+            entryPremium,
+            config,
+            scheduledExitAt);
 
     // 4. Start the PositionWorkflow as an ABANDON child with the canonical id + search attributes
     // (the child must outlive this short-lived adoption workflow). Mirrors
@@ -371,6 +387,52 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     return null;
   }
 
+  /**
+   * PLAN-2026-12-23 Phase 2: resolve the sell instant for next-session-exit when the config opts in
+   * ({@code next_session_exit_et} is non-null). Returns null when the config field is absent (the
+   * common case; no Temporal command is recorded). When the field is set, calls {@code
+   * MarketCalendarActivity.tradingDays} on the exec queue, resolves the instant via {@link
+   * NextSessionExit#forAdoption}, and falls back to the next weekday at the configured time if the
+   * calendar activity fails or cannot produce a result (the network may be down at adoption time).
+   */
+  private Instant resolveScheduledExitAt(StrategyConfig config, ReconciliationExecActivity exec) {
+    if (config == null || config.getNextSessionExitEt() == null) {
+      return null;
+    }
+    LocalTime exitEt = LocalTime.parse(config.getNextSessionExitEt());
+    ZoneId etZone = ZoneId.of("America/New_York");
+    ZonedDateTime nowEt = Instant.ofEpochMilli(Workflow.currentTimeMillis()).atZone(etZone);
+    LocalDate today = nowEt.toLocalDate();
+    try {
+      MarketCalendarActivity calendar =
+          Workflow.newActivityStub(
+              MarketCalendarActivity.class,
+              ActivityOptions.newBuilder()
+                  .setTaskQueue(
+                      ExecActivitiesFactory.taskQueueFor(
+                          config.getBrokerTarget() != null
+                              ? config.getBrokerTarget().value()
+                              : null))
+                  .setStartToCloseTimeout(Duration.ofSeconds(15))
+                  .build());
+      List<LocalDate> tradingDays = calendar.tradingDays(today, today.plusDays(10));
+      Instant resolved = NextSessionExit.forAdoption(nowEt, exitEt, tradingDays);
+      if (resolved != null) {
+        return resolved;
+      }
+    } catch (Exception calEx) {
+      // Calendar call failed; fall through to the next-weekday fallback below.
+    }
+    // Next-weekday fallback: advance from today (or today+1 if today is Sat/Sun) to the nearest
+    // weekday strictly in the future, then apply the configured exit time in ET.
+    LocalDate fallback = today;
+    do {
+      fallback = fallback.plusDays(1);
+    } while (fallback.getDayOfWeek() == java.time.DayOfWeek.SATURDAY
+        || fallback.getDayOfWeek() == java.time.DayOfWeek.SUNDAY);
+    return ZonedDateTime.of(fallback, exitEt, etZone).toInstant();
+  }
+
   private PositionWorkflowInput buildInput(
       String tenantId,
       String strategyId,
@@ -378,7 +440,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
       String entrySignalId,
       long qty,
       BigDecimal entryPremium,
-      StrategyConfig config) {
+      StrategyConfig config,
+      Instant scheduledExitAt) {
     PositionWorkflowInput posInput = new PositionWorkflowInput();
     posInput.setSchemaVersion(1L);
     posInput.setTenantId(tenantId);
@@ -422,6 +485,11 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
       posInput.setFlattenLeadMinutes(config.getFlattenLeadMinutes());
       posInput.setExitRepriceSteps(config.getExitRepriceSteps());
       posInput.setExitRepriceTick(config.getExitRepriceTick());
+    }
+    // PLAN-2026-12-23 Phase 2: carry the resolved next-session sell instant when non-null.
+    // The resolution is done in adopt() so this method stays pure (no activity calls here).
+    if (scheduledExitAt != null) {
+      posInput.setScheduledExitAt(scheduledExitAt.toString());
     }
     return posInput;
   }

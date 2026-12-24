@@ -31,11 +31,13 @@ import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.PremiumTick;
 import com.ohmytradeagent.contract.RiskBreachPayload;
 import com.ohmytradeagent.contract.StrategyConfig;
+import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.activities.ReconciliationExecActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.PositionLookupActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
+import com.ohmytradeagent.orchestrator.domain.NextSessionExit;
 import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowFailedException;
 import io.temporal.client.WorkflowOptions;
@@ -44,6 +46,7 @@ import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -95,6 +98,7 @@ class AdoptionWorkflowImplTest {
 
   private TestWorkflowEnvironment env;
   private ReconciliationExecActivity exec;
+  private MarketCalendarActivity marketCalendar;
   private StrategyActivities strategy;
   private PositionLookupActivities positionLookup;
   private AuditActivities audit;
@@ -110,6 +114,7 @@ class AdoptionWorkflowImplTest {
     env.registerSearchAttribute("TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
     env.registerSearchAttribute("ContractSymbol", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
     exec = mock(ReconciliationExecActivity.class);
+    marketCalendar = mock(MarketCalendarActivity.class);
     strategy = mock(StrategyActivities.class);
     positionLookup = mock(PositionLookupActivities.class);
     audit = mock(AuditActivities.class);
@@ -128,8 +133,12 @@ class AdoptionWorkflowImplTest {
 
     // Exec broker-truth lives on a DISTINCT queue — the adoption path only reaches it by routing
     // through the exec task queue, which is the whole point of #285.
+    // MarketCalendarActivity is also on the exec queue (PLAN-2026-12-23 Phase 2: trading-calendar
+    // lookup for next-session-exit resolution). Registered here so tests that set
+    // next_session_exit_et on the config can mock it; existing tests that leave the field null
+    // never trigger the activity call.
     Worker brokerWorker = env.newWorker(EXEC_QUEUE);
-    brokerWorker.registerActivitiesImplementations(exec);
+    brokerWorker.registerActivitiesImplementations(exec, marketCalendar);
 
     env.start();
   }
@@ -356,6 +365,76 @@ class AdoptionWorkflowImplTest {
         .isEqualByComparingTo(new BigDecimal("7.84"));
     // Marker distinguishing an adoption-synthesized fill from a normal broker fill.
     assertThat(subject).containsEntry("recovery", "adopted");
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: when {@code next_session_exit_et} is set on the config, the adoption
+   * workflow calls {@code MarketCalendarActivity.tradingDays} on the exec queue, resolves the sell
+   * instant via {@link NextSessionExit#forAdoption}, and sets it on the started child input.
+   */
+  @Test
+  void nextSessionExitEt_set_setsScheduledExitAtOnStartedChild() {
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+
+    // Config with next_session_exit_et = 09:45 (the bounce-strategy sell time).
+    StrategyConfig cfg = config(Boolean.FALSE);
+    cfg.setNextSessionExitEt("09:45");
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(cfg);
+
+    // Calendar returns two upcoming trading days (the resolution picks the right one).
+    LocalDate today = LocalDate.now(java.time.ZoneId.of("America/New_York"));
+    LocalDate nextTradingDay = today.plusDays(1);
+    while (nextTradingDay.getDayOfWeek() == java.time.DayOfWeek.SATURDAY
+        || nextTradingDay.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+      nextTradingDay = nextTradingDay.plusDays(1);
+    }
+    when(marketCalendar.tradingDays(any(), any())).thenReturn(List.of(today, nextTradingDay));
+
+    runAdopt();
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+
+    // scheduled_exit_at is non-null and parses as a valid ISO-8601 instant.
+    String scheduledExitAt = started.getScheduledExitAt();
+    assertThat(scheduledExitAt).as("scheduled_exit_at should be set").isNotNull();
+    Instant sellAt = Instant.parse(scheduledExitAt); // throws if malformed
+    // The sell instant is at or after now (it must be a future trading day's 09:45).
+    assertThat(sellAt).as("sell instant is in the future").isAfterOrEqualTo(Instant.now());
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: when {@code next_session_exit_et} is null (the common case for all
+   * non-bounce strategies), the calendar activity is NOT called and {@code scheduled_exit_at} stays
+   * null on the started child input.
+   */
+  @Test
+  void nextSessionExitEt_null_doesNotSetScheduledExitAt() {
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+    // config(Boolean.FALSE) leaves next_session_exit_et null.
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(config(Boolean.FALSE));
+
+    runAdopt();
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("null config field → no scheduled_exit_at on child input")
+        .isNull();
+    // Calendar must not have been called.
+    verify(marketCalendar, org.mockito.Mockito.never()).tradingDays(any(), any());
   }
 
   /**
