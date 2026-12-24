@@ -20,6 +20,12 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     description: "Discord author IDs whose signals are admitted. Risk gate AUTHOR_NOT_WHITELISTED on miss. Copytrade-only: RiskActivitiesImpl.checkEntryInternal treats a null OR empty whitelist as \"admit nobody\" and rejects every non-manual signal (fail-closed), so this is safe to omit. The watchlist-trigger path never consults it (see checkWatchlistEntry / runStrategyAgnosticGates) — OPTIONAL and absent for non-copytrade strategies; no sentinel value needed (issue #459).",
   },
   {
+    field: "bounce_entry_et",
+    kind: "string",
+    control: "time",
+    description: "PLAN-2026-12-23 Closing Bell Bounce (Phase 1): wall-clock time (HH:MM in America/New_York) at which the bounce session evaluates the signal rules for SPY and QQQ. Frozen value 15:55. Null = off (the strategy is fully dark; no session is ever evaluated or placed). Paper only.",
+  },
+  {
     field: "broker_account_id",
     kind: "string",
     description: "P4-c: the brokerage account this strategy's tenant trades against on broker_target. OPTIONAL — absent preserves the #323 one-tenant-per-broker_target invariant. When set, two distinct tenants may share a broker_target IFF each declares a distinct broker_account_id (gated behind multitenant.broker-accounts.enabled, default off, until the per-tenant runtime account reads land in P4-c-b). P4-c-b will cross-check this declared account against the exec creds' expected-account-id (the account the keys actually authenticate). Identifiers are provider-specific free strings (Alpaca numeric e.g. 847309116; other brokers differ), so only non-blank is enforced. A DANGEROUS field in StrategyConfigWriter: it routes real orders, so a runtime change is hard-blocked (must equal stored).",

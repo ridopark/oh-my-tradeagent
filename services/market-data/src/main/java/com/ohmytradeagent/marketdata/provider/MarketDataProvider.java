@@ -128,6 +128,16 @@ public interface MarketDataProvider {
     return Optional.empty();
   }
 
+  /**
+   * Daily close prices for {@code ticker} over the last {@code sessions} completed sessions, today
+   * excluded, oldest first. Returns an empty list when no sessions are available or the read fails.
+   * Used by the closing-bell-bounce activity (PLAN-2026-12-23 Phase 1).
+   */
+  default java.util.List<com.ohmytradeagent.contract.activities.BounceMarketActivity.DailyClose>
+      dailyCloses(String ticker, int sessions) {
+    return java.util.List.of();
+  }
+
   /** Contracts of {@code occSymbol} traded so far today. Empty when unknown or the read fails. */
   default Optional<Long> optionDayVolume(String occSymbol) {
     return Optional.empty();

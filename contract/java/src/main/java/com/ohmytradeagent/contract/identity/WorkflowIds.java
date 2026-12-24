@@ -228,6 +228,11 @@ public final class WorkflowIds {
     return tenantStrategy(tenantId, strategyId) + "/condor-session/";
   }
 
+  /** Workflow ID prefix for scheduled {@code BounceSessionWorkflow} runs. */
+  public static String bounceSessionPrefix(String tenantId, String strategyId) {
+    return tenantStrategy(tenantId, strategyId) + "/bounce-session/";
+  }
+
   /** Workflow ID prefix for {@code ReconciliationWorkflow} runs. The scheduler appends a run-id. */
   public static String reconciliationPrefix(
       String tenantId, String strategyId, String brokerTarget) {

@@ -163,6 +163,52 @@ class AlpacaMarketDataTest {
     assertThat(provider.avgDailyDollarVolume("NVDA", 20)).isEmpty();
   }
 
+  // --- dailyCloses (closing-bell-bounce EMA input) ---
+
+  @Test
+  void dailyCloses_assertsQueryParams_andDropsTodaysBar() throws Exception {
+    // Three bars: two before today, one for today — today must be excluded.
+    java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("America/New_York"));
+    java.time.LocalDate d1 = today.minusDays(2);
+    java.time.LocalDate d2 = today.minusDays(1);
+    String bars =
+        "["
+            + "{\"t\":\""
+            + d1
+            + "T05:00:00Z\",\"c\":100.0},"
+            + "{\"t\":\""
+            + d2
+            + "T05:00:00Z\",\"c\":101.5},"
+            + "{\"t\":\""
+            + today
+            + "T05:00:00Z\",\"c\":999.0}"
+            + "]";
+    server.enqueue(json("{\"bars\":" + bars + "}"));
+
+    var result = provider.dailyCloses("SPY", 10);
+
+    // Today's bar must be excluded; the two older ones must appear oldest-first.
+    assertThat(result).hasSize(2);
+    assertThat(result.get(0).date()).isEqualTo(d1);
+    assertThat(result.get(0).close()).isEqualTo(100.0);
+    assertThat(result.get(1).date()).isEqualTo(d2);
+    assertThat(result.get(1).close()).isEqualTo(101.5);
+
+    // Query parameters must match the expected Alpaca daily bars endpoint.
+    RecordedRequest req = server.takeRequest();
+    assertThat(req.getPath())
+        .startsWith("/v2/stocks/SPY/bars")
+        .contains("timeframe=1Day")
+        .contains("feed=sip")
+        .contains("adjustment=raw");
+  }
+
+  @Test
+  void dailyCloses_httpError_returnsEmptyList() {
+    server.enqueue(new MockResponse().setResponseCode(503));
+    assertThat(provider.dailyCloses("SPY", 10)).isEmpty();
+  }
+
   // --- watchlist reference (replicated list): prior close, average true range, pre-09:15 price ---
 
   private static final java.time.LocalDate REF_DAY = java.time.LocalDate.parse("2026-12-21");
