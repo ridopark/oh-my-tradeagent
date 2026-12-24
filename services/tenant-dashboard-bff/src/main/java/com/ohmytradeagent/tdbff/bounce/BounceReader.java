@@ -511,7 +511,7 @@ public final class BounceReader {
     historyRows.sort(Comparator.comparing(HistoryRow::etDate).reversed());
 
     // -----------------------------------------------------------------------
-    // Compose the result — openStatus is "ok" here; callers override when needed.
+    // Compose the result.
     // -----------------------------------------------------------------------
 
     StrategyEntry strategyEntry =

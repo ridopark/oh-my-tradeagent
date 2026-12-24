@@ -30,8 +30,8 @@ import { ContractLink } from "@/components/ContractLink";
 // ---------------------------------------------------------------------------
 
 /**
- * Renders "Bounce view unavailable" when `data` is null (fetch failed or hit cap).
- * Renders nothing when `data` has no strategies (section is hidden).
+ * Renders "Bounce view unavailable" when `data` is "unavailable" (the fetch failed).
+ * Renders nothing when `data` is null or has no strategies (section is hidden).
  */
 export function BounceBoard({
   data,
@@ -111,7 +111,7 @@ function TodaySection({ entry, now }: { entry: BounceStrategyEntry; now: Date })
     <div className="mb-4">
       <div className="mb-1 flex items-baseline gap-2">
         <span className="font-medium text-slate-100">Today</span>
-        <span className="text-xs text-slate-500">{entry.et_date}</span>
+        <span className="text-xs text-slate-500">{fmtDate(entry.et_date)}</span>
       </div>
 
       {hasSkipReason && (
@@ -155,9 +155,7 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
 
   // When there is no decision, only show the fund name and "No trade" with a reason.
   if (!hasDecision) {
-    const noTradeReason = fund.reason
-      ? decisionReasonText(fund.reason)
-      : reasonNote ?? "No signal today.";
+    const noTradeReason = reasonNote ?? "No signal today.";
     return (
       <div>
         <p className="text-slate-300">

@@ -361,6 +361,13 @@ test("entryStateText: unfilled – default (no reason) includes Central", () => 
   );
 });
 
+test("entryStateText: unfilled – an unknown code is shown as it is", () => {
+  assert.equal(
+    entryStateText({ state: "unfilled", reason: "broker_error", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
+    "Not filled: broker_error.",
+  );
+});
+
 test("entryStateText: unfilled – fill_unknown", () => {
   assert.equal(
     entryStateText({ state: "unfilled", reason: "fill_unknown", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),

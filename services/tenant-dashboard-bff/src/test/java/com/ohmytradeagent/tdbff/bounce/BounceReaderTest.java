@@ -25,7 +25,6 @@ class BounceReaderTest {
 
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final ZoneId ET = ZoneId.of("America/New_York");
-  private static final String TENANT = "staging_paper";
   private static final String STRATEGY = "closing-bell-bounce-v1";
   private static final String BASE = "t-staging_paper/s-closing-bell-bounce-v1";
   private static final String SESSION_PREFIX = BASE + "/bounce-session/";
@@ -185,7 +184,7 @@ class BounceReaderTest {
   // Session skip day
   // -----------------------------------------------------------------------
 
-  // Fix 3: a session skip on its own is enough to show the strategy (first days may all be skips).
+  // a session skip on its own is enough to show the strategy (first days may all be skips).
   @Test
   void sessionSkipWithNoDecisions_strategyIsShown() {
     List<BounceRow> rows =
@@ -194,7 +193,7 @@ class BounceReaderTest {
     StrategyResult result = BounceReader.derive(STRATEGY, rows, DEC_24);
 
     assertThat(result.status()).isEqualTo("ok");
-    // Fix 3: a skip-only strategy is shown so the operator knows the check ran but was skipped.
+    // a skip-only strategy is shown so the operator knows the check ran but was skipped.
     assertThat(result.strategies()).hasSize(1);
     assertThat(result.strategies().get(0).sessionSkipReason()).isEqualTo("fomc");
     assertThat(result.strategies().get(0).history()).isEmpty();
@@ -214,7 +213,7 @@ class BounceReaderTest {
                 "{\"et_date\":\"2026-12-23\",\"symbol\":\"SPY\",\"price\":579.0,"
                     + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
                     + "\"max_contracts\":100}"),
-            // Fix 4: entry BounceQuote with an occ is required for a history row.
+            // entry BounceQuote with an occ is required for a history row.
             row(
                 DEC_23,
                 "15:55:01",
@@ -701,7 +700,7 @@ class BounceReaderTest {
   }
 
   // -----------------------------------------------------------------------
-  // Fix 3: strategy with only BounceSessionSkip rows must be returned
+  // strategy with only BounceSessionSkip rows must be returned
   // -----------------------------------------------------------------------
 
   @Test
@@ -721,7 +720,7 @@ class BounceReaderTest {
   }
 
   // -----------------------------------------------------------------------
-  // Fix 4: history only contains days where a contract was picked
+  // history only contains days where a contract was picked
   // (entry BounceQuote with a non-null occ). No-pick days must not appear.
   // History must be newest first.
   // -----------------------------------------------------------------------
@@ -822,7 +821,7 @@ class BounceReaderTest {
   }
 
   // -----------------------------------------------------------------------
-  // Fix 5: sell price is quantity-weighted across all PartialExitFilled rows;
+  // sell price is quantity-weighted across all PartialExitFilled rows;
   // set only when total sold qty covers entry filled qty; dedup on retry.
   // -----------------------------------------------------------------------
 
@@ -1217,7 +1216,7 @@ class BounceReaderTest {
   }
 
   // -----------------------------------------------------------------------
-  // Fix 6: open lots filtered by strategy_id only (not bounce/ signal prefix).
+  // open lots filtered by strategy_id only (not bounce/ signal prefix).
   // scheduled_exit_at falls back to EntryFilled matching contract_symbol.
   // -----------------------------------------------------------------------
 

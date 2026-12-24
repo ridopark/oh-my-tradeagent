@@ -378,8 +378,11 @@ function entryUnfilledText(reason: string | null): string {
       return "Order was rejected.";
     case "cancel_rejected_order_live":
       return "Cancel was refused; order still open.";
-    default:
+    case null:
+    case "unfilled":
       return "Not filled by 2:59 PM Central, cancelled.";
+    default:
+      return `Not filled: ${reason}.`;
   }
 }
 

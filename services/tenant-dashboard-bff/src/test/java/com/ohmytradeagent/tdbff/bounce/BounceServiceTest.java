@@ -65,7 +65,7 @@ class BounceServiceTest {
   }
 
   // -----------------------------------------------------------------------
-  // Fix 1: openPositions must NOT be called when no bounce strategies exist.
+  // openPositions must NOT be called when no bounce strategies exist.
   // -----------------------------------------------------------------------
 
   @Test
@@ -105,7 +105,7 @@ class BounceServiceTest {
   }
 
   // -----------------------------------------------------------------------
-  // Fix 2: openPositions failure → open_status "unknown" on the strategy entry.
+  // openPositions failure → open_status "unknown" on the strategy entry.
   // -----------------------------------------------------------------------
 
   @Test
