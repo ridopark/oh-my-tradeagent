@@ -515,6 +515,33 @@ class RoundTripTest {
   }
 
   @Test
+  void strategyConfig_bouncePlaceOrders_roundTrip() throws Exception {
+    // PLAN-2026-12-24 Closing Bell Bounce Phase 3: bounce_place_orders optional boolean field.
+    String withTrue =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\",\"strategy_id\":\"bounce_v1\","
+            + "\"broker_target\":\"alpaca-paper\","
+            + "\"max_signal_age_bto_secs\":30,\"max_signal_age_stc_secs\":60,\"max_positions\":2,"
+            + "\"capital_weight\":0.08,\"min_contracts\":1,\"max_contracts\":100,"
+            + "\"bounce_entry_et\":\"15:55\",\"bounce_place_orders\":true}";
+
+    StrategyConfig withOrders = mapper.readValue(withTrue, StrategyConfig.class);
+    assertThat(withOrders.getBouncePlaceOrders()).isTrue();
+
+    String reserialized = mapper.writeValueAsString(withOrders);
+    assertThat(mapper.readTree(reserialized).get("bounce_place_orders").asBoolean()).isTrue();
+
+    // Absent -> null: existing strategy rows without the field remain unaffected (record-only).
+    String withoutField =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\",\"strategy_id\":\"bounce_v1\","
+            + "\"broker_target\":\"alpaca-paper\","
+            + "\"max_signal_age_bto_secs\":30,\"max_signal_age_stc_secs\":60,\"max_positions\":2,"
+            + "\"capital_weight\":0.08,\"min_contracts\":1,\"max_contracts\":100,"
+            + "\"bounce_entry_et\":\"15:55\"}";
+    StrategyConfig noOrders = mapper.readValue(withoutField, StrategyConfig.class);
+    assertThat(noOrders.getBouncePlaceOrders()).isNull();
+  }
+
+  @Test
   void copytradeSignalPayload_manualEntryFields_roundTrip() throws Exception {
     // PLAN-2026-08-10-live-manual-bto: the /live manual BTO is a synthetic CopytradeSignalPayload,
     // distinguished from a sidecar-emitted one by source=manual + an operator qty_override.

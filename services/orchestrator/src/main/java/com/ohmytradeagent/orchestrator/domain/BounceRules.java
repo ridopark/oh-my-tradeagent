@@ -2,6 +2,7 @@ package com.ohmytradeagent.orchestrator.domain;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -26,6 +27,32 @@ import java.util.List;
 public final class BounceRules {
 
   private BounceRules() {}
+
+  // --- Phase 3 order-window constants (PLAN-2026-12-24) ---
+
+  /** Total entry window: 4 minutes from 15:55 ET to 15:59 ET. */
+  public static final Duration ENTRY_WINDOW = Duration.ofMinutes(4);
+
+  /** Cancel and re-price after this long unfilled (60 seconds). */
+  public static final Duration REPEG_AFTER = Duration.ofSeconds(60);
+
+  /** Maximum re-price above the first limit (10 %). */
+  public static final double REPEG_CEILING_PCT = 0.10;
+
+  /** Poll interval for getOrderStatus while the entry order is live (5 seconds). */
+  public static final Duration FILL_POLL = Duration.ofSeconds(5);
+
+  /**
+   * Interval between settle() re-checks when the order is still live at the deadline (B9). SPY and
+   * QQQ options trade until 16:15 ET, giving up to 20 minutes of settle retries.
+   */
+  public static final Duration DEADLINE_RECHECK_INTERVAL = Duration.ofSeconds(15);
+
+  /**
+   * Maximum wait after cancelAt for a live order to resolve (B9). SPY/QQQ options trade until 16:15
+   * ET; a 15:59 deadline + 20 min = 16:19 covers all standard expiry.
+   */
+  public static final Duration DEADLINE_MAX_WAIT = Duration.ofMinutes(20);
 
   /** Contract target premium = 0.20% of the underlying price. */
   public static final double TARGET_PREMIUM_RATIO = 0.002;

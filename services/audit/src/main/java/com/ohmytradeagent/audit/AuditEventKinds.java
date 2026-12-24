@@ -673,5 +673,11 @@ public final class AuditEventKinds {
           // Intentionally registered in ALL_KINDS only, not in any *_KINDS lifecycle group.
           "BounceSessionSkip",
           "BounceDecision",
-          "BounceQuote");
+          "BounceQuote",
+          // BounceEntryWorkflowImpl (PLAN-2026-12-24 Phase 3) — per-fund paper order child. Both
+          // kinds are NEUTRAL: they record an entry outcome without opening a position lifecycle
+          // (the PositionWorkflow owns that). Registered in ALL_KINDS only, not in any *_KINDS
+          // lifecycle group.
+          "BounceEntrySkipped",
+          "BounceEntryUnfilled");
 }

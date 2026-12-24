@@ -11,6 +11,7 @@ import com.ohmytradeagent.contract.activities.BounceMarketActivity.UnderlyingSna
 import com.ohmytradeagent.contract.activities.BounceMarketActivity.VixClose;
 import com.ohmytradeagent.contract.activities.GetOptionQuoteActivity;
 import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
+import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.CondorDayActivities;
 import com.ohmytradeagent.orchestrator.activities.EventDayActivities;
@@ -18,9 +19,16 @@ import com.ohmytradeagent.orchestrator.activities.MarketCalendarActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
 import com.ohmytradeagent.orchestrator.domain.BounceRules;
 import com.ohmytradeagent.orchestrator.domain.BounceRules.SizeDecision;
+import com.ohmytradeagent.orchestrator.domain.NextSessionExit;
 import io.temporal.activity.ActivityOptions;
+import io.temporal.api.enums.v1.ParentClosePolicy;
+import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
+import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.ActivityFailure;
+import io.temporal.failure.ChildWorkflowFailure;
+import io.temporal.workflow.Async;
+import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -36,10 +44,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Closing Bell Bounce (PLAN-2026-12-23 Phase 1) daily session. Net-new workflow type, no {@code
- * Workflow.getVersion} gates. Determinism mirrors {@link CondorSessionWorkflowImpl}: the body reads
- * no wall clock and no RNG except via {@code Workflow.*} helpers and Activity results; no signal
- * handlers. No exec activities are ever called; this is a pure data-and-audit session.
+ * Closing Bell Bounce (PLAN-2026-12-23 Phase 1) daily session. Determinism mirrors {@link
+ * CondorSessionWorkflowImpl}: the body reads no wall clock and no RNG except via {@code Workflow.*}
+ * helpers and Activity results; no signal handlers. This session never places an order itself: with
+ * {@code bounce_place_orders=true} it starts one {@link BounceEntryWorkflow} per fund that has a
+ * signal (PLAN-2026-12-24 Phase 3).
  *
  * <p>Flow: load config → dark/disabled/non-paper → event skip (EventDayActivities) → half-day
  * (CondorDayActivities, skipEventDays=false) → late-start → read VIX → read trading-days window →
@@ -230,6 +239,18 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     // entry instant for the priceAt window guard.
     Instant entryInstant = today.atTime(entryTime).atZone(ET_ZONE).toInstant();
 
+    // Sessions recorded before this marker, and strategies without the setting, start no children.
+    boolean ordersOn =
+        Workflow.getVersion("bounce-orders-v1", Workflow.DEFAULT_VERSION, 1) >= 1
+            && Boolean.TRUE.equals(config.getBouncePlaceOrders());
+    // Resolved before any order: a lot must never be bought without a sale time.
+    Instant scheduledExit =
+        ordersOn && config.getNextSessionExitEt() != null
+            ? NextSessionExit.forFreshEntry(
+                today, LocalTime.parse(config.getNextSessionExitEt()), tradingDays)
+            : null;
+    Map<String, BounceEntryWorkflow> entries = new LinkedHashMap<>();
+
     // --- Per-fund decision loop ---
 
     // FundSignal carries only what the follow-up quote loop needs (occ for the quote
@@ -413,8 +434,38 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         if (pick.occ() != null) {
           signals.add(new FundSignal(symbol, pick.occ()));
         }
+
+        if (ordersOn) {
+          String noEntryReason =
+              pick.reason() != null
+                  ? pick.reason()
+                  : scheduledExit == null ? "no_exit_time_configured" : null;
+          if (noEntryReason != null) {
+            auditNoEntry(today, symbol, noEntryReason, null);
+            continue;
+          }
+          BounceEntryWorkflowInput entry = new BounceEntryWorkflowInput();
+          entry.setTenantId(in.getTenantId());
+          entry.setStrategyId(in.getStrategyId());
+          entry.setEtDate(today.toString());
+          entry.setSymbol(symbol);
+          entry.setRight(decision);
+          entry.setOcc(pick.occ());
+          entry.setExpiry(expiry.toString());
+          entry.setDecisionTimeBid(pick.bid());
+          entry.setDecisionTimeAsk(pick.ask());
+          entry.setSizeMultiplier(BigDecimal.valueOf(size.multiplier()));
+          entry.setSizeReason(size.reason());
+          entry.setScheduledExitAt(scheduledExit.toString());
+          entry.setCancelAt(entryInstant.plus(BounceRules.ENTRY_WINDOW).toString());
+          entry.setBrokerTarget(brokerTarget);
+          entries.put(symbol, startEntry(entry));
+        }
       }
     }
+
+    // Checked only after every fund's entry was started, so one fund never waits for the other.
+    entries.forEach((symbol, entry) -> auditFailedStart(today, symbol, entry));
 
     // --- Follow-up marks (only for funds that have a signal and a valid contract) ---
 
@@ -451,6 +502,45 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     }
 
     return "decided";
+  }
+
+  /** Starts the fund's entry without waiting for it. It outlives this session. */
+  private static BounceEntryWorkflow startEntry(BounceEntryWorkflowInput entry) {
+    BounceEntryWorkflow child =
+        Workflow.newChildWorkflowStub(
+            BounceEntryWorkflow.class,
+            ChildWorkflowOptions.newBuilder()
+                .setWorkflowId(
+                    WorkflowIds.bounceEntry(
+                        entry.getTenantId(),
+                        entry.getStrategyId(),
+                        entry.getEtDate(),
+                        entry.getSymbol()))
+                .setWorkflowIdReusePolicy(
+                    WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE)
+                .setParentClosePolicy(ParentClosePolicy.PARENT_CLOSE_POLICY_ABANDON)
+                .build());
+    Async.procedure(child::run, entry);
+    return child;
+  }
+
+  private void auditFailedStart(LocalDate today, String symbol, BounceEntryWorkflow entry) {
+    try {
+      Workflow.getWorkflowExecution(entry).get();
+    } catch (ChildWorkflowFailure e) {
+      boolean duplicate = e.getCause() instanceof WorkflowExecutionAlreadyStarted;
+      auditNoEntry(
+          today,
+          symbol,
+          duplicate ? "already_started_today" : "child_start_failed",
+          duplicate ? null : e.getMessage());
+    }
+  }
+
+  private void auditNoEntry(LocalDate today, String symbol, String reason, String detail) {
+    logAudit(
+        BounceEntryWorkflowImpl.KIND_SKIPPED,
+        subject("symbol", symbol, "et_date", today.toString(), "reason", reason, "detail", detail));
   }
 
   /**

@@ -316,6 +316,28 @@ public class RiskActivitiesImpl implements RiskActivities {
         OffsetDateTime.now(clock));
   }
 
+  @Override
+  public RiskDecision checkBounceEntry(
+      String tenantId,
+      String strategyId,
+      String ticker,
+      StrategyConfig config,
+      BigDecimal limit,
+      BigDecimal accountCash) {
+    // Bounce entry: runs ONLY the strategy-agnostic gates (kill switch, account kill switch,
+    // max_positions, Issue #6 portfolio stream). No copytrade-only pre-gates.
+    BigDecimal price = limit != null ? limit : BigDecimal.ZERO;
+    return runStrategyAgnosticGates(
+        config,
+        tenantId,
+        strategyId,
+        ticker,
+        entryNotional(price, 1L),
+        accountCash,
+        null,
+        OffsetDateTime.now(clock));
+  }
+
   /**
    * Per-call cache for the portfolio gates. Holds the open-position list (fetched lazily so a
    * deployment that disables all position-aware gates skips the Visibility query entirely) plus the
