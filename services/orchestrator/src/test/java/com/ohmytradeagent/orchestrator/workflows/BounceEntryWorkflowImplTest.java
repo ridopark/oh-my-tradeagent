@@ -38,11 +38,13 @@ import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.client.WorkflowOptions;
+import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,6 +71,7 @@ class BounceEntryWorkflowImplTest {
   private static final String OCC = "SPY261229C00595000";
   private static final String ET_DATE = "2026-12-24";
   private static final String BROKER = "alpaca-paper";
+  private static final Instant START = Instant.parse("2026-12-24T20:55:05Z");
   // cancelAt = 15:59 ET = 20:59 UTC
   private static final String CANCEL_AT = "2026-12-24T20:59:00Z";
   // scheduledExitAt = 09:45 ET next day
@@ -86,9 +89,10 @@ class BounceEntryWorkflowImplTest {
 
   @BeforeEach
   void setUp() {
-    // Start the test environment at a time before cancelAt so B3 is not triggered immediately.
-    // TestWorkflowEnvironment starts at an arbitrary time; we pin it via the workflow start.
-    env = TestWorkflowEnvironment.newInstance();
+    // Pinned to just after the 15:55 ET check, so the tests never depend on today's date.
+    env =
+        TestWorkflowEnvironment.newInstance(
+            TestEnvironmentOptions.newBuilder().setInitialTime(START).build());
     env.registerSearchAttribute("TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
     env.registerSearchAttribute("ContractSymbol", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
 
@@ -454,6 +458,73 @@ class BounceEntryWorkflowImplTest {
     verify(audit, atLeastOnce()).log(any());
     // PositionWorkflow must NOT be started.
     assertThat(RecordingPositionWorkflowImpl.STARTED).isEmpty();
+  }
+
+  /** The broker may hold an order whose placement call failed, so "nothing found" isn't trusted. */
+  @Test
+  void placeFails_unknownAtBroker_positionAppearsLater_isBooked() {
+    when(exec.placeOrder(any())).thenThrow(new RuntimeException("broker timeout"));
+    when(exec.getOrderStatus(anyString())).thenReturn(cancelled("key1", null, 0L));
+    when(exec.cancelOrder(anyString())).thenReturn(cancelled("key1", null, 0L));
+    when(recon.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(null) // before the order
+        .thenReturn(null) // first look after the failure
+        .thenReturn(position(3L, new BigDecimal("0.85")));
+
+    run(defaultInput());
+
+    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertThat(RecordingPositionWorkflowImpl.STARTED.values().iterator().next().getQty())
+        .isEqualTo(3L);
+  }
+
+  @Test
+  void placeFails_nothingEverFound_endsAsUnknownNotUnfilled() {
+    when(exec.placeOrder(any())).thenThrow(new RuntimeException("broker timeout"));
+    when(exec.getOrderStatus(anyString())).thenReturn(cancelled("key1", null, 0L));
+    when(exec.cancelOrder(anyString())).thenReturn(cancelled("key1", null, 0L));
+
+    run(defaultInput());
+
+    assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED).get("reason"))
+        .isEqualTo("fill_unknown");
+  }
+
+  @Test
+  void placeRefusedByBroker_endsAsRejectedAtOnce() {
+    when(exec.placeOrder(any())).thenThrow(new RuntimeException("insufficient funds"));
+    OrderIntentResult errored = cancelled("key1", null, 0L);
+    errored.setState(OrderIntentResult.State.ERRORED);
+    when(exec.getOrderStatus(anyString())).thenReturn(errored);
+
+    run(defaultInput());
+
+    assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED).get("reason"))
+        .isEqualTo("rejected");
+    verify(exec, never()).cancelOrder(anyString());
+  }
+
+  /** A retried placement can come back already filled; that lot must get an owner. */
+  @Test
+  void repriceOrderReturnsFilled_isBooked() {
+    when(exec.placeOrder(any()))
+        .thenReturn(submitted("key1", "brokerOrd1"))
+        .thenReturn(filled("key1:entry:repeg-1", "brokerOrd2", 2L, new BigDecimal("0.93")));
+    when(exec.cancelOrder(anyString()))
+        .thenReturn(cancelled("key1", "brokerOrd1", 0L))
+        .thenReturn(filled("key1:entry:repeg-1", "brokerOrd2", 2L, new BigDecimal("0.93")));
+
+    run(defaultInput());
+
+    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+  }
+
+  private Map<?, ?> lastSubject(String kind) {
+    ArgumentCaptor<AuditEvent> cap = ArgumentCaptor.forClass(AuditEvent.class);
+    verify(audit, atLeastOnce()).log(cap.capture());
+    AuditEvent event = lastEvent(cap, kind);
+    assertThat(event).isNotNull();
+    return event.getSubject();
   }
 
   // ==================== B9 — deadline retry loop on LIVE/UNKNOWN ====================
@@ -1229,6 +1300,14 @@ class BounceEntryWorkflowImplTest {
       r.setFilledQty(filledQty);
     }
     return r;
+  }
+
+  private static BrokerPosition position(long qty, BigDecimal avg) {
+    BrokerPosition pos = new BrokerPosition();
+    pos.setOptionSymbol(OCC);
+    pos.setQty(qty);
+    pos.setAvgEntryPrice(avg);
+    return pos;
   }
 
   private static OptionQuoteResult okQuote(BigDecimal ask) {

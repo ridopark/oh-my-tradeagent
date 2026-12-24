@@ -28,6 +28,7 @@ import com.ohmytradeagent.orchestrator.domain.Sizing;
 import com.ohmytradeagent.orchestrator.domain.Sizing.SizingOutcome;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.api.enums.v1.ParentClosePolicy;
+import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.CanceledFailure;
 import io.temporal.workflow.Async;
@@ -199,6 +200,12 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
   private final GetOptionQuoteActivity optionQuote =
       Workflow.newActivityStub(GetOptionQuoteActivity.class, QUOTE_BOUNDED_OPTIONS);
 
+  private static final int POSITION_START_ATTEMPTS = 3;
+  private static final Duration POSITION_START_RETRY = Duration.ofSeconds(5);
+
+  /** True from just before the first {@code placeOrder}: from then on an order may exist. */
+  private boolean orderAttempted;
+
   // ---- Main entry point ----
 
   @Override
@@ -209,21 +216,29 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       if (isCancellation(e)) {
         throw e;
       }
-      // Swallow non-cancellation failures: audit loudly, then complete normally so the session
-      // and the other fund's child are not affected.
-      try {
-        audit.log(
-            auditEvent(
-                input,
-                KIND_SKIPPED,
-                subject(
-                    "symbol", input.getSymbol(),
-                    "et_date", input.getEtDate(),
-                    "reason", "activity_failed",
-                    "detail", e.getMessage())));
-      } catch (RuntimeException ignored) {
-        // Best-effort: if even the final audit fails, let the workflow complete cleanly.
+      // Swallow the failure so the session and the other fund are not affected. Once an order may
+      // exist this must never read as "skipped".
+      if (orderAttempted) {
+        logAuditBounded(
+            input,
+            KIND_UNFILLED,
+            subject(
+                "symbol", input.getSymbol(),
+                "et_date", input.getEtDate(),
+                "option_symbol", input.getOcc(),
+                "reason", "fill_unknown",
+                "severity", "ERROR",
+                "detail", e.getMessage()));
+        return;
       }
+      logAuditBounded(
+          input,
+          KIND_SKIPPED,
+          subject(
+              "symbol", input.getSymbol(),
+              "et_date", input.getEtDate(),
+              "reason", "activity_failed",
+              "detail", e.getMessage()));
     }
   }
 
@@ -247,14 +262,12 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       auditSkipped(input, "bounce_place_orders_not_true", null);
       return;
     }
-    // B12: refuse if either the input OR the current config's broker_target is not -paper.
-    // Both must end with "-paper" and must agree with each other.
+    // B12: paper only, and the current config must agree with what the session was started with.
     String configTarget =
         config.getBrokerTarget() != null ? config.getBrokerTarget().value() : null;
     if (brokerTarget == null
         || !brokerTarget.endsWith("-paper")
-        || configTarget == null
-        || !configTarget.endsWith("-paper")) {
+        || !brokerTarget.equals(configTarget)) {
       auditSkipped(input, "non_paper_broker_target", null);
       return;
     }
@@ -304,6 +317,8 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       auditSkipped(input, "already_held", null);
       return;
     }
+    // The Alpaca broker does not list open orders yet (OptionsBroker's default answers "none"), so
+    // today only the held-position check above can fire. Kept for when it does.
     List<BrokerOpenOrder> openOrders = recon.brokerListOpenOrders(tenantId, strategyId);
     boolean hasOpenOrder = openOrders.stream().anyMatch(o -> occ.equals(o.getOptionSymbol()));
     if (hasOpenOrder) {
@@ -362,73 +377,11 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     OrderIntent intent =
         buildIntent(input, config, contracts, intentKey, entrySignalId, firstLimit);
 
-    // B2: placeOrder failure is ambiguous (broker may hold the order). On exception, go to the
-    // settle-and-check path rather than completing without a cancel.
-    OrderIntentResult placed;
-    boolean placeFailed = false;
-    try {
-      placed = exec.placeOrder(intent);
-    } catch (RuntimeException e) {
-      if (isCancellation(e)) throw e;
-      // Treat as possibly live: settle the key (cancel+two-reads), then deadline-loop.
-      placeFailed = true;
-      placed = null;
-    }
-
-    if (placeFailed) {
-      // B2: order may be live at the broker. Use settle() to check.
-      SettleOutcome settled = settle(exec, recon, intentKey, contracts, tenantId, strategyId, occ);
-      deadlineLoop(
-          settled,
-          input,
-          context,
-          config,
-          exec,
-          recon,
-          intentKey,
-          firstLimit,
-          contracts,
-          entrySignalId);
-      return;
-    }
-
-    assert placed != null;
-
-    // Defect 3: check the returned state from placeOrder.
-    // A returned FILLED means an immediate fill (unusual but handle it).
-    if (placed.getState() == OrderIntentResult.State.FILLED) {
-      long fq = filledQty(placed);
-      if (fq > 0) {
-        startPositionWorkflow(
-            input,
-            context,
-            config,
-            fq,
-            placed.getAvgFillPrice() != null ? placed.getAvgFillPrice() : firstLimit,
-            firstLimit,
-            entrySignalId,
-            "place_filled");
-      } else {
-        // FILLED with null qty at placeOrder time — settle to get the actual fill.
-        SettleOutcome settled =
-            settle(exec, recon, intentKey, contracts, tenantId, strategyId, occ);
-        deadlineLoop(
-            settled,
-            input,
-            context,
-            config,
-            exec,
-            recon,
-            intentKey,
-            firstLimit,
-            contracts,
-            entrySignalId);
-      }
-      return;
-    }
-    if (placed.getState() != OrderIntentResult.State.SUBMITTED) {
-      // ERRORED, CANCELLED, EXPIRED, or RECORDED: rejected/failed state — no polling.
-      auditUnfilled(input, intentKey, placed.getBrokerOrderId(), contracts, firstLimit, "rejected");
+    orderAttempted = true;
+    OrderIntentResult placed = placeOrNull(exec, intent);
+    if (!isWorking(placed)) {
+      finishNotWorking(
+          placed, input, context, config, exec, recon, intentKey, firstLimit, entrySignalId);
       return;
     }
 
@@ -488,19 +441,8 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
         } else {
           // Defect 5: FILLED with null filled_qty — settle to get the actual fill via position
           // read.
-          SettleOutcome settled =
-              settle(exec, recon, currentKey, contracts, tenantId, strategyId, occ);
           deadlineLoop(
-              settled,
-              input,
-              context,
-              config,
-              exec,
-              recon,
-              currentKey,
-              currentLimit,
-              contracts,
-              entrySignalId);
+              false, input, context, config, exec, recon, currentKey, currentLimit, entrySignalId);
         }
         return;
       }
@@ -564,26 +506,18 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
           String repegKey = childWfId + ":entry:repeg-1";
           OrderIntent repegIntent =
               buildIntent(input, config, contracts, repegKey, entrySignalId, repegLimit);
-          boolean repegPlaceFailed = false;
-          OrderIntentResult repegResult = null;
-          try {
-            repegResult = exec.placeOrder(repegIntent);
-          } catch (RuntimeException e) {
-            if (isCancellation(e)) throw e;
-            // B2: repeg may be live; set currentKey to repegKey and proceed to deadline.
-            repegPlaceFailed = true;
-          }
-          if (repegPlaceFailed) {
-            currentKey = repegKey;
-            currentLimit = repegLimit;
-            break; // exit poll loop, go to deadline handling
-          }
-          assert repegResult != null;
-          // Defect 3: check repeg result state.
-          if (repegResult.getState() != OrderIntentResult.State.SUBMITTED) {
-            // Rejected.
-            auditUnfilled(
-                input, repegKey, repegResult.getBrokerOrderId(), contracts, repegLimit, "rejected");
+          OrderIntentResult repegResult = placeOrNull(exec, repegIntent);
+          if (!isWorking(repegResult)) {
+            finishNotWorking(
+                repegResult,
+                input,
+                context,
+                config,
+                exec,
+                recon,
+                repegKey,
+                repegLimit,
+                entrySignalId);
             return;
           }
           logAuditBounded(
@@ -619,21 +553,57 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     }
 
     // ---- 8. At cancelAt: settle and handle per B9 ----
-    // Call settle() fresh here (do not reuse a cached result from the loop — the order state may
-    // have changed during the last sleep).
-    SettleOutcome deadlineSettled =
-        settle(exec, recon, currentKey, contracts, tenantId, strategyId, occ);
     deadlineLoop(
-        deadlineSettled,
-        input,
-        context,
-        config,
-        exec,
-        recon,
-        currentKey,
-        currentLimit,
-        contracts,
-        entrySignalId);
+        false, input, context, config, exec, recon, currentKey, currentLimit, entrySignalId);
+  }
+
+  // ---- Placement results ----
+
+  /** Places the order; null means the call failed and the broker may or may not hold the order. */
+  private static OrderIntentResult placeOrNull(ExecActivities exec, OrderIntent intent) {
+    try {
+      return exec.placeOrder(intent);
+    } catch (RuntimeException e) {
+      if (isCancellation(e)) throw e;
+      return null;
+    }
+  }
+
+  private static boolean isWorking(OrderIntentResult placed) {
+    return placed != null && placed.getState() == OrderIntentResult.State.SUBMITTED;
+  }
+
+  /**
+   * Ends the entry when a placement did not come back as a working order. A placement that failed
+   * is looked up in the journal: ERRORED means the broker refused it. When the journal has no
+   * broker order id, a cancel cannot reach the broker, so finding nothing is not proof that nothing
+   * exists and the position is watched until {@link BounceRules#DEADLINE_MAX_WAIT}.
+   */
+  private void finishNotWorking(
+      OrderIntentResult placed,
+      BounceEntryWorkflowInput input,
+      EntryContext context,
+      StrategyConfig config,
+      ExecActivities exec,
+      ReconciliationExecActivity recon,
+      String key,
+      BigDecimal limit,
+      String entrySignalId) {
+    OrderIntentResult known = placed;
+    if (known == null) {
+      try {
+        known = exec.getOrderStatus(key);
+      } catch (RuntimeException e) {
+        if (isCancellation(e)) throw e;
+      }
+    }
+    if (known != null && known.getState() == OrderIntentResult.State.ERRORED) {
+      auditUnfilled(
+          input, key, known.getBrokerOrderId(), context.orderedContracts, limit, "rejected");
+      return;
+    }
+    boolean ambiguous = known == null || known.getBrokerOrderId() == null;
+    deadlineLoop(ambiguous, input, context, config, exec, recon, key, limit, entrySignalId);
   }
 
   // ---- B8: One settle routine for every cancel ----
@@ -746,15 +716,15 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
   // ---- B9: Deadline loop (repeats settle every 15 s on LIVE/UNKNOWN for up to 20 min) ----
 
   /**
-   * Handles settlement starting from {@code first} (the initial settle result). On LIVE/UNKNOWN,
-   * repeats settle every {@link BounceRules#DEADLINE_RECHECK_INTERVAL} for up to {@link
-   * BounceRules#DEADLINE_MAX_WAIT}. After that, books any position found and audits the rest at
-   * ERROR.
+   * Settles the order. {@code ambiguous} means its placement was never confirmed, so finding
+   * nothing counts as UNKNOWN. On LIVE/UNKNOWN, repeats settle every {@link
+   * BounceRules#DEADLINE_RECHECK_INTERVAL} for up to {@link BounceRules#DEADLINE_MAX_WAIT}. After
+   * that, books any position found and audits the rest at ERROR.
    *
    * <p>B9: "The deadline does not give up on a live order."
    */
   private void deadlineLoop(
-      SettleOutcome first,
+      boolean ambiguous,
       BounceEntryWorkflowInput input,
       EntryContext context,
       StrategyConfig config,
@@ -762,15 +732,15 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       ReconciliationExecActivity recon,
       String key,
       BigDecimal limit,
-      long contracts,
       String entrySignalId) {
     String tenantId = input.getTenantId();
     String strategyId = input.getStrategyId();
     String occ = input.getOcc();
+    long contracts = context.orderedContracts;
     long startMs = Workflow.currentTimeMillis();
-    SettleOutcome settled = first;
 
     while (true) {
+      SettleOutcome settled = settle(exec, recon, key, contracts, tenantId, strategyId, occ);
       if (settled.kind == SettleOutcome.Kind.FILLED) {
         startPositionWorkflow(
             input,
@@ -783,11 +753,11 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
             "cancel_on_filled");
         return;
       }
-      if (settled.kind == SettleOutcome.Kind.NONE) {
+      if (settled.kind == SettleOutcome.Kind.NONE && !ambiguous) {
         auditUnfilled(input, key, null, contracts, limit, "unfilled");
         return;
       }
-      // LIVE or UNKNOWN: check if the 20-min wait has elapsed.
+      // LIVE, UNKNOWN, or nothing found for an order whose placement was never confirmed.
       long elapsed = Workflow.currentTimeMillis() - startMs;
       if (elapsed >= BounceRules.DEADLINE_MAX_WAIT.toMillis()) {
         // Final attempt: one more position read to book any remaining fill.
@@ -834,7 +804,6 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       }
       // Wait and try again.
       Workflow.sleep(BounceRules.DEADLINE_RECHECK_INTERVAL);
-      settled = settle(exec, recon, key, contracts, tenantId, strategyId, occ);
     }
   }
 
@@ -870,178 +839,133 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     }
 
     if (ownerRunning) {
-      logAuditBounded(
+      auditEntryFilled(
           input,
-          KIND_ENTRY_FILLED,
-          subject(
-              "symbol", input.getSymbol(),
-              "et_date", input.getEtDate(),
-              "option_symbol", occ,
-              "filled_qty", filledQty,
-              "avg_fill_price", avgFillPrice,
-              "limit_price", limitPrice,
-              "scheduled_exit_at", input.getScheduledExitAt(),
-              "position_workflow_id", posWfId,
-              "outcome", "FILLED",
-              "note", "owner_already_running",
-              "recovery", recovery));
+          context,
+          filledQty,
+          avgFillPrice,
+          limitPrice,
+          posWfId,
+          recovery,
+          "owner_already_running",
+          null);
       return;
     }
 
-    Map<String, Object> sa = new HashMap<>();
-    sa.put("TenantStrategy", WorkflowIds.tenantStrategy(tenantId, strategyId));
-    sa.put("ContractSymbol", occ);
-
-    ChildWorkflowOptions opts =
-        ChildWorkflowOptions.newBuilder()
-            .setWorkflowId(posWfId)
-            .setParentClosePolicy(ParentClosePolicy.PARENT_CLOSE_POLICY_ABANDON)
-            .setSearchAttributes(sa)
-            .build();
-
-    PositionWorkflow posChild = Workflow.newChildWorkflowStub(PositionWorkflow.class, opts);
     PositionWorkflowInput posInput =
         buildPositionInput(input, config, filledQty, avgFillPrice, limitPrice, entrySignalId);
-
-    // B11: start async; getWorkflowExecution.get() blocks until the child is durably scheduled.
-    // If the child ID is already running, it throws — that means "has owner", not an error.
-    Async.function(posChild::run, posInput);
-    try {
-      Workflow.getWorkflowExecution(posChild).get();
-    } catch (RuntimeException e) {
-      if (isCancellation(e)) throw e;
-      // B11: "already started" is not an error — the position workflow already has an owner.
-      String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
-      if (msg.contains("already")) {
-        logAuditBounded(
-            input,
-            KIND_ENTRY_FILLED,
-            subject(
-                "symbol",
-                input.getSymbol(),
-                "et_date",
-                input.getEtDate(),
-                "option_symbol",
-                occ,
-                "filled_qty",
-                filledQty,
-                "avg_fill_price",
-                avgFillPrice,
-                "limit_price",
-                limitPrice,
-                "contracts_ordered",
-                context.orderedContracts,
-                "equity",
-                context.equity,
-                "size_multiplier",
-                input.getSizeMultiplier(),
-                "size_reason",
-                input.getSizeReason(),
-                "scheduled_exit_at",
-                input.getScheduledExitAt(),
-                "position_workflow_id",
-                posWfId,
-                "outcome",
-                "FILLED",
-                "note",
-                "already_started_has_owner",
-                "recovery",
-                recovery));
-        return;
-      }
-      // Other start failure — audit ERROR loudly but don't stop the hand-off attempt.
-      logAuditBounded(
-          input,
-          KIND_ENTRY_FILLED,
-          subject(
-              "symbol",
-              input.getSymbol(),
-              "et_date",
-              input.getEtDate(),
-              "option_symbol",
-              occ,
-              "filled_qty",
+    PositionWorkflow posChild = null;
+    for (int attempt = 1; posChild == null; attempt++) {
+      PositionWorkflow candidate =
+          Workflow.newChildWorkflowStub(PositionWorkflow.class, positionOptions(input, posWfId));
+      Async.function(candidate::run, posInput);
+      try {
+        Workflow.getWorkflowExecution(candidate).get();
+        posChild = candidate;
+      } catch (RuntimeException e) {
+        if (isCancellation(e)) throw e;
+        if (isAlreadyStarted(e)) {
+          auditEntryFilled(
+              input,
+              context,
               filledQty,
-              "avg_fill_price",
               avgFillPrice,
-              "limit_price",
               limitPrice,
-              "contracts_ordered",
-              context.orderedContracts,
-              "equity",
-              context.equity,
-              "size_multiplier",
-              input.getSizeMultiplier(),
-              "size_reason",
-              input.getSizeReason(),
-              "scheduled_exit_at",
-              input.getScheduledExitAt(),
-              "position_workflow_id",
               posWfId,
-              "outcome",
-              "FILLED",
-              "severity",
-              "ERROR",
-              "note",
+              recovery,
+              "already_started_has_owner",
+              null);
+          return;
+        }
+        if (attempt == POSITION_START_ATTEMPTS) {
+          auditEntryFilled(
+              input,
+              context,
+              filledQty,
+              avgFillPrice,
+              limitPrice,
+              posWfId,
+              recovery,
               "position_workflow_start_failed",
-              "recovery",
-              recovery));
-      return;
+              "ERROR");
+          return;
+        }
+        Workflow.sleep(POSITION_START_RETRY);
+      }
     }
 
-    // Forward the fill signal so PositionWorkflow passes its first-fill TTL.
-    // B11: catch onFill failures — the lot is already owned; the fill signal is best-effort.
+    // The lot has an owner now. The two calls below are best-effort: a failure is noted on the row.
+    String note = null;
     try {
-      FillSignalPayload fillSignal =
+      posChild.onFill(
           new FillSignalPayload()
               .withBrokerOrderId(null)
               .withFilledQty(filledQty)
               .withAvgFillPrice(avgFillPrice)
-              .withFilledAt(workflowNow());
-      posChild.onFill(fillSignal);
+              .withFilledAt(workflowNow()));
     } catch (RuntimeException e) {
       if (isCancellation(e)) throw e;
-      // B11: onFill failure is audited but does not stop the hand-off.
-      logAuditBounded(
-          input,
-          KIND_ENTRY_FILLED,
-          subject(
-              "symbol", input.getSymbol(),
-              "et_date", input.getEtDate(),
-              "note", "on_fill_signal_failed",
-              "severity", "WARN",
-              "detail", e.getMessage()));
+      note = "on_fill_signal_failed";
     }
-
-    // Seed the OCC → PositionWorkflow-id cache.
-    // B11: catch cachePositionMapping failures — not critical; recon will update the cache.
     try {
       positionLookup.cachePositionMapping(tenantId, strategyId, occ, posWfId);
     } catch (RuntimeException e) {
       if (isCancellation(e)) throw e;
-      // B11: cache failure is audited but does not stop completion.
-      logAuditBounded(
-          input,
-          KIND_ENTRY_FILLED,
-          subject(
-              "symbol", input.getSymbol(),
-              "et_date", input.getEtDate(),
-              "note", "cache_position_mapping_failed",
-              "severity", "WARN",
-              "detail", e.getMessage()));
+      note =
+          note == null ? "cache_position_mapping_failed" : note + ",cache_position_mapping_failed";
     }
-
-    // Audit the EntryFilled event with full context (Defect 9: thread ordered qty and equity).
-    logAuditBounded(
+    auditEntryFilled(
         input,
-        KIND_ENTRY_FILLED,
+        context,
+        filledQty,
+        avgFillPrice,
+        limitPrice,
+        posWfId,
+        recovery,
+        note,
+        note == null ? null : "WARN");
+  }
+
+  private static ChildWorkflowOptions positionOptions(
+      BounceEntryWorkflowInput input, String posWfId) {
+    Map<String, Object> sa = new HashMap<>();
+    sa.put(
+        "TenantStrategy", WorkflowIds.tenantStrategy(input.getTenantId(), input.getStrategyId()));
+    sa.put("ContractSymbol", input.getOcc());
+    return ChildWorkflowOptions.newBuilder()
+        .setWorkflowId(posWfId)
+        .setParentClosePolicy(ParentClosePolicy.PARENT_CLOSE_POLICY_ABANDON)
+        .setSearchAttributes(sa)
+        .build();
+  }
+
+  private static boolean isAlreadyStarted(Throwable t) {
+    for (Throwable c = t; c != null; c = c.getCause()) {
+      if (c instanceof WorkflowExecutionAlreadyStarted) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private void auditEntryFilled(
+      BounceEntryWorkflowInput input,
+      EntryContext context,
+      long filledQty,
+      BigDecimal avgFillPrice,
+      BigDecimal limitPrice,
+      String posWfId,
+      String recovery,
+      String note,
+      String severity) {
+    Map<String, Object> s =
         subject(
             "symbol",
             input.getSymbol(),
             "et_date",
             input.getEtDate(),
             "option_symbol",
-            occ,
+            input.getOcc(),
             "filled_qty",
             filledQty,
             "avg_fill_price",
@@ -1065,7 +989,14 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
             "outcome",
             "FILLED",
             "recovery",
-            recovery));
+            recovery);
+    if (note != null) {
+      s.put("note", note);
+    }
+    if (severity != null) {
+      s.put("severity", severity);
+    }
+    logAuditBounded(input, KIND_ENTRY_FILLED, s);
   }
 
   // ---- Input builders ----
