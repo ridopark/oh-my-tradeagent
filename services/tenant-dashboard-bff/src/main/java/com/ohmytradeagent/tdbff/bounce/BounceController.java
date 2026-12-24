@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  *       "et_date": "<YYYY-MM-DD>",
  *       "status": "ok" | "unknown",
  *       "session_skip_reason": "<reason>" | null,
+ *       "open_status": "ok" | "unknown",
  *       "funds": [
  *         {
  *           "symbol": "<SPY|QQQ>",
@@ -43,6 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
  *           "bid": <number>,
  *           "ask": <number>,
  *           "expiry": "<YYYY-MM-DD>",
+ *           "pick_reason": "<reason code or null>",
  *           "entry": {
  *             "state": "recording_only|skipped|ordered|filled|unfilled",
  *             "reason": "<reason code or null>",
@@ -114,7 +116,7 @@ public class BounceController {
     StrategyResult result = bounceService.bounce(tenantId, today);
 
     List<Map<String, Object>> strategies =
-        result.strategies().stream().map(BounceController::serializeEntry).toList();
+        result.strategies().stream().map(BounceController::serializeStrategyEntry).toList();
 
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("tenant_id", tenantId);
@@ -122,7 +124,7 @@ public class BounceController {
     return ResponseEntity.ok(body);
   }
 
-  private static Map<String, Object> serializeEntry(BounceReader.StrategyEntry entry) {
+  private static Map<String, Object> serializeStrategyEntry(BounceReader.StrategyEntry entry) {
     List<Map<String, Object>> funds =
         entry.funds().stream().map(BounceController::serializeFund).toList();
     List<Map<String, Object>> open =
@@ -158,11 +160,12 @@ public class BounceController {
     m.put("bid", fund.bid());
     m.put("ask", fund.ask());
     m.put("expiry", fund.expiry());
-    m.put("entry", serializeEntry(fund.entry()));
+    m.put("pick_reason", fund.pickReason());
+    m.put("entry", serializeEntryState(fund.entry()));
     return m;
   }
 
-  private static Map<String, Object> serializeEntry(BounceReader.EntryState entry) {
+  private static Map<String, Object> serializeEntryState(BounceReader.EntryState entry) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("state", entry.state());
     m.put("reason", entry.reason());

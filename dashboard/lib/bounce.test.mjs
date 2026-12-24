@@ -5,11 +5,14 @@ import {
   ctClock,
   ctDateTime,
   checkPlaceholderText,
+  todayPlaceholderText,
   sessionSkipText,
   decisionText,
   decisionReasonText,
   sizeReasonText,
   entryStateText,
+  changePctText,
+  fmtDate,
   pct,
   fmtPrice,
 } from "./bounce.ts";
@@ -18,36 +21,36 @@ import {
 process.env.TZ = "UTC";
 
 // ---------------------------------------------------------------------------
-// ctClock
+// ctClock — 12-hour format with AM/PM, no leading zero: "8:45 AM CT"
 // ---------------------------------------------------------------------------
 
 test("ctClock: standard time (CST = UTC-6)", () => {
-  // 2026-12-24T14:45:00Z = 08:45 CST
-  assert.equal(ctClock("2026-12-24T14:45:00Z"), "08:45 CT");
+  // 2026-12-24T14:45:00Z = 8:45 AM CST
+  assert.equal(ctClock("2026-12-24T14:45:00Z"), "8:45 AM CT");
 });
 
 test("ctClock: daylight time (CDT = UTC-5)", () => {
-  // 2026-07-01T13:45:00Z = 08:45 CDT
-  assert.equal(ctClock("2026-07-01T13:45:00Z"), "08:45 CT");
+  // 2026-07-01T13:45:00Z = 8:45 AM CDT
+  assert.equal(ctClock("2026-07-01T13:45:00Z"), "8:45 AM CT");
 });
 
 test("ctClock: afternoon", () => {
-  // 2026-12-24T20:55:00Z = 14:55 CST
-  assert.equal(ctClock("2026-12-24T20:55:00Z"), "14:55 CT");
+  // 2026-12-24T20:55:00Z = 2:55 PM CST
+  assert.equal(ctClock("2026-12-24T20:55:00Z"), "2:55 PM CT");
 });
 
 // ---------------------------------------------------------------------------
-// ctDateTime
+// ctDateTime — "Dec 24 8:45 AM CT" format
 // ---------------------------------------------------------------------------
 
 test("ctDateTime: standard time", () => {
-  // 2026-12-24T14:45:00Z = 08:45 CST
-  assert.equal(ctDateTime("2026-12-24T14:45:00Z"), "12-24 08:45 CT");
+  // 2026-12-24T14:45:00Z = 8:45 AM CST → "Dec 24 8:45 AM CT"
+  assert.equal(ctDateTime("2026-12-24T14:45:00Z"), "Dec 24 8:45 AM CT");
 });
 
 test("ctDateTime: daylight time (DST check)", () => {
-  // 2026-07-01T13:45:00Z = 08:45 CDT
-  assert.equal(ctDateTime("2026-07-01T13:45:00Z"), "07-01 08:45 CT");
+  // 2026-07-01T13:45:00Z = 8:45 AM CDT → "Jul 1 8:45 AM CT"
+  assert.equal(ctDateTime("2026-07-01T13:45:00Z"), "Jul 1 8:45 AM CT");
 });
 
 // ---------------------------------------------------------------------------
@@ -72,10 +75,38 @@ test("checkPlaceholderText: weekend → null", () => {
   assert.equal(result, null);
 });
 
-test("checkPlaceholderText: between 14:55 and 15:05 CT → null (in progress)", () => {
+test("checkPlaceholderText: between 14:55 and 15:05 CT → running message", () => {
   // Wednesday 2026-12-23 at 15:00 CST = 21:00 UTC
   const result = checkPlaceholderText(new Date("2026-12-23T21:00:00Z"));
-  assert.equal(result, null);
+  assert.equal(result, "Today's check is running.");
+});
+
+// ---------------------------------------------------------------------------
+// todayPlaceholderText — uses ET date (not CT) to match et_date from BFF
+// ---------------------------------------------------------------------------
+
+test("todayPlaceholderText: same ET date, before 14:55 CT → upcoming message", () => {
+  // Wednesday 2026-12-23T20:00:00Z = 15:00 ET = 14:00 CT (before 14:55 CT)
+  assert.equal(
+    todayPlaceholderText("2026-12-23", new Date("2026-12-23T20:00:00Z")),
+    "Today's check runs at 2:55 PM Central.",
+  );
+});
+
+test("todayPlaceholderText: different ET date → null", () => {
+  // et_date is 2026-12-24, but now is in 2026-12-23 ET → null
+  assert.equal(
+    todayPlaceholderText("2026-12-24", new Date("2026-12-23T20:00:00Z")),
+    null,
+  );
+});
+
+test("todayPlaceholderText: same ET date, in-progress window → running message", () => {
+  // Wednesday 2026-12-23T21:00:00Z = 16:00 ET = 15:00 CT (in-progress)
+  assert.equal(
+    todayPlaceholderText("2026-12-23", new Date("2026-12-23T21:00:00Z")),
+    "Today's check is running.",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -150,6 +181,14 @@ test("decisionReasonText: stale_quote", () => {
   assert.equal(decisionReasonText("stale_quote"), "Quote data was stale.");
 });
 
+test("decisionReasonText: late_price", () => {
+  assert.equal(decisionReasonText("late_price"), "Price arrived too late.");
+});
+
+test("decisionReasonText: activity_failed", () => {
+  assert.equal(decisionReasonText("activity_failed"), "Market data activity failed.");
+});
+
 test("decisionReasonText: unknown code falls back to itself", () => {
   assert.equal(decisionReasonText("unknown_xyz"), "unknown_xyz");
 });
@@ -172,6 +211,38 @@ test("sizeReasonText: vix_missing", () => {
 
 test("sizeReasonText: vix_stale", () => {
   assert.equal(sizeReasonText("vix_stale"), "half size: VIX unavailable");
+});
+
+// ---------------------------------------------------------------------------
+// changePctText — change_pct is already a percent (e.g. 0.17286 = 0.17%)
+// ---------------------------------------------------------------------------
+
+test("changePctText: positive value (up 0.17%)", () => {
+  assert.equal(changePctText(0.17286), "up 0.17%");
+});
+
+test("changePctText: negative value (down 0.50%)", () => {
+  assert.equal(changePctText(-0.5), "down 0.50%");
+});
+
+test("changePctText: exact zero (up 0.00%)", () => {
+  assert.equal(changePctText(0), "up 0.00%");
+});
+
+test("changePctText: null → null", () => {
+  assert.equal(changePctText(null), null);
+});
+
+// ---------------------------------------------------------------------------
+// fmtDate — formats "YYYY-MM-DD" as "Mon D"
+// ---------------------------------------------------------------------------
+
+test("fmtDate: December 28", () => {
+  assert.equal(fmtDate("2026-12-28"), "Dec 28");
+});
+
+test("fmtDate: July 1", () => {
+  assert.equal(fmtDate("2026-07-01"), "Jul 1");
 });
 
 // ---------------------------------------------------------------------------
@@ -220,10 +291,17 @@ test("entryStateText: skipped – below_min", () => {
   );
 });
 
-test("entryStateText: skipped – risk", () => {
+test("entryStateText: skipped – risk with reason_code", () => {
+  assert.equal(
+    entryStateText({ state: "skipped", reason: "risk", reason_code: "MAX_POSITIONS_EXCEEDED", qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
+    "Blocked by a risk check: MAX_POSITIONS_EXCEEDED.",
+  );
+});
+
+test("entryStateText: skipped – risk without reason_code", () => {
   assert.equal(
     entryStateText({ state: "skipped", reason: "risk", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
-    "Blocked by a risk gate.",
+    "Blocked by a risk check.",
   );
 });
 
@@ -234,7 +312,28 @@ test("entryStateText: skipped – too_late", () => {
   );
 });
 
-test("entryStateText: skipped – cancel_rejected_order_live", () => {
+test("entryStateText: skipped – disabled", () => {
+  assert.equal(
+    entryStateText({ state: "skipped", reason: "disabled", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
+    "Strategy is disabled.",
+  );
+});
+
+test("entryStateText: skipped – bounce_place_orders_not_true", () => {
+  assert.equal(
+    entryStateText({ state: "skipped", reason: "bounce_place_orders_not_true", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
+    "Recording only, no order.",
+  );
+});
+
+test("entryStateText: skipped – activity_failed", () => {
+  assert.equal(
+    entryStateText({ state: "skipped", reason: "activity_failed", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
+    "An activity failed; no order placed.",
+  );
+});
+
+test("entryStateText: skipped – cancel_rejected_order_live falls back to raw", () => {
   assert.equal(
     entryStateText({ state: "skipped", reason: "cancel_rejected_order_live", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
     "Skipped: cancel_rejected_order_live.",
@@ -255,10 +354,10 @@ test("entryStateText: ordered", () => {
   );
 });
 
-test("entryStateText: unfilled – default (no reason)", () => {
+test("entryStateText: unfilled – default (no reason) includes Central", () => {
   assert.equal(
     entryStateText({ state: "unfilled", reason: null, reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
-    "Not filled by 2:59 PM, cancelled.",
+    "Not filled by 2:59 PM Central, cancelled.",
   );
 });
 

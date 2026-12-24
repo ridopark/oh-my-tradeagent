@@ -19,6 +19,7 @@ import type {
   WatchlistReplica,
 } from "@/lib/watchlist";
 import type { DarkpoolPrintsPage, DarkpoolSummary } from "@/lib/darkpool";
+import type { BounceResponse } from "@/lib/bounce";
 
 // Server-ONLY client for the off-ingress tenant-dashboard BFF. Never import this from a client
 // component. It reads the verified tenant_id from the session and injects it as X-Tenant-Id behind
@@ -1164,8 +1165,6 @@ export async function revokeConnectedApp(
 // ---------------------------------------------------------------------------
 // Closing Bell Bounce
 // ---------------------------------------------------------------------------
-
-import type { BounceResponse } from "@/lib/bounce";
 
 /**
  * Reads the Closing Bell Bounce view for today: decisions, open lots and history.

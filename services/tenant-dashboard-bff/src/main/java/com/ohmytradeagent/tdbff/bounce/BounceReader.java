@@ -29,10 +29,8 @@ import java.util.Set;
  *   <li>{@code OrderSubmitted} — an order was placed (carries {@code et_date} + {@code symbol}).
  *   <li>{@code EntryFilled} — the order was filled.
  *   <li>{@code BounceEntryUnfilled} — the order expired unfilled.
- *   <li>{@code PartialExitFilled} with {@code signal_id=flatten-next_session} — the overnight lot
- *       was sold.
+ *   <li>{@code PartialExitFilled} — the overnight lot was sold (all signal_ids counted).
  *   <li>{@code NextSessionFlattened} — the terminal close confirmation.
- *   <li>{@code NextSessionFlattenRequested}, {@code PositionClosed} — context.
  * </ul>
  *
  * <p>All fields are taken from the actual emitter subjects. The derivation is stateless and pure: a
@@ -58,12 +56,6 @@ public final class BounceReader {
   static final String KIND_ENTRY_FILLED = "EntryFilled";
   static final String KIND_ENTRY_UNFILLED = "BounceEntryUnfilled";
   static final String KIND_PARTIAL_EXIT_FILLED = "PartialExitFilled";
-  static final String KIND_NEXT_SESSION_FLATTENED = "NextSessionFlattened";
-  static final String KIND_NEXT_SESSION_FLATTEN_REQUESTED = "NextSessionFlattenRequested";
-  static final String KIND_POSITION_CLOSED = "PositionClosed";
-
-  /** Signal id the PositionWorkflow uses for a next-session flatten sell. */
-  private static final String FLATTEN_NEXT_SESSION_SIGNAL = "flatten-next_session";
 
   private BounceReader() {}
 
@@ -94,6 +86,9 @@ public final class BounceReader {
   /**
    * One fund's data for today: price inputs, the contract chosen, and the entry outcome. Fields not
    * applicable to a skip/no-trade day are null.
+   *
+   * <p>{@code pickReason} is non-null when the entry {@link BounceQuote} had no {@code occ}
+   * (contract pick failed); it carries the {@code reason} field from that quote.
    */
   public record FundRow(
       String symbol,
@@ -110,6 +105,7 @@ public final class BounceReader {
       BigDecimal bid,
       BigDecimal ask,
       String expiry,
+      String pickReason,
       EntryState entry) {}
 
   /** An open bounce lot from an open {@code PositionWorkflow}, with its planned sale time. */
@@ -155,13 +151,36 @@ public final class BounceReader {
   public record StrategyResult(String status, List<StrategyEntry> strategies) {}
 
   // -------------------------------------------------------------------------
+  // Sell-fill accumulator (replaces three parallel maps)
+  // -------------------------------------------------------------------------
+
+  /** Accumulates deduped sell fills for one position workflow. */
+  private static final class SellFillAccum {
+    final Set<String> seenKeys = new HashSet<>();
+    final List<Long> qtys = new ArrayList<>();
+    final List<BigDecimal> prices = new ArrayList<>();
+
+    void add(String dedupeKey, long qty, BigDecimal price) {
+      if (seenKeys.add(dedupeKey)) {
+        qtys.add(qty);
+        prices.add(price);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Derivation
   // -------------------------------------------------------------------------
 
   /** Convenience overload: derive without open positions (useful for unit tests). */
+  public static StrategyResult derive(String strategyId, List<BounceRow> rows, LocalDate today) {
+    return derive(strategyId, rows, today, List.of(), "ok");
+  }
+
+  /** Convenience overload: derive without an explicit openStatus (defaults to "ok"). */
   public static StrategyResult derive(
-      String tenantId, String strategyId, List<BounceRow> rows, LocalDate today) {
-    return derive(tenantId, strategyId, rows, today, List.of());
+      String strategyId, List<BounceRow> rows, LocalDate today, List<OpenPosition> openPositions) {
+    return derive(strategyId, rows, today, openPositions, "ok");
   }
 
   /**
@@ -171,21 +190,21 @@ public final class BounceReader {
    * an empty {@code strategies} list when neither {@code BounceDecision} nor {@code
    * BounceSessionSkip} rows exist (the page hides the section). Otherwise returns one {@code
    * StrategyEntry} (always one — the caller invokes this method per strategy). {@code openStatus}
-   * is always {@code "ok"} here; callers that experienced a positions-read failure should replace
-   * it with {@code "unknown"}.
+   * is passed through to the {@link StrategyEntry} so the caller does not need to rebuild the
+   * record after the fact.
    */
   public static StrategyResult derive(
-      String tenantId,
       String strategyId,
       List<BounceRow> rows,
       LocalDate today,
-      List<OpenPosition> openPositions) {
+      List<OpenPosition> openPositions,
+      String openStatus) {
 
     if (rows == null) {
       return new StrategyResult("unknown", List.of());
     }
 
-    // Fix 3: show the strategy when it has any bounce activity row (Decision or Skip).
+    // Show the strategy when it has any bounce activity row (Decision or Skip).
     boolean hasBounceActivity = false;
     for (BounceRow r : rows) {
       if (KIND_DECISION.equals(r.kind()) || KIND_SESSION_SKIP.equals(r.kind())) {
@@ -198,7 +217,7 @@ public final class BounceReader {
     }
 
     // -----------------------------------------------------------------------
-    // Fix 7: build wfId → et_date map first (single map, no "@wf:" trick).
+    // Build wfId → et_date map first (single map, no "@wf:" trick).
     // This lets BounceQuote rows be indexed directly by et_date.
     // -----------------------------------------------------------------------
 
@@ -234,11 +253,9 @@ public final class BounceReader {
     Map<String, Map<String, BounceRow>> entryStateByDateAndSymbol = new LinkedHashMap<>();
     // Per-(et_date, symbol) EntryFilled rows — for fill_price and scheduled_exit_at.
     Map<String, Map<String, BounceRow>> entryFilledByDateAndSymbol = new LinkedHashMap<>();
-    // Fix 5: per-position-workflow sell fills (signal=flatten-next_session), keyed by wfId.
-    // Value: list of (dedupeKey, qty, price) triples.
-    Map<String, List<long[]>> sellFillQtyByWfId = new LinkedHashMap<>();
-    Map<String, List<BigDecimal>> sellFillPriceByWfId = new LinkedHashMap<>();
-    Map<String, Set<String>> sellFillSeenKeyByWfId = new LinkedHashMap<>();
+    // Per-position-workflow sell fills (all signal_ids), deduped by (broker_order_id, qty_filled,
+    // remaining_qty_after).
+    Map<String, SellFillAccum> sellFillsByWfId = new LinkedHashMap<>();
 
     for (BounceRow r : rows) {
       String wfId = r.workflowId();
@@ -302,29 +319,25 @@ public final class BounceReader {
         }
 
         case KIND_PARTIAL_EXIT_FILLED -> {
-          // Fix 5: collect all PartialExitFilled rows with signal_id=flatten-next_session;
-          // dedup by (broker_order_id, qty_filled, remaining_qty_after).
-          String signalId = text(s, "signal_id");
-          if (FLATTEN_NEXT_SESSION_SIGNAL.equals(signalId) && wfId != null) {
+          // Collect ALL PartialExitFilled rows (any signal_id).
+          // Dedup by (broker_order_id, qty_filled, remaining_qty_after) to survive Temporal
+          // retries.
+          if (wfId != null) {
             String brokerId = text(s, "broker_order_id");
             Long qtyFilled = whole(s, "qty_filled");
             Long remainingAfter = whole(s, "remaining_qty_after");
             BigDecimal price = decimal(s, "avg_fill_price");
             if (qtyFilled != null && qtyFilled > 0 && price != null) {
               String dedupeKey = brokerId + ":" + qtyFilled + ":" + remainingAfter;
-              Set<String> seen = sellFillSeenKeyByWfId.computeIfAbsent(wfId, k -> new HashSet<>());
-              if (seen.add(dedupeKey)) {
-                sellFillQtyByWfId
-                    .computeIfAbsent(wfId, k -> new ArrayList<>())
-                    .add(new long[] {qtyFilled});
-                sellFillPriceByWfId.computeIfAbsent(wfId, k -> new ArrayList<>()).add(price);
-              }
+              sellFillsByWfId
+                  .computeIfAbsent(wfId, k -> new SellFillAccum())
+                  .add(dedupeKey, qtyFilled, price);
             }
           }
         }
 
         default -> {
-          // NextSessionFlattened, NextSessionFlattenRequested, PositionClosed — context only.
+          // NextSessionFlattened and others — context only.
         }
       }
     }
@@ -349,6 +362,9 @@ public final class BounceReader {
       String occ = entryQuoteRow != null ? text(entryQuoteRow.subject(), "occ") : null;
       BigDecimal bid = entryQuoteRow != null ? decimal(entryQuoteRow.subject(), "bid") : null;
       BigDecimal ask = entryQuoteRow != null ? decimal(entryQuoteRow.subject(), "ask") : null;
+      // Carry the entry BounceQuote's reason as pick_reason when no contract was found.
+      String pickReason =
+          (occ == null && entryQuoteRow != null) ? text(entryQuoteRow.subject(), "reason") : null;
 
       BounceRow stateRow = entryStateByDateAndSymbol.getOrDefault(todayStr, Map.of()).get(symbol);
       EntryState entryState = entryState(stateRow);
@@ -369,11 +385,12 @@ public final class BounceReader {
               bid,
               ask,
               text(ds, "expiry"),
+              pickReason,
               entryState));
     }
 
     // -----------------------------------------------------------------------
-    // Fix 6: open lots filtered by strategy_id only (not bounce/ signal prefix).
+    // Open lots filtered by strategy_id only (not bounce/ signal prefix).
     // scheduled_exit_at falls back to EntryFilled matching option_symbol.
     // -----------------------------------------------------------------------
 
@@ -393,8 +410,6 @@ public final class BounceReader {
       if (!strategyId.equals(pos.strategyId())) {
         continue;
       }
-      // Fix 6: filter by strategy_id only — the bounce/ signal prefix check is removed so that
-      // recon-adopted positions (whose entry signal id is not "bounce/...") are still shown.
 
       String scheduledExitAt = null;
       // Primary: match by position_workflow_id
@@ -417,9 +432,8 @@ public final class BounceReader {
     }
 
     // -----------------------------------------------------------------------
-    // Fix 4: history includes only days with an entry BounceQuote with a non-null occ.
-    // Fix 4: history is newest first.
-    // Fix 5: sell price is quantity-weighted across all matching PartialExitFilled rows.
+    // History: days with an entry BounceQuote with a non-null occ; newest first.
+    // Sell price is quantity-weighted across all matching PartialExitFilled rows.
     // -----------------------------------------------------------------------
 
     List<HistoryRow> historyRows = new ArrayList<>();
@@ -439,7 +453,7 @@ public final class BounceReader {
     for (Map.Entry<String, Map<String, Boolean>> dateEntry : historySeen.entrySet()) {
       String etDate = dateEntry.getKey();
       for (String symbol : dateEntry.getValue().keySet()) {
-        // Fix 4: skip days where no contract was picked (no entry BounceQuote with an occ).
+        // Skip days where no contract was picked (no entry BounceQuote with an occ).
         BounceRow eq = entryQuoteByDateAndSymbol.getOrDefault(etDate, Map.of()).get(symbol);
         if (eq == null) {
           continue;
@@ -463,14 +477,12 @@ public final class BounceReader {
         BigDecimal fillPrice = ef != null ? decimal(ef.subject(), "avg_fill_price") : null;
         Long entryFilledQty = ef != null ? whole(ef.subject(), "filled_qty") : null;
 
-        // Fix 5: compute quantity-weighted sell price from all matching PartialExitFilled rows,
+        // Compute quantity-weighted sell price from all matching PartialExitFilled rows,
         // keyed by the position workflow id from EntryFilled.
         BigDecimal sellPrice = null;
         if (ef != null) {
           String posWfId = text(ef.subject(), "position_workflow_id");
-          sellPrice =
-              computeWeightedSellPrice(
-                  posWfId, entryFilledQty, sellFillQtyByWfId, sellFillPriceByWfId);
+          sellPrice = computeWeightedSellPrice(posWfId, entryFilledQty, sellFillsByWfId);
         }
 
         BigDecimal fillPct = null;
@@ -495,7 +507,7 @@ public final class BounceReader {
       }
     }
 
-    // Fix 4: sort history newest first.
+    // Sort history newest first.
     historyRows.sort(Comparator.comparing(HistoryRow::etDate).reversed());
 
     // -----------------------------------------------------------------------
@@ -504,7 +516,14 @@ public final class BounceReader {
 
     StrategyEntry strategyEntry =
         new StrategyEntry(
-            strategyId, todayStr, "ok", sessionSkipReason, todayFunds, openLots, "ok", historyRows);
+            strategyId,
+            todayStr,
+            "ok",
+            sessionSkipReason,
+            todayFunds,
+            openLots,
+            openStatus,
+            historyRows);
 
     return new StrategyResult("ok", List.of(strategyEntry));
   }
@@ -617,7 +636,7 @@ public final class BounceReader {
   }
 
   /**
-   * Fix 6: searches all EntryFilled rows for one whose {@code option_symbol} matches {@code
+   * Searches all EntryFilled rows for one whose {@code option_symbol} matches {@code
    * contractSymbol}. Returns the first match, or {@code null} if none found.
    */
   private static BounceRow findEntryFilledByOptionSymbol(
@@ -636,32 +655,28 @@ public final class BounceReader {
   }
 
   /**
-   * Fix 5: computes the quantity-weighted sell price from all PartialExitFilled rows collected for
-   * the position workflow. Returns {@code null} when the total sold quantity is less than the entry
+   * Computes the quantity-weighted sell price from all PartialExitFilled rows collected for the
+   * position workflow. Returns {@code null} when the total sold quantity is less than the entry
    * filled quantity (position not yet fully closed) or when there are no sell fills.
    *
    * @param posWfId the position workflow id from the EntryFilled subject
    * @param entryFilledQty the entry filled quantity; if null the qty check is skipped
    */
   private static BigDecimal computeWeightedSellPrice(
-      String posWfId,
-      Long entryFilledQty,
-      Map<String, List<long[]>> sellFillQtyByWfId,
-      Map<String, List<BigDecimal>> sellFillPriceByWfId) {
+      String posWfId, Long entryFilledQty, Map<String, SellFillAccum> sellFillsByWfId) {
     if (posWfId == null) {
       return null;
     }
-    List<long[]> qtys = sellFillQtyByWfId.get(posWfId);
-    List<BigDecimal> prices = sellFillPriceByWfId.get(posWfId);
-    if (qtys == null || qtys.isEmpty()) {
+    SellFillAccum accum = sellFillsByWfId.get(posWfId);
+    if (accum == null || accum.qtys.isEmpty()) {
       return null;
     }
     long totalQty = 0;
     BigDecimal totalWeighted = BigDecimal.ZERO;
-    for (int i = 0; i < qtys.size(); i++) {
-      long q = qtys.get(i)[0];
+    for (int i = 0; i < accum.qtys.size(); i++) {
+      long q = accum.qtys.get(i);
       totalQty += q;
-      totalWeighted = totalWeighted.add(prices.get(i).multiply(BigDecimal.valueOf(q)));
+      totalWeighted = totalWeighted.add(accum.prices.get(i).multiply(BigDecimal.valueOf(q)));
     }
     if (totalQty <= 0) {
       return null;

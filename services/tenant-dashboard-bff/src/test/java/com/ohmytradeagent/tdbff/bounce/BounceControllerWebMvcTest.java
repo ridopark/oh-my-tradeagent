@@ -76,6 +76,7 @@ class BounceControllerWebMvcTest {
             new BigDecimal("1.15"),
             new BigDecimal("1.25"),
             "2026-12-31",
+            null,
             entryState);
     BounceReader.OpenLot open =
         new BounceReader.OpenLot(

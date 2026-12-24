@@ -16,8 +16,10 @@ import {
   decisionReasonText,
   sizeReasonText,
   entryStateText,
-  checkPlaceholderText,
+  todayPlaceholderText,
+  changePctText,
   ctDateTime,
+  fmtDate,
   pct,
   fmtPrice,
 } from "@/lib/bounce";
@@ -37,7 +39,7 @@ export function BounceBoard({
 }: {
   data: BounceResponse | null | "unavailable";
   /** Pass the server-render time so today-check placeholder text is deterministic. */
-  now?: Date;
+  now: Date;
 }) {
   if (data === "unavailable") {
     return <BounceUnavailable />;
@@ -53,7 +55,7 @@ export function BounceBoard({
       </h2>
       <div className="flex flex-col gap-6">
         {data.strategies.map((s) => (
-          <StrategySection key={s.strategy_id} entry={s} now={now ?? new Date()} />
+          <StrategySection key={s.strategy_id} entry={s} now={now} />
         ))}
       </div>
     </section>
@@ -104,7 +106,6 @@ function StrategySection({ entry, now }: { entry: BounceStrategyEntry; now: Date
 function TodaySection({ entry, now }: { entry: BounceStrategyEntry; now: Date }) {
   const hasSkipReason = entry.session_skip_reason != null;
   const hasFunds = entry.funds.length > 0;
-  const todayHasData = hasSkipReason || hasFunds;
 
   return (
     <div className="mb-4">
@@ -124,45 +125,57 @@ function TodaySection({ entry, now }: { entry: BounceStrategyEntry; now: Date })
       {hasFunds && (
         <div className="flex flex-col gap-3">
           {entry.funds.map((f) => (
-            <FundSection key={f.symbol} fund={f} etDate={entry.et_date} />
+            <FundSection key={f.symbol} fund={f} />
           ))}
         </div>
       )}
-      {todayHasData && <div className="mt-1" />}
     </div>
   );
 }
 
 function TodayPlaceholder({ etDate, now }: { etDate: string; now: Date }) {
-  // Only show the placeholder when etDate matches today (don't show for a stale date).
-  const todayCt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  const getP = (t: string) => todayCt.find((p) => p.type === t)?.value ?? "??";
-  const todayStr = `${getP("year")}-${getP("month")}-${getP("day")}`;
-
-  if (etDate !== todayStr) {
-    return <p className="text-slate-500">No data for today yet.</p>;
+  const msg = todayPlaceholderText(etDate, now);
+  if (msg == null) {
+    return null;
   }
-
-  const msg = checkPlaceholderText(now);
-  if (msg) {
-    return <p className="text-slate-500">{msg}</p>;
-  }
-  return null;
+  return <p className="text-slate-500">{msg}</p>;
 }
 
-function FundSection({ fund, etDate }: { fund: BounceFundRow; etDate: string }) {
-  const changeSign = (fund.change_pct ?? 0) >= 0 ? "up" : "down";
-  const changeAbs = Math.abs((fund.change_pct ?? 0) * 100).toFixed(2);
-  const ema10Rel = fund.price != null && fund.ema10 != null
-    ? fund.price >= fund.ema10 ? "above" : "below"
-    : null;
+function FundSection({ fund }: { fund: BounceFundRow }) {
+  const hasDecision = fund.decision !== null;
+  const ema10Rel =
+    fund.price != null && fund.ema10 != null
+      ? fund.price >= fund.ema10
+        ? "above"
+        : "below"
+      : null;
   const sizeNote = sizeReasonText(fund.size_reason);
   const reasonNote = decisionReasonText(fund.reason);
+  const changeText = changePctText(fund.change_pct);
+
+  // When there is no decision, only show the fund name and "No trade" with a reason.
+  if (!hasDecision) {
+    const noTradeReason = fund.reason
+      ? decisionReasonText(fund.reason)
+      : reasonNote ?? "No signal today.";
+    return (
+      <div>
+        <p className="text-slate-300">
+          <strong className="font-medium text-slate-100">{fund.symbol}</strong>
+          {fund.price != null && <> {fmtPrice(fund.price)}</>}
+          {changeText != null && fund.price != null && (
+            <>, {changeText} from yesterday</>
+          )}
+        </p>
+        <p className="mt-0.5 text-slate-400">
+          No trade{noTradeReason ? ` — ${noTradeReason}` : ""}
+        </p>
+      </div>
+    );
+  }
+
+  // When a contract pick failed (occ is null, pick_reason is set), show pick_reason words.
+  const pickReasonNote = fund.pick_reason ? decisionReasonText(fund.pick_reason) : null;
 
   return (
     <div>
@@ -170,10 +183,10 @@ function FundSection({ fund, etDate }: { fund: BounceFundRow; etDate: string }) 
       <p className="text-slate-300">
         <strong className="font-medium text-slate-100">{fund.symbol}</strong>{" "}
         {fmtPrice(fund.price)}
-        {fund.change_pct != null && (
+        {changeText != null && (
           <>
             {", "}
-            {changeSign} {changeAbs}% from yesterday
+            {changeText} from yesterday
           </>
         )}
         {ema10Rel && fund.ema10 != null && (
@@ -201,6 +214,10 @@ function FundSection({ fund, etDate }: { fund: BounceFundRow; etDate: string }) 
             {fund.expiry && <span className="ml-1">exp {fund.expiry}</span>}
             {fund.ask != null && <span className="ml-1">ask {fmtPrice(fund.ask)}</span>}
           </span>
+        )}
+        {/* When contract pick failed, show why */}
+        {!fund.occ && pickReasonNote && (
+          <span className="ml-1 text-slate-500">({pickReasonNote})</span>
         )}
       </p>
 
@@ -283,44 +300,57 @@ function HistorySection({ rows }: { rows: BounceHistoryRow[] }) {
     return null;
   }
 
+  // Hide the paper-result columns (Bought at, Sold at, Paper result) until a paper trade exists.
+  const hasPaperTrade = rows.some((r) => r.fill_price != null);
+
   return (
     <div>
-      <SectionLabel>Past trades</SectionLabel>
+      <SectionLabel>Past signals</SectionLabel>
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-slate-400">
           <thead>
             <tr className="border-b border-slate-800 text-slate-500">
               <th className="pb-1 pr-4 text-left font-normal">Date</th>
-              <th className="pb-1 pr-4 text-left font-normal">Symbol</th>
-              <th className="pb-1 pr-4 text-right font-normal">Ask entry</th>
-              <th className="pb-1 pr-4 text-right font-normal">Bid next open</th>
-              <th className="pb-1 pr-4 text-right font-normal">Quoted %</th>
-              <th className="pb-1 pr-4 text-right font-normal">Fill price</th>
-              <th className="pb-1 pr-4 text-right font-normal">Sell price</th>
-              <th className="pb-1 text-right font-normal">Fill %</th>
+              <th className="pb-1 pr-4 text-left font-normal">Contract</th>
+              <th className="pb-1 pr-4 text-right font-normal">Buy quote</th>
+              <th className="pb-1 pr-4 text-right font-normal">Sell quote</th>
+              <th className="pb-1 pr-4 text-right font-normal">Quoted result</th>
+              {hasPaperTrade && (
+                <>
+                  <th className="pb-1 pr-4 text-right font-normal">Bought at</th>
+                  <th className="pb-1 pr-4 text-right font-normal">Sold at</th>
+                  <th className="pb-1 text-right font-normal">Paper result</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <HistoryRowTr key={`${r.et_date}-${r.symbol}`} row={r} />
+              <HistoryRowTr key={`${r.et_date}-${r.symbol}`} row={r} hasPaperTrade={hasPaperTrade} />
             ))}
           </tbody>
         </table>
       </div>
+      <p className="mt-2 text-xs text-slate-600">
+        Quoted result = buying at the ask at 2:55 PM and selling at the bid at 8:45 AM CT the next
+        trading day.
+      </p>
     </div>
   );
 }
 
-function HistoryRowTr({ row }: { row: BounceHistoryRow }) {
+function HistoryRowTr({
+  row,
+  hasPaperTrade,
+}: {
+  row: BounceHistoryRow;
+  hasPaperTrade: boolean;
+}) {
   const traded = row.state === "traded";
-
-  // When a trade never happened, label the percent as "quoted" to make clear
-  // it is the buy-at-ask/sell-at-bid hypothetical, not an actual result.
-  const quotedNote = !traded && row.quote_pct != null ? " (quoted)" : "";
 
   return (
     <tr className="border-b border-slate-800/60">
-      <td className="py-1 pr-4">{row.et_date}</td>
+      <td className="py-1 pr-4">{fmtDate(row.et_date)}</td>
       <td className="py-1 pr-4">
         {row.occ ? (
           <ContractLink occ={row.occ} />
@@ -331,19 +361,21 @@ function HistoryRowTr({ row }: { row: BounceHistoryRow }) {
       <td className="py-1 pr-4 text-right">{fmtPrice(row.ask_entry)}</td>
       <td className="py-1 pr-4 text-right">{fmtPrice(row.bid_next_open)}</td>
       <td className="py-1 pr-4 text-right">
-        {row.quote_pct != null
-          ? pct(row.quote_pct) + quotedNote
-          : "—"}
+        {row.quote_pct != null ? pct(row.quote_pct) : "—"}
       </td>
-      <td className="py-1 pr-4 text-right">
-        {traded ? fmtPrice(row.fill_price) : "—"}
-      </td>
-      <td className="py-1 pr-4 text-right">
-        {traded ? fmtPrice(row.sell_price) : "—"}
-      </td>
-      <td className="py-1 text-right">
-        {traded && row.fill_pct != null ? pct(row.fill_pct) : "—"}
-      </td>
+      {hasPaperTrade && (
+        <>
+          <td className="py-1 pr-4 text-right">
+            {traded ? fmtPrice(row.fill_price) : "—"}
+          </td>
+          <td className="py-1 pr-4 text-right">
+            {traded ? fmtPrice(row.sell_price) : "—"}
+          </td>
+          <td className="py-1 text-right">
+            {traded && row.fill_pct != null ? pct(row.fill_pct) : "—"}
+          </td>
+        </>
+      )}
     </tr>
   );
 }

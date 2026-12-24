@@ -39,9 +39,6 @@ public class BounceService {
    */
   static final LocalDate HISTORY_FROM = LocalDate.of(2026, 12, 23);
 
-  /** Row cap: a read that reaches this count returns unknown rather than a partial derivation. */
-  static final int MAX_ROWS = BounceReader.MAX_ROWS;
-
   private static final List<String> KINDS =
       List.of(
           BounceReader.KIND_SESSION_SKIP,
@@ -51,10 +48,7 @@ public class BounceService {
           BounceReader.KIND_ORDER_SUBMITTED,
           BounceReader.KIND_ENTRY_FILLED,
           BounceReader.KIND_ENTRY_UNFILLED,
-          BounceReader.KIND_PARTIAL_EXIT_FILLED,
-          BounceReader.KIND_NEXT_SESSION_FLATTEN_REQUESTED,
-          BounceReader.KIND_NEXT_SESSION_FLATTENED,
-          BounceReader.KIND_POSITION_CLOSED);
+          BounceReader.KIND_PARTIAL_EXIT_FILLED);
 
   private final DSLContext orchestratorDsl;
   private final ObjectMapper objectMapper;
@@ -78,13 +72,11 @@ public class BounceService {
    * today's.
    */
   public StrategyResult bounce(String tenantId, LocalDate today) {
-    // Fix 1: find only strategies that have bounce activity — do NOT query all tenant strategies.
     List<String> bouncingIds = findBouncingStrategyIds(tenantId);
     if (bouncingIds.isEmpty()) {
       return new StrategyResult("ok", List.of());
     }
 
-    // Fix 2: call openPositions only when bounce strategies exist; track success/failure.
     String openStatus;
     List<OpenPosition> openPositions;
     try {
@@ -99,7 +91,7 @@ public class BounceService {
     List<BounceReader.StrategyEntry> allEntries = new ArrayList<>();
     for (String strategyId : bouncingIds) {
       List<BounceRow> rows = queryRows(tenantId, strategyId);
-      StrategyResult sr = BounceReader.derive(tenantId, strategyId, rows, today, openPositions);
+      StrategyResult sr = BounceReader.derive(strategyId, rows, today, openPositions, openStatus);
       if ("unknown".equals(sr.status())) {
         allEntries.add(
             new BounceReader.StrategyEntry(
@@ -112,19 +104,7 @@ public class BounceService {
                 openStatus,
                 List.of()));
       } else {
-        // Fix 2: patch each entry with the actual openStatus from this positions read.
-        for (BounceReader.StrategyEntry e : sr.strategies()) {
-          allEntries.add(
-              new BounceReader.StrategyEntry(
-                  e.strategyId(),
-                  e.etDate(),
-                  e.status(),
-                  e.sessionSkipReason(),
-                  e.funds(),
-                  e.open(),
-                  openStatus,
-                  e.history()));
-        }
+        allEntries.addAll(sr.strategies());
       }
     }
 
@@ -132,8 +112,8 @@ public class BounceService {
   }
 
   /**
-   * Fix 1: returns the strategy ids for this tenant that have at least one {@code BounceDecision}
-   * or {@code BounceSessionSkip} row since {@link #HISTORY_FROM}. Called once per request; each
+   * Returns the strategy ids for this tenant that have at least one {@code BounceDecision} or
+   * {@code BounceSessionSkip} row since {@link #HISTORY_FROM}. Called once per request; each
    * strategy returned will then have its full row set fetched by {@link #queryRows}.
    *
    * <p>Package-private for testability (overridable in a test subclass).
@@ -178,10 +158,10 @@ public class BounceService {
                     .and(DSL.field("occurred_at", OffsetDateTime.class).ge(from))
                     .and(DSL.field("kind", String.class).in(KINDS)))
             .orderBy(DSL.field("occurred_at").asc(), DSL.field("id").asc())
-            .limit(MAX_ROWS)
+            .limit(BounceReader.MAX_ROWS)
             .fetch();
 
-    if (fetched.size() >= MAX_ROWS) {
+    if (fetched.size() >= BounceReader.MAX_ROWS) {
       log.warn("bounce audit_log read hit cap tenant={} strategy={}", tenantId, strategyId);
       return null;
     }

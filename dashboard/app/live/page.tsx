@@ -481,7 +481,10 @@ export default async function LivePage() {
 
   // Closing Bell Bounce section — its own degrade like the kill switch above. null = no bounce
   // strategy for this tenant (section hidden). "unavailable" = fetch failed (section shows a note).
-  const bounceData = await getBounce().catch(() => "unavailable" as const);
+  const bounceData = await getBounce().catch((err) => {
+    console.error("getBounce failed; rendering /live without the bounce section", err);
+    return "unavailable" as const;
+  });
 
   // Manual-entry panel + Adopt inputs. Read ONLY when one of their flags is on — with both off /live
   // issues exactly the same BFF calls it always has. Degrades to an empty list on failure, which

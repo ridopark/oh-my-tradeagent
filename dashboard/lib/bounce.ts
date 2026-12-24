@@ -33,6 +33,7 @@ export interface BounceFundRow {
   bid: number | null;
   ask: number | null;
   expiry: string | null;
+  pick_reason: string | null;
   entry: BounceEntryState;
 }
 
@@ -78,38 +79,60 @@ export interface BounceResponse {
 // ---------------------------------------------------------------------------
 
 const CT = "America/Chicago";
+const ET = "America/New_York";
 
 /**
- * Formats an ISO instant as "HH:MM CT" in the America/Chicago zone.
- * Example: "2026-12-24T14:45:00Z" → "08:45 CT"
+ * Formats an ISO instant as "H:MM AM CT" in the America/Chicago zone.
+ * Example: "2026-12-24T14:45:00Z" → "8:45 AM CT"
  */
 export function ctClock(iso: string): string {
-  return (
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: CT,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(new Date(iso)) + " CT"
-  );
+  const d = new Date(iso);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: CT,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(d);
+  const hour = parts.find((p) => p.type === "hour")?.value ?? "?";
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "??";
+  const dayPeriod = parts.find((p) => p.type === "dayPeriod")?.value ?? "";
+  return `${hour}:${minute} ${dayPeriod} CT`;
 }
 
 /**
- * Formats an ISO instant as "MM-DD HH:MM CT" in the America/Chicago zone.
- * Example: "2026-12-24T14:45:00Z" → "12-24 08:45 CT"
+ * Formats an ISO instant as "Mon D H:MM AM CT" in the America/Chicago zone.
+ * Example: "2026-12-24T14:45:00Z" → "Dec 24 8:45 AM CT"
  */
 export function ctDateTime(iso: string): string {
   const d = new Date(iso);
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: CT,
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
     minute: "2-digit",
-    hour12: false,
+    hour12: true,
   }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "??";
-  return `${get("month")}-${get("day")} ${get("hour")}:${get("minute")} CT`;
+  const month = parts.find((p) => p.type === "month")?.value ?? "?";
+  const day = parts.find((p) => p.type === "day")?.value ?? "?";
+  const hour = parts.find((p) => p.type === "hour")?.value ?? "?";
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "??";
+  const dayPeriod = parts.find((p) => p.type === "dayPeriod")?.value ?? "";
+  return `${month} ${day} ${hour}:${minute} ${dayPeriod} CT`;
+}
+
+/**
+ * Formats an ISO date string "YYYY-MM-DD" as "Mon D".
+ * Example: "2026-12-28" → "Dec 28"
+ */
+export function fmtDate(etDate: string): string {
+  // Parse as midnight UTC so the month/day are taken from the literal date.
+  const d = new Date(etDate + "T00:00:00Z");
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  }).format(d);
 }
 
 /**
@@ -139,17 +162,37 @@ function ctHHMM(now: Date): number {
 }
 
 /**
- * Text shown when today's check has not yet run.
+ * Text shown when today's check has not yet run or is in progress.
  * - On a weekday before 14:55 CT: "Today's check runs at 2:55 PM Central."
+ * - On a weekday 14:55–15:05 CT: "Today's check is running."
  * - On a weekday at or after 15:05 CT: "No check was recorded today."
- * - On a weekend or if `now` is not provided: null (don't show placeholder text).
+ * - On a weekend: null (don't show placeholder text).
  */
 export function checkPlaceholderText(now: Date): string | null {
   if (!isWeekdayCt(now)) return null;
   const hhmm = ctHHMM(now);
   if (hhmm < 1455) return "Today's check runs at 2:55 PM Central.";
-  if (hhmm >= 1505) return "No check was recorded today.";
-  return null; // between 14:55 and 15:05 — check may be in progress
+  if (hhmm < 1505) return "Today's check is running.";
+  return "No check was recorded today.";
+}
+
+/**
+ * Returns the placeholder text for today's check window, comparing against
+ * the ET-date `etDate` (from the BFF). Returns null when etDate is not today
+ * in ET or when no placeholder text applies.
+ */
+export function todayPlaceholderText(etDate: string, now: Date): string | null {
+  // Compute today in ET to match the BFF's et_date field.
+  const etParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: ET,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const getP = (t: string) => etParts.find((p) => p.type === t)?.value ?? "??";
+  const todayEt = `${getP("year")}-${getP("month")}-${getP("day")}`;
+  if (etDate !== todayEt) return null;
+  return checkPlaceholderText(now);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +249,7 @@ export function decisionText(decision: "C" | "P" | null): string {
 }
 
 /**
- * Per-fund decision reason (why no trade / why stale).
+ * Per-fund decision reason (why no trade / why stale / why no contract).
  * Returns null when reason is null (no extra explanation needed).
  */
 export function decisionReasonText(reason: string | null): string | null {
@@ -224,6 +267,10 @@ export function decisionReasonText(reason: string | null): string | null {
       return "No contract with a two-sided quote.";
     case "stale_quote":
       return "Quote data was stale.";
+    case "late_price":
+      return "Price arrived too late.";
+    case "activity_failed":
+      return "Market data activity failed.";
     default:
       return reason;
   }
@@ -248,6 +295,19 @@ export function sizeReasonText(sizeReason: string | null): string | null {
 }
 
 /**
+ * Formats a change_pct value (already a percent, e.g. 0.17 means 0.17%) as
+ * "up 0.17%" or "down 0.17%". Returns null for null input.
+ *
+ * Note: change_pct from the BounceDecision emitter is already multiplied by 100
+ * (BounceRules.changePct does the multiplication). Do NOT multiply again.
+ */
+export function changePctText(changePct: number | null): string | null {
+  if (changePct == null) return null;
+  const direction = changePct >= 0 ? "up" : "down";
+  return `${direction} ${Math.abs(changePct).toFixed(2)}%`;
+}
+
+/**
  * Entry state code → plain English.
  */
 export function entryStateText(state: BounceEntryState): string {
@@ -255,7 +315,7 @@ export function entryStateText(state: BounceEntryState): string {
     case "recording_only":
       return "Recording only, no order.";
     case "skipped":
-      return entrySkipText(state.reason);
+      return entrySkipText(state);
     case "ordered":
       return "Order placed, waiting for fill.";
     case "filled":
@@ -267,8 +327,8 @@ export function entryStateText(state: BounceEntryState): string {
   }
 }
 
-function entrySkipText(reason: string | null): string {
-  switch (reason) {
+function entrySkipText(state: BounceEntryState): string {
+  switch (state.reason) {
     case "no_exit_time_configured":
       return "Sale time not set, recording only.";
     case "no_exit_time":
@@ -282,7 +342,9 @@ function entrySkipText(reason: string | null): string {
     case "below_min":
       return "Too small for one contract.";
     case "risk":
-      return "Blocked by a risk gate.";
+      return state.reason_code
+        ? `Blocked by a risk check: ${state.reason_code}.`
+        : "Blocked by a risk check.";
     case "capital_unavailable":
       return "Account equity unavailable.";
     case "capital_source_not_account_equity":
@@ -297,8 +359,14 @@ function entrySkipText(reason: string | null): string {
       return "No contract with a two-sided quote.";
     case "stale_quote":
       return "Quote data was stale, no order.";
+    case "disabled":
+      return "Strategy is disabled.";
+    case "bounce_place_orders_not_true":
+      return "Recording only, no order.";
+    case "activity_failed":
+      return "An activity failed; no order placed.";
     default:
-      return reason !== null ? `Skipped: ${reason}.` : "Skipped.";
+      return state.reason !== null ? `Skipped: ${state.reason}.` : "Skipped.";
   }
 }
 
@@ -311,7 +379,7 @@ function entryUnfilledText(reason: string | null): string {
     case "cancel_rejected_order_live":
       return "Cancel was refused; order still open.";
     default:
-      return reason !== null ? `Not filled: ${reason}.` : "Not filled by 2:59 PM, cancelled.";
+      return "Not filled by 2:59 PM Central, cancelled.";
   }
 }
 
