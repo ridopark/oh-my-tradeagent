@@ -86,6 +86,23 @@ public interface RiskActivities {
   RiskDecision checkKillSwitchHalt(String tenantId, String strategyId);
 
   /**
+   * Closing Bell Bounce entry gate (PLAN-2026-12-24 Phase 3): runs ONLY the strategy-agnostic risk
+   * gates (kill switch, account kill switch, {@code max_positions}, and the Issue #6 portfolio
+   * stream) with {@code entryNotional(limit, 1)}. No copytrade-only pre-gates (author, skew, age) —
+   * a bounce entry has no author and no posted-at timestamp.
+   *
+   * <p>{@code limit} is the BTO max-cost (option premium, the decision-time ask). {@code
+   * accountCash} feeds the notional-cap gate's capital base and fails closed on null/zero.
+   */
+  RiskDecision checkBounceEntry(
+      String tenantId,
+      String strategyId,
+      String ticker,
+      StrategyConfig config,
+      BigDecimal limit,
+      BigDecimal accountCash);
+
+  /**
    * Phase F4B (clamp-to-fit headroom): the largest contract count that fits the remaining
    * notional-cap headroom for this entry. {@code headroom = floor((cap - sumOpenNotional) / (limit
    * × 100))} where {@code cap = notional_cap_pct_of_capital_base × (cash + sumOpenNotional)} and

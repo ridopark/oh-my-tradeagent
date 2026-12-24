@@ -195,4 +195,45 @@ class WorkflowIdsTest {
     assertThat(WorkflowIds.entrySignalIdFromPosition(null)).isNull();
     assertThat(WorkflowIds.entrySignalIdFromPosition("")).isNull();
   }
+
+  // ---- PLAN-2026-12-24 Phase 3: BounceEntryWorkflow ids ----
+
+  /**
+   * bounceEntry must produce the canonical {@code t-<t>/s-<s>/bounce/<etDate>/<SYMBOL>} shape.
+   * Symbol is uppercased so "spy" and "SPY" produce the same id (the signal id embeds it in the
+   * position id as well).
+   */
+  @Test
+  void bounceEntryIsTheTenantStrategyBounceEtDateSymbolShape() {
+    assertThat(WorkflowIds.bounceEntry("staging_paper", "bounce_v1", "2026-12-24", "SPY"))
+        .isEqualTo("t-staging_paper/s-bounce_v1/bounce/2026-12-24/SPY");
+    // Lower-case symbol is normalised to upper case.
+    assertThat(WorkflowIds.bounceEntry("staging_paper", "bounce_v1", "2026-12-24", "spy"))
+        .isEqualTo("t-staging_paper/s-bounce_v1/bounce/2026-12-24/SPY");
+  }
+
+  /**
+   * occFromPosition must return null for a bounceEntry id: the id does not contain {@code /pos/}
+   * and must not be confused with a position id.
+   */
+  @Test
+  void occFromPositionReturnsNullForBounceEntryId() {
+    String bounceId = WorkflowIds.bounceEntry("staging_paper", "bounce_v1", "2026-12-24", "SPY");
+    assertThat(WorkflowIds.occFromPosition(bounceId)).isNull();
+    assertThat(WorkflowIds.entrySignalIdFromPosition(bounceId)).isNull();
+  }
+
+  /**
+   * A position workflow whose entrySignalId is a bounce signal id ({@code
+   * bounce/<etDate>/<SYMBOL>}) must round-trip through {@link WorkflowIds#position} and {@link
+   * WorkflowIds#entrySignalIdFromPosition}.
+   */
+  @Test
+  void positionWithBounceSignalIdRoundTripsEntrySignalId() {
+    String occ = "SPY261229C00580000";
+    String signalId = "bounce/2026-12-24/SPY";
+    String posId = WorkflowIds.position("staging_paper", "bounce_v1", occ, signalId);
+    assertThat(WorkflowIds.entrySignalIdFromPosition(posId)).isEqualTo(signalId);
+    assertThat(WorkflowIds.occFromPosition(posId)).isEqualTo(occ);
+  }
 }

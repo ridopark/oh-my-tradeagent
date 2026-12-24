@@ -380,3 +380,7 @@ class StrategyConfig(BaseModel):
     """
     PLAN-2026-12-23 closing-bell-bounce: wall-clock time (HH:MM in US/Eastern) at which PositionWorkflow sells the lot on the next trading session. When set, AdoptionWorkflowImpl resolves the sell instant via NextSessionExit and stores it in PositionWorkflowInput.scheduled_exit_at. The timer arms in the workflow only when that field is set; legacy inputs without it replay unchanged. Null/absent = off, paper strategy only.
     """
+    bounce_place_orders: bool | None = None
+    """
+    PLAN-2026-12-24 Closing Bell Bounce (Phase 3): when true, the daily session may place paper orders; null/false = record only. Requires next_session_exit_et and a -paper broker target.
+    """

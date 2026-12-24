@@ -233,6 +233,19 @@ public final class WorkflowIds {
     return tenantStrategy(tenantId, strategyId) + "/bounce-session/";
   }
 
+  /**
+   * Workflow ID for the {@code BounceEntryWorkflow} that places a single limit order for one fund
+   * on one trading day. The id is the per-fund-per-day idempotency key; starting a second workflow
+   * with the same id under {@code REJECT_DUPLICATE} is the guard against double-buying on retry.
+   *
+   * <p>Format: {@code t-<tenant>/s-<strategy>/bounce/<etDate>/<SYMBOL>} (symbol in upper case to
+   * match the convention on the entry-signal-id segment of {@link #position}).
+   */
+  public static String bounceEntry(
+      String tenantId, String strategyId, String etDate, String symbol) {
+    return tenantStrategy(tenantId, strategyId) + "/bounce/" + etDate + "/" + symbol.toUpperCase();
+  }
+
   /** Workflow ID prefix for {@code ReconciliationWorkflow} runs. The scheduler appends a run-id. */
   public static String reconciliationPrefix(
       String tenantId, String strategyId, String brokerTarget) {
