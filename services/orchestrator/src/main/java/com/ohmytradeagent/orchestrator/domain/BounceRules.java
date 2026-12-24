@@ -42,6 +42,18 @@ public final class BounceRules {
   /** Poll interval for getOrderStatus while the entry order is live (5 seconds). */
   public static final Duration FILL_POLL = Duration.ofSeconds(5);
 
+  /**
+   * Interval between settle() re-checks when the order is still live at the deadline (B9). SPY and
+   * QQQ options trade until 16:15 ET, giving up to 20 minutes of settle retries.
+   */
+  public static final Duration DEADLINE_RECHECK_INTERVAL = Duration.ofSeconds(15);
+
+  /**
+   * Maximum wait after cancelAt for a live order to resolve (B9). SPY/QQQ options trade until 16:15
+   * ET; a 15:59 deadline + 20 min = 16:19 covers all standard expiry.
+   */
+  public static final Duration DEADLINE_MAX_WAIT = Duration.ofMinutes(20);
+
   /** Contract target premium = 0.20% of the underlying price. */
   public static final double TARGET_PREMIUM_RATIO = 0.002;
 
