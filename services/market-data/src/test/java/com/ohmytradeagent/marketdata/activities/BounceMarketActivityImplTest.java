@@ -134,6 +134,8 @@ class BounceMarketActivityImplTest {
 
     assertThat(result.reason()).isNull();
     assertThat(result.price()).isEqualByComparingTo("580.50"); // mid
+    assertThat(result.bid()).isEqualByComparingTo("580.00");
+    assertThat(result.ask()).isEqualByComparingTo("581.00");
     assertThat(result.priceAt()).isEqualTo(freshAt);
     assertThat(result.closes()).hasSize(2);
     assertThat(result.closes().get(0).date()).isEqualTo(LocalDate.of(2026, 12, 20));

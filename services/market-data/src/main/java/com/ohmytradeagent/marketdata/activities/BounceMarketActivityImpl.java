@@ -77,7 +77,7 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
     try {
       quote = provider.latestEquityQuote(symbol);
     } catch (Exception e) {
-      return new UnderlyingSnapshot(null, null, null, "no_price");
+      return new UnderlyingSnapshot(null, null, null, null, null, "no_price");
     }
 
     // Validate NBBO: both sides must be positive and ask must be >= bid.
@@ -86,20 +86,22 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
         || quote.bid().compareTo(BigDecimal.ZERO) <= 0
         || quote.ask().compareTo(BigDecimal.ZERO) <= 0
         || quote.ask().compareTo(quote.bid()) < 0) {
-      return new UnderlyingSnapshot(null, null, null, "no_price");
+      return new UnderlyingSnapshot(null, null, null, null, null, "no_price");
     }
 
     OffsetDateTime priceAt = quote.retrievedAt();
 
     // A3: a null quote time or a quote older than 60 s is not usable.
     if (priceAt == null) {
-      return new UnderlyingSnapshot(null, null, null, "stale_price");
+      return new UnderlyingSnapshot(null, null, null, null, null, "stale_price");
     }
     if (Duration.between(priceAt.toInstant(), clock.instant()).compareTo(STALENESS) > 0) {
-      return new UnderlyingSnapshot(null, priceAt, null, "stale_price");
+      return new UnderlyingSnapshot(null, null, null, priceAt, null, "stale_price");
     }
 
     BigDecimal price = quote.mid();
+    BigDecimal bid = quote.bid();
+    BigDecimal ask = quote.ask();
 
     List<DailyClose> dailyCloses = provider.dailyCloses(symbol, closes);
     // Cap to the requested count in case the provider returns more.
@@ -107,9 +109,9 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
       dailyCloses = dailyCloses.subList(dailyCloses.size() - closes, dailyCloses.size());
     }
     if (dailyCloses.isEmpty()) {
-      return new UnderlyingSnapshot(price, priceAt, List.of(), "no_closes");
+      return new UnderlyingSnapshot(price, bid, ask, priceAt, List.of(), "no_closes");
     }
-    return new UnderlyingSnapshot(price, priceAt, dailyCloses, null);
+    return new UnderlyingSnapshot(price, bid, ask, priceAt, dailyCloses, null);
   }
 
   @Override

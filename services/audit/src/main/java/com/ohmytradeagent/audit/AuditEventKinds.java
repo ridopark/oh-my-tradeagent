@@ -641,5 +641,12 @@ public final class AuditEventKinds {
           // in one operator action. A neutral create-time provisioning event on the dedicated
           // per-tenant account-cap chain (strategy_id '_account') — in ALL_KINDS only, not in any
           // *_KINDS lifecycle group.
-          "AccountCapArmedOnCreate");
+          "AccountCapArmedOnCreate",
+          // BounceSessionWorkflowImpl (PLAN-2026-12-23 Phase 1) — paper-only signal-recording
+          // session. All three are NEUTRAL observability kinds: session lifecycle + per-fund
+          // decision + quote marks. None opens or closes a POSITION lifecycle in the ledger sense.
+          // Intentionally registered in ALL_KINDS only, not in any *_KINDS lifecycle group.
+          "BounceSessionSkip",
+          "BounceDecision",
+          "BounceQuote");
 }

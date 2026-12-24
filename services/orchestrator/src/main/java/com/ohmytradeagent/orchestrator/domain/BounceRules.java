@@ -27,6 +27,15 @@ public final class BounceRules {
 
   private BounceRules() {}
 
+  /** Contract target premium = 0.20% of the underlying price. */
+  public static final double TARGET_PREMIUM_RATIO = 0.002;
+
+  /** Maximum contracts per signal for SPY. */
+  public static final int MAX_SPY_CONTRACTS = 100;
+
+  /** Maximum contracts per signal for QQQ (half of SPY per plan). */
+  public static final int MAX_QQQ_CONTRACTS = 50;
+
   /** EMA period (10-day). Multiplier = 2 / (period + 1). */
   private static final int EMA_PERIOD = 10;
 
@@ -149,6 +158,14 @@ public final class BounceRules {
       return new SizeDecision(0.5, "vix_above_22");
     }
     return new SizeDecision(1.0, null);
+  }
+
+  /**
+   * Maximum contracts for the given symbol: {@value #MAX_SPY_CONTRACTS} for SPY, {@value
+   * #MAX_QQQ_CONTRACTS} for QQQ.
+   */
+  public static int maxContracts(String symbol) {
+    return "QQQ".equals(symbol) ? MAX_QQQ_CONTRACTS : MAX_SPY_CONTRACTS;
   }
 
   /**

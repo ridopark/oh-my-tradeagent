@@ -69,8 +69,9 @@ public interface BounceMarketActivity {
   record DailyClose(LocalDate date, double close) {}
 
   /**
-   * @param price NBBO mid at quote time; null when {@code reason} is {@code no_price} or {@code
-   *     stale_price}
+   * @param price NBBO mid at quote time; null when {@code reason} is set
+   * @param bid NBBO bid at quote time; null when {@code reason} is set
+   * @param ask NBBO ask at quote time; null when {@code reason} is set
    * @param priceAt time of the NBBO quote; null when {@code reason} is {@code no_price} or when the
    *     quote has no timestamp; populated for {@code stale_price} (non-null quote time) and success
    * @param closes daily closes oldest-first; null when {@code reason} is {@code no_price} or {@code
@@ -78,7 +79,12 @@ public interface BounceMarketActivity {
    * @param reason null on success; otherwise why the snapshot is not usable
    */
   record UnderlyingSnapshot(
-      BigDecimal price, OffsetDateTime priceAt, List<DailyClose> closes, String reason) {}
+      BigDecimal price,
+      BigDecimal bid,
+      BigDecimal ask,
+      OffsetDateTime priceAt,
+      List<DailyClose> closes,
+      String reason) {}
 
   /**
    * @param occ compact OCC; null when {@code reason} is {@code no_chain}

@@ -133,6 +133,8 @@ class BounceSessionWorkflowImplTest {
             new DailyClose(PREV_TRADING_DAY, 578.0));
     return new UnderlyingSnapshot(
         new BigDecimal("579.00"),
+        new BigDecimal("578.50"),
+        new BigDecimal("579.50"),
         OffsetDateTime.of(2026, 12, 23, 20, 55, 0, 0, ZoneOffset.UTC),
         closes,
         null);
@@ -152,6 +154,8 @@ class BounceSessionWorkflowImplTest {
             new DailyClose(PREV_TRADING_DAY, 580.0));
     return new UnderlyingSnapshot(
         new BigDecimal("579.00"),
+        new BigDecimal("578.50"),
+        new BigDecimal("579.50"),
         OffsetDateTime.of(2026, 12, 23, 20, 55, 0, 0, ZoneOffset.UTC),
         closes,
         null);
@@ -165,6 +169,8 @@ class BounceSessionWorkflowImplTest {
             new DailyClose(PREV_TRADING_DAY, 500.0));
     return new UnderlyingSnapshot(
         new BigDecimal("495.00"),
+        new BigDecimal("494.50"),
+        new BigDecimal("495.50"),
         OffsetDateTime.of(2026, 12, 23, 20, 55, 0, 0, ZoneOffset.UTC),
         closes,
         null);
@@ -327,7 +333,7 @@ class BounceSessionWorkflowImplTest {
   @Test
   void missingPrice_producesDecisionRowWithReason() {
     when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
-        .thenReturn(new UnderlyingSnapshot(null, null, null, "no_price"));
+        .thenReturn(new UnderlyingSnapshot(null, null, null, null, null, "no_price"));
     when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
         .thenReturn(qqqSnapshot());
 
@@ -353,7 +359,12 @@ class BounceSessionWorkflowImplTest {
     when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
         .thenReturn(
             new UnderlyingSnapshot(
-                new BigDecimal("581.00"), OffsetDateTime.now(ZoneOffset.UTC), staleCloses, null));
+                new BigDecimal("581.00"),
+                new BigDecimal("580.50"),
+                new BigDecimal("581.50"),
+                OffsetDateTime.now(ZoneOffset.UTC),
+                staleCloses,
+                null));
     when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
         .thenReturn(qqqSnapshot());
 
@@ -386,7 +397,7 @@ class BounceSessionWorkflowImplTest {
   void oneFundFailing_doesNotStopTheOtherFundDecisionRow() {
     // SPY underlying() returns a no_price result; QQQ is fine.
     when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
-        .thenReturn(new UnderlyingSnapshot(null, null, null, "no_price"));
+        .thenReturn(new UnderlyingSnapshot(null, null, null, null, null, "no_price"));
     when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
         .thenReturn(qqqSnapshot());
 
@@ -470,5 +481,257 @@ class BounceSessionWorkflowImplTest {
 
     // No follow-up marks or overnight sleep since there is no valid contract.
     verify(optionQuote, never()).getOptionQuote(any());
+  }
+
+  // ---- Defect 1: holiday-aware next_open ---
+
+  @Test
+  void nextOpenMark_doesNotUseDurationHelperThatIgnoresHolidays() {
+    // On a signal day the next_open sleep must be computed from the broker calendar's next trading
+    // day (holiday-aware), never via calendar.durationUntilNextRthOpenEt() (weekday-only).
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(spySnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+    when(bounceMarket.pickContract(eq("SPY"), eq("C"), any(), any())).thenReturn(goodPick());
+
+    run();
+
+    verify(calendar, Mockito.never()).durationUntilNextRthOpenEt();
+    // next_open mark is still emitted
+    List<AuditEvent> quotes = auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE);
+    assertThat(quotes).hasSize(4);
+    assertThat(quotes.get(3).getSubject()).containsEntry("mark", "next_open");
+  }
+
+  // ---- Defect 3: trading-days read before sleep, no_calendar on failure ---
+
+  @Test
+  void tradingDaysLacksHistory_producesNoCalendarDecisionRows() {
+    // Empty tradingDays list: no previous day, no expiry, no next day → no_calendar rows.
+    when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14)))
+        .thenReturn(java.util.List.of());
+
+    String result = run();
+
+    assertThat(result).isEqualTo("decided");
+    List<AuditEvent> decisions = auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION);
+    assertThat(decisions).hasSize(2);
+    decisions.forEach(e -> assertThat(e.getSubject()).containsEntry("reason", "no_calendar"));
+    // No underlying reads: calendar failure short-circuits before the entry sleep
+    verify(bounceMarket, never()).underlying(anyString(), anyInt());
+  }
+
+  // ---- Defect 4: read both fund prices before deciding ---
+
+  @Test
+  void bothUnderlyingReadsHappenBeforeAnyPickContract() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(spySnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+    when(bounceMarket.pickContract(eq("SPY"), eq("C"), any(), any())).thenReturn(goodPick());
+
+    run();
+
+    org.mockito.InOrder order = Mockito.inOrder(bounceMarket);
+    order.verify(bounceMarket).underlying("SPY", BounceSessionWorkflowImpl.CLOSES);
+    order.verify(bounceMarket).underlying("QQQ", BounceSessionWorkflowImpl.CLOSES);
+    order.verify(bounceMarket).pickContract(eq("SPY"), eq("C"), any(), any());
+  }
+
+  // ---- Defect 5: late-start re-check after sleep ---
+
+  @Test
+  void lateStartAfterSleep_skips() {
+    // 1st call (pre-sleep late-start check): 5 min to cutoff → pass
+    // 2nd call (until-entry): 5 min → sleep
+    // 3rd call (post-sleep late-start check): 0 → skip
+    when(calendar.durationUntilEodCloseEt(any()))
+        .thenReturn(Duration.ofMinutes(5))
+        .thenReturn(Duration.ofMinutes(5))
+        .thenReturn(Duration.ZERO);
+
+    assertThat(run()).isEqualTo("skip:late_start");
+    verify(bounceMarket, never()).underlying(anyString(), anyInt());
+  }
+
+  // ---- Defect 6: bid/ask/price_basis in BounceDecision, pick_basis in entry BounceQuote ---
+
+  @Test
+  void normalDay_decisionRowIncludesBidAskAndPriceBasis() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+
+    run();
+
+    List<AuditEvent> decisions = auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION);
+    decisions.forEach(
+        e ->
+            assertThat(e.getSubject())
+                .containsKey("bid")
+                .containsKey("ask")
+                .containsEntry("price_basis", "nbbo_mid"));
+  }
+
+  @Test
+  void signalDay_entryQuoteHasPickBasis() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(spySnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+    when(bounceMarket.pickContract(eq("SPY"), eq("C"), any(), any())).thenReturn(goodPick());
+
+    run();
+
+    AuditEvent entryQuote =
+        auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE).stream()
+            .filter(e -> "entry".equals(e.getSubject().get("mark")))
+            .findFirst()
+            .orElseThrow();
+    assertThat(entryQuote.getSubject()).containsEntry("pick_basis", "quote_mid");
+  }
+
+  // ---- Defect 7: stale_quote (occ present) still gets +2m, +4m, next_open marks ---
+
+  @Test
+  void staleQuote_signalStillGetsFollowUpMarks() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(spySnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+    // stale_quote: occ is set, reason is "stale_quote" (non-null occ → must still get marks)
+    ContractPick stale =
+        new ContractPick(
+            "SPY261229C00580000",
+            580,
+            new BigDecimal("1.00"),
+            new BigDecimal("1.20"),
+            new BigDecimal("1.10"),
+            OffsetDateTime.of(2026, 12, 23, 18, 0, 0, 0, ZoneOffset.UTC),
+            "stale_quote");
+    when(bounceMarket.pickContract(eq("SPY"), eq("C"), any(), any())).thenReturn(stale);
+
+    String result = run();
+
+    assertThat(result).isEqualTo("decided");
+    List<AuditEvent> quotes = auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE);
+    // entry + 2m + 4m + next_open
+    assertThat(quotes).hasSize(4);
+    assertThat(quotes.get(0).getSubject())
+        .containsEntry("occ", "SPY261229C00580000")
+        .containsEntry("reason", "stale_quote");
+    assertThat(
+            quotes.stream()
+                .map(e -> (String) e.getSubject().get("mark"))
+                .collect(Collectors.toList()))
+        .containsExactly("entry", "entry+2m", "entry+4m", "next_open");
+  }
+
+  // ---- Defect 8: later marks use read_at (from retrievedAt), not quote_at / workflow clock ---
+
+  @Test
+  void followUpMarks_useReadAtFieldNotWorkflowClock() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(spySnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+    when(bounceMarket.pickContract(eq("SPY"), eq("C"), any(), any())).thenReturn(goodPick());
+
+    OffsetDateTime retrieved = OffsetDateTime.of(2026, 12, 23, 20, 57, 30, 0, ZoneOffset.UTC);
+    OptionQuoteResult okWithTime = new OptionQuoteResult();
+    okWithTime.setStatus(OptionQuoteResult.Status.OK);
+    okWithTime.setBid(new BigDecimal("0.90"));
+    okWithTime.setAsk(new BigDecimal("1.10"));
+    okWithTime.setMid(new BigDecimal("1.00"));
+    okWithTime.setRetrievedAt(retrieved);
+    okWithTime.setContractSymbol("SPY261229C00580000");
+    okWithTime.setSchemaVersion(1L);
+    when(optionQuote.getOptionQuote(any())).thenReturn(okWithTime);
+
+    run();
+
+    List<AuditEvent> quotes = auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE);
+    // entry mark uses quote_at (from pickContract quoteAt)
+    assertThat(quotes.get(0).getSubject()).containsKey("quote_at");
+    // follow-up marks use read_at from retrievedAt, not the workflow clock
+    AuditEvent mark2m = quotes.get(1);
+    // After Temporal's Jackson round-trip, OffsetDateTime is serialized as an ISO-8601 String.
+    assertThat(mark2m.getSubject())
+        .containsKey("read_at")
+        .doesNotContainKey("quote_at")
+        .containsEntry("read_at", "2026-12-23T20:57:30Z");
+  }
+
+  // ---- Defect 9: max_contracts from BounceRules constants, TARGET_PREMIUM_RATIO from BounceRules
+
+  @Test
+  void maxContractsIsPerFundConstant_spyIs100_qqqIs50() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+
+    run();
+
+    List<AuditEvent> decisions = auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION);
+    AuditEvent spyRow =
+        decisions.stream()
+            .filter(e -> "SPY".equals(e.getSubject().get("symbol")))
+            .findFirst()
+            .orElseThrow();
+    AuditEvent qqqRow =
+        decisions.stream()
+            .filter(e -> "QQQ".equals(e.getSubject().get("symbol")))
+            .findFirst()
+            .orElseThrow();
+    // After Jackson round-trip, small longs deserialize as Integer.
+    assertThat(((Number) spyRow.getSubject().get("max_contracts")).intValue()).isEqualTo(100);
+    assertThat(((Number) qqqRow.getSubject().get("max_contracts")).intValue()).isEqualTo(50);
+  }
+
+  @Test
+  void signalDay_targetPremiumIs0_2pctFromBounceRules() {
+    // Uses BounceRules.TARGET_PREMIUM_RATIO (0.002) instead of a local constant.
+    // price=579; target = 579 × 0.002 = 1.158
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(spySnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+    when(bounceMarket.pickContract(anyString(), anyString(), any(), any())).thenReturn(noChain());
+
+    run();
+
+    ArgumentCaptor<java.math.BigDecimal> target =
+        ArgumentCaptor.forClass(java.math.BigDecimal.class);
+    verify(bounceMarket).pickContract(eq("SPY"), eq("C"), eq(EXPIRY), target.capture());
+    assertThat(target.getValue()).isEqualByComparingTo("1.1580");
+  }
+
+  // ---- Defect 10: null for uncomputed fields (not 0.0 / 1.0) ---
+
+  @Test
+  void activityFailedDecisionRow_hasNullForUncomputedFields() {
+    // The activity throws: snap=null; change_pct/ema10/size_multiplier are uncomputed → null
+    lenient()
+        .when(bounceMarket.underlying(eq("SPY"), anyInt()))
+        .thenThrow(new RuntimeException("test failure"));
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(qqqSnapshot());
+
+    run();
+
+    AuditEvent spyRow =
+        auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION).stream()
+            .filter(e -> "SPY".equals(e.getSubject().get("symbol")))
+            .findFirst()
+            .orElseThrow();
+    assertThat(spyRow.getSubject()).containsEntry("reason", "activity_failed");
+    // These must be null (not 0.0 or 1.0)
+    assertThat(spyRow.getSubject().get("change_pct")).isNull();
+    assertThat(spyRow.getSubject().get("ema10")).isNull();
+    assertThat(spyRow.getSubject().get("size_multiplier")).isNull();
   }
 }
