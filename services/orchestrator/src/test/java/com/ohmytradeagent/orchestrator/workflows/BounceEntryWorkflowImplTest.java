@@ -454,8 +454,8 @@ class BounceEntryWorkflowImplTest {
 
     // cancelOrder must have been called.
     verify(exec, atLeastOnce()).cancelOrder(anyString());
-    // Some audit event must have been produced (unfilled or skipped).
-    verify(audit, atLeastOnce()).log(any());
+    // Never "skipped" once an order was attempted.
+    assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED)).isNotNull();
     // PositionWorkflow must NOT be started.
     assertThat(RecordingPositionWorkflowImpl.STARTED).isEmpty();
   }
@@ -502,6 +502,32 @@ class BounceEntryWorkflowImplTest {
     assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED).get("reason"))
         .isEqualTo("rejected");
     verify(exec, never()).cancelOrder(anyString());
+  }
+
+  /** A failed cancel may leave the first order working, so it must never be replaced. */
+  @Test
+  void cancelFails_noSecondOrder_andNeverReportedAsUnfilled() {
+    when(exec.cancelOrder(anyString())).thenThrow(new RuntimeException("broker 503"));
+
+    run(defaultInput());
+
+    verify(exec, times(1)).placeOrder(any());
+    assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED).get("reason"))
+        .isEqualTo("fill_unknown");
+  }
+
+  @Test
+  void cancelSaysFilledWithoutQty_positionNotVisibleYet_noSecondOrder_laterBooked() {
+    when(exec.cancelOrder(anyString())).thenReturn(filled("key1", "brokerOrd1", 0L, null));
+    when(recon.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(null) // before the order
+        .thenReturn(null) // at the re-price
+        .thenReturn(position(3L, new BigDecimal("0.85")));
+
+    run(defaultInput());
+
+    verify(exec, times(1)).placeOrder(any());
+    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
   }
 
   /** A retried placement can come back already filled; that lot must get an owner. */
@@ -581,27 +607,6 @@ class BounceEntryWorkflowImplTest {
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(2L);
     assertThat(posInput.getEntryPremium()).isEqualByComparingTo("1.21");
-  }
-
-  // ==================== B4 — pre-order stubs have schedule-to-close ====================
-
-  /**
-   * B4 (structural): all pre-order activity stubs in BounceEntryWorkflowImpl set
-   * scheduleToCloseTimeout; exec stubs intentionally do NOT (B10). This test verifies the workflow
-   * completes normally when all stubs are exercised, confirming the bounds are accepted by the
-   * runtime.
-   *
-   * <p>A scheduleToCloseTimeout of zero would throw at stub creation time.
-   */
-  @Test
-  void b4_preOrderStubsHaveScheduleToClose_workflowCompletesNormally() {
-    when(exec.getOrderStatus(anyString()))
-        .thenReturn(filled("key1", "brokerOrd1", 2L, new BigDecimal("0.90")));
-
-    run(defaultInput());
-
-    // PositionWorkflow was started (confirms all activity stubs worked end-to-end).
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
   }
 
   // ==================== Re-price (repeg) tests ====================

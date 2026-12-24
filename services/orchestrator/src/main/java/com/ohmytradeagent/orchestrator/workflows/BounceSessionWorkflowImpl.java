@@ -240,12 +240,12 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     Instant entryInstant = today.atTime(entryTime).atZone(ET_ZONE).toInstant();
 
     // Sessions recorded before this marker, and strategies without the setting, start no children.
-    boolean placeOrders =
+    boolean ordersOn =
         Workflow.getVersion("bounce-orders-v1", Workflow.DEFAULT_VERSION, 1) >= 1
             && Boolean.TRUE.equals(config.getBouncePlaceOrders());
     // Resolved before any order: a lot must never be bought without a sale time.
     Instant scheduledExit =
-        placeOrders && config.getNextSessionExitEt() != null
+        ordersOn && config.getNextSessionExitEt() != null
             ? NextSessionExit.forFreshEntry(
                 today, LocalTime.parse(config.getNextSessionExitEt()), tradingDays)
             : null;
@@ -435,7 +435,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
           signals.add(new FundSignal(symbol, pick.occ()));
         }
 
-        if (placeOrders) {
+        if (ordersOn) {
           String noEntryReason =
               pick.reason() != null
                   ? pick.reason()

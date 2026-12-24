@@ -147,17 +147,6 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
           .build();
 
   /**
-   * Pre-order broker-queue activities (account snapshot, holdings reads). Slightly wider
-   * schedule-to-close to tolerate a slow broker response.
-   */
-  private static final ActivityOptions PRE_ORDER_BROKER_OPTIONS =
-      ActivityOptions.newBuilder()
-          .setStartToCloseTimeout(Duration.ofSeconds(15))
-          .setScheduleToCloseTimeout(Duration.ofSeconds(60))
-          .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build())
-          .build();
-
-  /**
    * Hard-bounded audit stub used while an order is live (project memory: "an audit write can wedge
    * a live order"). Matches CopytradeSignalWorkflowImpl.auditBounded.
    */
@@ -537,8 +526,8 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
           currentLimit = repegLimit;
           continue;
         }
-        // LIVE or UNKNOWN: cancel was rejected — audit CancelFailed, NO replacement, keep polling
-        // the original key.
+        // LIVE (still working) or UNKNOWN (not proven gone): NO replacement, keep polling the
+        // original key.
         logAuditBounded(
             input,
             KIND_ORDER_CANCEL_FAILED,
@@ -546,7 +535,10 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
                 "intent_key", currentKey,
                 "symbol", symbol,
                 "et_date", etDate,
-                "reason", "cancel_rejected_at_repeg",
+                "reason",
+                    settled.kind == SettleOutcome.Kind.LIVE
+                        ? "cancel_rejected_at_repeg"
+                        : "cancel_unconfirmed_at_repeg",
                 "severity", "WARN"));
         // currentKey is unchanged — keep polling the original.
       }
@@ -614,9 +606,10 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
    * <ul>
    *   <li>Returns {@link SettleOutcome#filled} when the order was confirmed filled (from the cancel
    *       response or from the position read after a CANCELLED+0 / ERRORED / EXPIRED result).
-   *   <li>Returns {@link SettleOutcome#none} when both reads succeeded and found nothing.
-   *   <li>Returns {@link SettleOutcome#unknown} when at least one read failed — the order state is
-   *       indeterminate; do NOT place a replacement.
+   *   <li>Returns {@link SettleOutcome#none} when the cancel was confirmed and both reads succeeded
+   *       and found nothing.
+   *   <li>Returns {@link SettleOutcome#unknown} when at least one read failed or the cancel was not
+   *       confirmed — the order state is indeterminate; do NOT place a replacement.
    *   <li>Returns {@link SettleOutcome#live} when the cancel result implies the order is still
    *       active (non-terminal state), or when an open order on the OCC is confirmed.
    * </ul>
@@ -662,8 +655,15 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       }
       // CANCELLED+0, EXPIRED, ERRORED, or FILLED+null-qty — do the two reads.
     }
-    // cancelOrder threw, or two-reads branch: check position AND open orders.
-    return doTwoReads(recon, tenantId, strategyId, occ, orderedQty);
+    SettleOutcome found = doTwoReads(recon, tenantId, strategyId, occ, orderedQty);
+    // "Nothing found" only proves the order is gone when the cancel said so. A cancel that threw
+    // may
+    // have left it working (Alpaca open orders are not listed), and FILLED means a lot is coming.
+    boolean confirmedGone =
+        !cancelThrew && cancelResult.getState() != OrderIntentResult.State.FILLED;
+    return found.kind == SettleOutcome.Kind.NONE && !confirmedGone
+        ? SettleOutcome.unknown()
+        : found;
   }
 
   /**
