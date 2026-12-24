@@ -548,6 +548,61 @@ class RoundTripTest {
   }
 
   @Test
+  void strategyConfig_nextSessionExitEt_roundTrips() throws Exception {
+    // PLAN-2026-12-23 closing-bell-bounce: next_session_exit_et on StrategyConfig is optional;
+    // when set it deserializes correctly and serializes back; when absent it deserializes to null.
+    String withField =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\","
+            + "\"strategy_id\":\"closing-bell-bounce-v1\","
+            + "\"broker_target\":\"alpaca-paper\","
+            + "\"max_signal_age_bto_secs\":30,\"max_signal_age_stc_secs\":60,\"max_positions\":2,"
+            + "\"capital_weight\":0.08,\"min_contracts\":1,\"max_contracts\":100,"
+            + "\"next_session_exit_et\":\"09:45\"}";
+
+    StrategyConfig withEt = mapper.readValue(withField, StrategyConfig.class);
+    assertThat(withEt.getNextSessionExitEt()).isEqualTo("09:45");
+    assertThat(mapper.readTree(mapper.writeValueAsString(withEt)).get("next_session_exit_et"))
+        .isEqualTo(mapper.readTree("\"09:45\""));
+
+    // Absent -> null (opt-in field, legacy configs unaffected).
+    String withoutField =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\","
+            + "\"strategy_id\":\"closing-bell-bounce-v1\","
+            + "\"broker_target\":\"alpaca-paper\","
+            + "\"max_signal_age_bto_secs\":30,\"max_signal_age_stc_secs\":60,\"max_positions\":2,"
+            + "\"capital_weight\":0.08,\"min_contracts\":1,\"max_contracts\":100}";
+    StrategyConfig noEt = mapper.readValue(withoutField, StrategyConfig.class);
+    assertThat(noEt.getNextSessionExitEt()).isNull();
+  }
+
+  @Test
+  void positionWorkflowInput_scheduledExitAt_roundTrips() throws Exception {
+    // PLAN-2026-12-23 closing-bell-bounce: scheduled_exit_at on PositionWorkflowInput is optional;
+    // when set it deserializes correctly and serializes back; when absent it deserializes to null.
+    String withField =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\","
+            + "\"strategy_id\":\"closing-bell-bounce-v1\","
+            + "\"entry_signal_id\":\"sig-1\",\"contract_symbol\":\"SPY251219C00590000\","
+            + "\"qty\":1,\"entry_premium\":1.50,"
+            + "\"scheduled_exit_at\":\"2026-12-22T14:45:00Z\"}";
+
+    PositionWorkflowInput withExit = mapper.readValue(withField, PositionWorkflowInput.class);
+    assertThat(withExit.getScheduledExitAt()).isEqualTo("2026-12-22T14:45:00Z");
+    assertThat(
+            mapper.readTree(mapper.writeValueAsString(withExit)).get("scheduled_exit_at").asText())
+        .isEqualTo("2026-12-22T14:45:00Z");
+
+    // Absent -> null (legacy inputs replay unchanged).
+    String withoutField =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\","
+            + "\"strategy_id\":\"closing-bell-bounce-v1\","
+            + "\"entry_signal_id\":\"sig-1\",\"contract_symbol\":\"SPY251219C00590000\","
+            + "\"qty\":1,\"entry_premium\":1.50}";
+    PositionWorkflowInput noExit = mapper.readValue(withoutField, PositionWorkflowInput.class);
+    assertThat(noExit.getScheduledExitAt()).isNull();
+  }
+
+  @Test
   void copytradeEntryStatus_roundTrips() throws Exception {
     // Required-only: the transient PENDING a query sees before any gate has resolved.
     CopytradeEntryStatus pending =

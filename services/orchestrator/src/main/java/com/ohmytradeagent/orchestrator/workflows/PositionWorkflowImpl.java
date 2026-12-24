@@ -120,6 +120,18 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   private static final String KIND_EXPIRY_LEAD_FLATTEN_REQUESTED = "ExpiryLeadFlattenRequested";
   private static final String KIND_EXPIRY_LEAD_FORCE_FLATTENED = "ExpiryLeadForceFlattened";
 
+  // PLAN-2026-12-23 Phase 2 audit kinds: a next-session-exit timer fires with reason=next_session.
+  // Dedicated kinds (not the Eod* fallthrough) so the next-session lifecycle event is labeled
+  // correctly. NextSessionFlattenRequested is the cause-of-flatten marker;
+  // NextSessionFlattened is the broker-confirmed terminal marker (P&L rides the accompanying
+  // PartialExitFilled emitted by emitExitFill).
+  private static final String KIND_NEXT_SESSION_FLATTEN_REQUESTED = "NextSessionFlattenRequested";
+  private static final String KIND_NEXT_SESSION_FLATTENED = "NextSessionFlattened";
+
+  // PLAN-2026-12-23 Phase 2: emitted when the input's scheduled_exit_at field is set but cannot
+  // be parsed as an ISO-8601 instant. The position continues with its other timers in charge.
+  private static final String KIND_NEXT_SESSION_MALFORMED_INSTANT = "NextSessionMalformedInstant";
+
   private static final String KIND_POSITION_CLOSED = "PositionClosed";
 
   // Issue #434: terminal marker for a position whose option physically expired with no closing fill
@@ -575,6 +587,18 @@ public class PositionWorkflowImpl implements PositionWorkflow {
    * gate is mandatory.
    */
   private static final String VERSION_EXPIRY_LEAD_FLATTEN = "expiry-lead-flatten";
+
+  /**
+   * PLAN-2026-12-23 Phase 2 replay gate. Arms a next-session-exit timer when {@link
+   * com.ohmytradeagent.contract.PositionWorkflowInput#getScheduledExitAt()} is non-null. The timer
+   * arm command (a {@code Workflow.newTimer}) is recorded ONLY under v&gt;=1, so legacy histories —
+   * which never recorded it — replay through the v=DEFAULT_VERSION branch byte-identically (the
+   * only new command on v=0 is this appended getVersion marker, resolving to DEFAULT_VERSION). The
+   * null-field guard alone keeps every recorded history unchanged (no existing history carries the
+   * field); the marker is the replay-contract convention. A malformed {@code scheduled_exit_at}
+   * emits {@link #KIND_NEXT_SESSION_MALFORMED_INSTANT} and leaves the other timers in charge.
+   */
+  private static final String VERSION_NEXT_SESSION_EXIT = "next-session-exit-v1";
 
   /**
    * PLAN-2026-07-23 Phase 2 replay gate. A PositionWorkflow can be started — via recon adoption —
@@ -1236,6 +1260,16 @@ public class PositionWorkflowImpl implements PositionWorkflow {
   private boolean expiryLeadFired;
 
   /**
+   * PLAN-2026-12-23 Phase 2: latched true when the next-session-exit timer fires (armed under
+   * {@link #VERSION_NEXT_SESSION_EXIT} v&gt;=1, only when {@code
+   * PositionWorkflowInput.scheduled_exit_at} is non-null). Drives the main-loop break + the
+   * run()-tail flatten with reason {@code next_session}. Also set immediately (without a timer)
+   * when the resolved sell instant has already passed at workflow start (due-now case). Proven zero
+   * at the continue-as-new roll by the {@link #rollBarrierHolds()} conjunct.
+   */
+  private boolean nextSessionFired;
+
+  /**
    * Plan-2A R-AA-1: set true when an in-loop flatten (risk_breach/force_close/chandelier) placed a
    * bounded limit that rested UNFILLED within its TTL. The main loop then stays alive and applies a
    * LATE fill of that resting order when it arrives, instead of hanging the close open. Reset once
@@ -1594,6 +1628,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
         && !eodFired
         && !expiryFired
         && !expiryLeadFired
+        && !nextSessionFired
         && closeReason == null
         && input.getTpRatio() == null;
   }
@@ -1678,6 +1713,13 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     }
     next.setCarriedFlattenRetrySessions((long) flattenRetrySessions);
     next.setCarriedPartialPlaceRetrySessions((long) partialPlaceRetrySessions);
+    // PLAN-2026-12-23 Phase 2: carry the sell instant unchanged so the carried run can re-arm its
+    // own timer at the same target time. The carried run's VERSION_NEXT_SESSION_EXIT resolves to 1
+    // (empty history → max), so the timer arm block runs and re-computes remaining from the same
+    // instant. If the instant has already passed the carried run treats it as "due now" (fires at
+    // once after the fill confirms), which is the correct recovery for a roll that spans the sell
+    // time.
+    next.setScheduledExitAt(input.getScheduledExitAt());
     if (!partialPlaceRetryAttempts.isEmpty()) {
       List<CarriedRetryAttemptEntry> attempts = new ArrayList<>();
       partialPlaceRetryAttempts.forEach(
@@ -1875,6 +1917,49 @@ public class PositionWorkflowImpl implements PositionWorkflow {
       }
     }
 
+    // PLAN-2026-12-23 Phase 2: next-session-exit timer. Arms a one-shot timer that fires when the
+    // scheduled_exit_at instant arrives. The getVersion marker is appended to EVERY history
+    // (resolving to DEFAULT_VERSION on legacy runs → branch taken with version < 1 → no timer
+    // command recorded). On new runs with version >= 1 and a non-null field, the timer command is
+    // written to history. A null field produces only the getVersion record (DEFAULT_VERSION on a
+    // legacy run; 1 on a new run), so null-field lots are replay-safe. The due-now case sets
+    // nextSessionFired immediately (remaining <= 0); the first-fill await is not affected — a sale
+    // due before the entry fill never sells more than was actually filled (remainingQty is set from
+    // the fill, then the main loop breaks immediately on nextSessionFired).
+    int nextSessionExitVersion =
+        Workflow.getVersion(VERSION_NEXT_SESSION_EXIT, Workflow.DEFAULT_VERSION, 1);
+    if (nextSessionExitVersion >= 1 && in.getScheduledExitAt() != null) {
+      Instant sellAt;
+      try {
+        sellAt = Instant.parse(in.getScheduledExitAt());
+      } catch (Exception parseEx) {
+        auditLog(
+            KIND_NEXT_SESSION_MALFORMED_INSTANT,
+            subject(
+                "scheduled_exit_at",
+                in.getScheduledExitAt(),
+                "entry_signal_id",
+                in.getEntrySignalId(),
+                "contract_symbol",
+                in.getContractSymbol()));
+        sellAt = null;
+      }
+      if (sellAt != null) {
+        long remainingMs = sellAt.toEpochMilli() - Workflow.currentTimeMillis();
+        if (remainingMs > 0) {
+          Promise<Void> nextSessionTimer = Workflow.newTimer(Duration.ofMillis(remainingMs));
+          nextSessionTimer.thenApply(
+              v -> {
+                nextSessionFired = true;
+                return null;
+              });
+        } else {
+          // The sell instant has already passed: treat as due-now.
+          nextSessionFired = true;
+        }
+      }
+    }
+
     // Issue #203: v>=1 awaits the first onFill before declaring PositionEntered. If no fill
     // arrives within the resolved first-fill TTL (or EOD/expiry pre-empt first), emit
     // PositionNeverFilled and terminate so reconciliation can prune the stale SUBMITTED journal
@@ -1987,7 +2072,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
       return Workflow.getInfo().getWorkflowId();
     }
 
-    while (remainingQty > 0 && !eodFired && !expiryFired && !expiryLeadFired) {
+    while (remainingQty > 0 && !eodFired && !expiryFired && !expiryLeadFired && !nextSessionFired) {
       // Issue #752: roll the run before Temporal's 10k-event terminal watermark, but ONLY when the
       // position is provably quiet (rollBarrierHolds) so no buffered directive, in-flight order or
       // latched fire is discarded at the run boundary. Not getVersion-gated — the check emits no
@@ -2038,6 +2123,11 @@ public class PositionWorkflowImpl implements PositionWorkflow {
                   // to a no-op. At DEFAULT_VERSION this stays the plain exitTimeStopFired term.
                   || (exitTimeStopFired && !(timestopPretargetOnlyVersion >= 1 && exitTargetFired))
                   || exitFeedStaleFired
+                  // PLAN-2026-12-23 Phase 2: wake when the next-session-exit timer fires so the
+                  // run() tail flattens the lot. Predicate-only (nextSessionFired is latched only
+                  // under VERSION_NEXT_SESSION_EXIT v>=1 and only when scheduled_exit_at is set) —
+                  // replay-neutral for legacy histories and for null-field lots.
+                  || nextSessionFired
                   // Plan-2A R-AA-1: an in-loop flatten (risk_breach/force_close/chandelier) whose
                   // bounded limit rested unfilled leaves the workflow alive; wake on a LATE fill of
                   // that resting order so it drains rather than hanging open. Predicate-only — not
@@ -2055,7 +2145,7 @@ public class PositionWorkflowImpl implements PositionWorkflow {
                   // VERSION_PARTIAL_PLACE_RETRY_NEXT_SESSION v>=1, where the timer was armed — so
                   // this addition is replay-neutral for v=0 histories.
                   || partialPlaceRetryArmed);
-      if (eodFired || expiryFired || expiryLeadFired || remainingQty == 0) {
+      if (eodFired || expiryFired || expiryLeadFired || nextSessionFired || remainingQty == 0) {
         break;
       }
       // #738: drain a post-confirm ENTRY-order report BEFORE any exit interpretation — it is lot
@@ -2331,12 +2421,15 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     }
 
     // v>=1 guarded epilogue.
-    if (eodFired || expiryFired || expiryLeadFired) {
-      // Plan-2B R-AB-1: an expiry-lead timer fire flattens with reason=expiry_lead so the dedicated
-      // ExpiryLead* kinds (not the Eod* fallthrough) label the lifecycle event. eod/expiry keep
-      // their reasons; eod takes precedence if both an eod sweep and a lead timer fired in the same
-      // task (the lead window precedes EOD by design, so this only matters in degenerate configs).
-      String reason = eodFired ? "eod" : expiryFired ? "expiry" : "expiry_lead";
+    if (eodFired || expiryFired || expiryLeadFired || nextSessionFired) {
+      // Plan-2B R-AB-1 / PLAN-2026-12-23 Phase 2: a timer fire flattens with the right reason so
+      // dedicated audit kinds label the lifecycle event. eod/expiry keep their reasons; eod takes
+      // precedence over expiry if both fired (the lead window precedes EOD by design, so this only
+      // matters in degenerate configs). next_session uses its own kinds via flattenRemaining.
+      String reason =
+          eodFired
+              ? "eod"
+              : expiryFired ? "expiry" : expiryLeadFired ? "expiry_lead" : "next_session";
       // Re-place the bounded flatten until broker-confirmed flat. A place exception (visible
       // non-retryable ApplicationFailure) propagates out of flattenRemaining -> run() (an allowed
       // terminal). An unfilled bounded limit returns false; for the expiry session the next attempt
@@ -4855,6 +4948,11 @@ public class PositionWorkflowImpl implements PositionWorkflow {
       // would mislabel the multi-day expiry-lead flatten as the blanket EOD sweep.
       kindReq = KIND_EXPIRY_LEAD_FLATTEN_REQUESTED;
       kindDone = KIND_EXPIRY_LEAD_FORCE_FLATTENED;
+    } else if ("next_session".equals(reason)) {
+      // PLAN-2026-12-23 Phase 2: dedicated next-session-exit kinds — do NOT fall through to Eod*,
+      // which would mislabel the scheduled overnight sell as the blanket EOD sweep.
+      kindReq = KIND_NEXT_SESSION_FLATTEN_REQUESTED;
+      kindDone = KIND_NEXT_SESSION_FLATTENED;
     } else if ("bto_corrected".equals(reason)) {
       // F1: dedicated supersede-flatten kinds (parity with expiry_lead) — do NOT fall through to
       // the

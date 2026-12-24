@@ -301,6 +301,10 @@
     "carried_operator_target_pct": {
       "type": "number",
       "description": "Continue-as-new carry-forward. Set ONLY by PositionWorkflowImpl.buildCarryForwardInput; absent on every parent-started or adoption-started input and whenever no operator target is set. The operator profit target (set_target) as a fraction of the entry price. Losing this across a roll would silently drop a target the operator was told is in force."
+    },
+    "scheduled_exit_at": {
+      "type": "string",
+      "description": "PLAN-2026-12-23 closing-bell-bounce: ISO-8601 UTC instant at which this lot should be sold (next-session exit). Set by whoever starts the lot (AdoptionWorkflowImpl from config.next_session_exit_et for adopted bounce lots). PositionWorkflowImpl computes remaining = instant - Workflow.currentTimeMillis(): > 0 arms a timer, <= 0 fires at once. Null/absent = off; legacy inputs without it replay unchanged (the timer block is version-gated). Carry-forward copies the string unchanged."
     }
   }
 }

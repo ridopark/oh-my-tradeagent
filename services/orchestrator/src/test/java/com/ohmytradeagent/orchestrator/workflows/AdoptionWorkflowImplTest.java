@@ -31,6 +31,7 @@ import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.PremiumTick;
 import com.ohmytradeagent.contract.RiskBreachPayload;
 import com.ohmytradeagent.contract.StrategyConfig;
+import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.activities.ReconciliationExecActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
@@ -40,10 +41,12 @@ import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowFailedException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.failure.ApplicationFailure;
+import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -95,6 +98,7 @@ class AdoptionWorkflowImplTest {
 
   private TestWorkflowEnvironment env;
   private ReconciliationExecActivity exec;
+  private MarketCalendarActivity marketCalendar;
   private StrategyActivities strategy;
   private PositionLookupActivities positionLookup;
   private AuditActivities audit;
@@ -110,6 +114,7 @@ class AdoptionWorkflowImplTest {
     env.registerSearchAttribute("TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
     env.registerSearchAttribute("ContractSymbol", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
     exec = mock(ReconciliationExecActivity.class);
+    marketCalendar = mock(MarketCalendarActivity.class);
     strategy = mock(StrategyActivities.class);
     positionLookup = mock(PositionLookupActivities.class);
     audit = mock(AuditActivities.class);
@@ -128,8 +133,12 @@ class AdoptionWorkflowImplTest {
 
     // Exec broker-truth lives on a DISTINCT queue — the adoption path only reaches it by routing
     // through the exec task queue, which is the whole point of #285.
+    // MarketCalendarActivity is also on the exec queue (PLAN-2026-12-23 Phase 2: trading-calendar
+    // lookup for next-session-exit resolution). Registered here so tests that set
+    // next_session_exit_et on the config can mock it; existing tests that leave the field null
+    // never trigger the activity call.
     Worker brokerWorker = env.newWorker(EXEC_QUEUE);
-    brokerWorker.registerActivitiesImplementations(exec);
+    brokerWorker.registerActivitiesImplementations(exec, marketCalendar);
 
     env.start();
   }
@@ -356,6 +365,296 @@ class AdoptionWorkflowImplTest {
         .isEqualByComparingTo(new BigDecimal("7.84"));
     // Marker distinguishing an adoption-synthesized fill from a normal broker fill.
     assertThat(subject).containsEntry("recovery", "adopted");
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: adoption at Friday 15:57 ET (after the 15:50 cutoff) resolves to the
+   * next trading day (Monday) at the configured exit time. The virtual clock is pinned to a fixed
+   * Friday instant so the assertion is deterministic regardless of when the test runs.
+   *
+   * <p>Fixed dates: Friday 2027-01-08 15:57 ET ({@code 2027-01-08T20:57:00Z}) and Monday 2027-01-11
+   * 09:45 ET ({@code 2027-01-11T14:45:00Z}).
+   */
+  @Test
+  void nextSessionExitEt_friday1557_setsScheduledExitAtMondayMorning() {
+    // Friday 2027-01-08 at 15:57 ET (EST = UTC-5): 15:57 >= 15:50 cutoff → next trading day.
+    Instant pinnedTime = Instant.parse("2027-01-08T20:57:00Z");
+    // Expected: Monday 2027-01-11 at 09:45 ET = 14:45 UTC.
+    Instant expectedSellAt = Instant.parse("2027-01-11T14:45:00Z");
+
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+
+    StrategyConfig cfg = config(Boolean.FALSE);
+    cfg.setNextSessionExitEt("09:45");
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(cfg);
+
+    // Calendar returns Friday 2027-01-08 (today) + Monday 2027-01-11 (next trading day).
+    when(marketCalendar.tradingDays(any(), any()))
+        .thenReturn(List.of(LocalDate.parse("2027-01-08"), LocalDate.parse("2027-01-11")));
+
+    try (TestWorkflowEnvironment penv = startPinnedAdoptionEnv(pinnedTime)) {
+      AdoptionWorkflow stub =
+          penv.getWorkflowClient()
+              .newWorkflowStub(
+                  AdoptionWorkflow.class,
+                  WorkflowOptions.newBuilder().setTaskQueue(CORE_QUEUE).build());
+      stub.adopt(input(OCC));
+    }
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("Friday 15:57 ET adoption → Monday 09:45 ET sell instant")
+        .isEqualTo(expectedSellAt.toString());
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: adoption at Tuesday 10:00 ET (before the 15:50 cutoff, today is a
+   * trading day) resolves to <em>today</em> at 09:45 ET — which is in the past relative to the
+   * workflow clock (10:00 &gt; 09:45), so the PositionWorkflow will treat it as "due now" and sell
+   * right after the first fill. The virtual clock is pinned to a fixed Tuesday instant.
+   *
+   * <p>Fixed dates: Tuesday 2027-01-05 10:00 ET ({@code 2027-01-05T15:00:00Z}) and exit at
+   * 2027-01-05 09:45 ET ({@code 2027-01-05T14:45:00Z}).
+   */
+  @Test
+  void nextSessionExitEt_tuesday1000_setsScheduledExitAtTodayMorning_dueNow() {
+    // Tuesday 2027-01-05 at 10:00 ET: 10:00 < 15:50 cutoff and today is a trading day → today.
+    Instant pinnedTime = Instant.parse("2027-01-05T15:00:00Z");
+    // Expected: same day 09:45 ET = 14:45 UTC (before the pinned clock → "due now").
+    Instant expectedSellAt = Instant.parse("2027-01-05T14:45:00Z");
+
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+
+    StrategyConfig cfg = config(Boolean.FALSE);
+    cfg.setNextSessionExitEt("09:45");
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(cfg);
+
+    // Calendar returns Tuesday 2027-01-05 (today) + Wednesday 2027-01-06.
+    when(marketCalendar.tradingDays(any(), any()))
+        .thenReturn(List.of(LocalDate.parse("2027-01-05"), LocalDate.parse("2027-01-06")));
+
+    try (TestWorkflowEnvironment penv = startPinnedAdoptionEnv(pinnedTime)) {
+      AdoptionWorkflow stub =
+          penv.getWorkflowClient()
+              .newWorkflowStub(
+                  AdoptionWorkflow.class,
+                  WorkflowOptions.newBuilder().setTaskQueue(CORE_QUEUE).build());
+      stub.adopt(input(OCC));
+    }
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("Tuesday 10:00 ET adoption → today 09:45 ET (due now, in the past)")
+        .isEqualTo(expectedSellAt.toString());
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: when {@code next_session_exit_et} is null (the common case for all
+   * non-bounce strategies), the calendar activity is NOT called and {@code scheduled_exit_at} stays
+   * null on the started child input.
+   */
+  @Test
+  void nextSessionExitEt_null_doesNotSetScheduledExitAt() {
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+    // config(Boolean.FALSE) leaves next_session_exit_et null.
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(config(Boolean.FALSE));
+
+    runAdopt();
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("null config field → no scheduled_exit_at on child input")
+        .isNull();
+    // Calendar must not have been called.
+    verify(marketCalendar, org.mockito.Mockito.never()).tradingDays(any(), any());
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: when the calendar activity throws, the adoption workflow emits {@code
+   * NextSessionExitCalendarFailed} and uses the weekday fallback instead — the lot is never left
+   * without a sell time. Pinned to Friday 2027-01-08 15:57 ET (after-hours); the fallback advances
+   * to Monday 2027-01-11 09:45 ET.
+   */
+  @Test
+  void nextSessionExitEt_calendarFails_fallbackToNextWeekday() {
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+
+    StrategyConfig cfg = config(Boolean.FALSE);
+    cfg.setNextSessionExitEt("09:45");
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(cfg);
+    // Calendar activity fails on every attempt.
+    when(marketCalendar.tradingDays(any(), any()))
+        .thenThrow(new RuntimeException("calendar service unavailable"));
+
+    // Pin to Friday 2027-01-08 15:57 ET (after the 15:50 same-day cutoff).
+    Instant pinnedTime = Instant.parse("2027-01-08T20:57:00Z");
+    // Fallback: Friday after-hours → next weekday = Monday 2027-01-11 09:45 ET.
+    Instant expectedFallback = Instant.parse("2027-01-11T14:45:00Z");
+
+    try (TestWorkflowEnvironment penv = startPinnedAdoptionEnv(pinnedTime)) {
+      AdoptionWorkflow stub =
+          penv.getWorkflowClient()
+              .newWorkflowStub(
+                  AdoptionWorkflow.class,
+                  WorkflowOptions.newBuilder().setTaskQueue(CORE_QUEUE).build());
+      stub.adopt(input(OCC));
+    }
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("calendar failure → Monday 09:45 ET weekday fallback")
+        .isEqualTo(expectedFallback.toString());
+
+    // Adoption must still complete successfully (adoption is not blocked by calendar failure).
+    ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
+    verify(audit, atLeastOnce()).log(captor.capture());
+    assertThat(
+            captor.getAllValues().stream()
+                .anyMatch(e -> "NextSessionExitCalendarFailed".equals(e.getKind())))
+        .as("NextSessionExitCalendarFailed audit emitted on calendar failure")
+        .isTrue();
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: when the calendar returns an empty list (no qualifying date), the
+   * adoption workflow emits {@code NextSessionExitCalendarFailed} and uses the weekday fallback.
+   * Pinned to Friday 2027-01-08 15:57 ET (after-hours); fallback advances to Monday 09:45 ET.
+   */
+  @Test
+  void nextSessionExitEt_calendarEmpty_fallbackToNextWeekday() {
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+
+    StrategyConfig cfg = config(Boolean.FALSE);
+    cfg.setNextSessionExitEt("09:45");
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(cfg);
+    // Calendar returns an empty list — no trading days found.
+    when(marketCalendar.tradingDays(any(), any())).thenReturn(List.of());
+
+    Instant pinnedTime = Instant.parse("2027-01-08T20:57:00Z");
+    Instant expectedFallback = Instant.parse("2027-01-11T14:45:00Z");
+
+    try (TestWorkflowEnvironment penv = startPinnedAdoptionEnv(pinnedTime)) {
+      AdoptionWorkflow stub =
+          penv.getWorkflowClient()
+              .newWorkflowStub(
+                  AdoptionWorkflow.class,
+                  WorkflowOptions.newBuilder().setTaskQueue(CORE_QUEUE).build());
+      stub.adopt(input(OCC));
+    }
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("empty calendar → Monday 09:45 ET weekday fallback")
+        .isEqualTo(expectedFallback.toString());
+
+    ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
+    verify(audit, atLeastOnce()).log(captor.capture());
+    assertThat(
+            captor.getAllValues().stream()
+                .anyMatch(e -> "NextSessionExitCalendarFailed".equals(e.getKind())))
+        .as("NextSessionExitCalendarFailed audit emitted on empty calendar")
+        .isTrue();
+  }
+
+  /**
+   * PLAN-2026-12-23 Phase 2: a malformed {@code next_session_exit_et} config field (e.g. {@code
+   * "9:45"} with a single-digit hour) must not wedge adoption. The workflow audits the parse
+   * failure, leaves {@code scheduled_exit_at} null on the child input, and completes normally. The
+   * calendar activity is never called.
+   */
+  @Test
+  void nextSessionExitEt_malformedEt_doesNotSetScheduledExitAt() {
+    when(exec.brokerGetPositionByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(brokerLot(2L, new BigDecimal("1.50")));
+    when(exec.journalListFilledByOcc(TENANT, STRATEGY, OCC))
+        .thenReturn(List.of(filledJournalRow()));
+    when(positionLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
+    when(exec.journalReconcileToFilled(any(), anyLong(), any(), any())).thenReturn(true);
+
+    // "9:45" is not parseable as HH:mm by LocalTime.parse (requires two-digit hour).
+    StrategyConfig cfg = config(Boolean.FALSE);
+    cfg.setNextSessionExitEt("9:45");
+    when(strategy.get(TENANT, STRATEGY)).thenReturn(cfg);
+
+    runAdopt(); // uses shared env; no pinning needed (no calendar call)
+
+    String expectedWfId = WorkflowIds.position(TENANT, STRATEGY, OCC, SIGNAL_ID);
+    PositionWorkflowInput started = awaitEntry(STARTED, expectedWfId);
+    assertThat(started).isNotNull();
+    assertThat(started.getScheduledExitAt())
+        .as("malformed config field → no scheduled_exit_at on child input")
+        .isNull();
+    // Calendar must NOT have been called (parsing failed before the activity call).
+    verify(marketCalendar, org.mockito.Mockito.never()).tradingDays(any(), any());
+    // Audit event emitted for the malformed field.
+    ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
+    verify(audit, atLeastOnce()).log(captor.capture());
+    assertThat(
+            captor.getAllValues().stream()
+                .anyMatch(e -> "NextSessionExitMalformedEt".equals(e.getKind())))
+        .as("NextSessionExitMalformedEt audit emitted")
+        .isTrue();
+  }
+
+  /**
+   * Creates a new pinned {@link TestWorkflowEnvironment} with the given initial time and the same
+   * worker registrations as the shared {@code @BeforeEach} env. Callers must close it.
+   *
+   * <p>Purpose: tests that depend on {@code Workflow.currentTimeMillis()} returning a known value
+   * (for deterministic adoption-instant assertions) build their own pinned env rather than sharing
+   * the wall-clock env from {@code setUp}. Clears {@link #STARTED}/{@link #FILLS} before starting.
+   */
+  private TestWorkflowEnvironment startPinnedAdoptionEnv(Instant initialTime) {
+    STARTED.clear();
+    FILLS.clear();
+    TestWorkflowEnvironment penv =
+        TestWorkflowEnvironment.newInstance(
+            TestEnvironmentOptions.newBuilder().setInitialTime(initialTime).build());
+    penv.registerSearchAttribute("TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
+    penv.registerSearchAttribute("ContractSymbol", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
+    Worker coreWorker = penv.newWorker(CORE_QUEUE);
+    coreWorker.registerWorkflowImplementationTypes(
+        AdoptionWorkflowImpl.class, RecordingPositionWorkflowImpl.class);
+    coreWorker.registerActivitiesImplementations(strategy, positionLookup, audit);
+    Worker brokerWorker = penv.newWorker(EXEC_QUEUE);
+    brokerWorker.registerActivitiesImplementations(exec, marketCalendar);
+    penv.start();
+    return penv;
   }
 
   /**

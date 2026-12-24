@@ -76,6 +76,10 @@ public final class AuditEventKinds {
           "PositionClosed",
           "EodForceFlattened",
           "ExpiryForceFlattened",
+          // PLAN-2026-12-23 Phase 2: the next-session-exit flatten terminal marker. Same
+          // hard-terminal-close family as ExpiryLeadForceFlattened — it closes a lifecycle that
+          // had a real entry (a next-session sell fires AFTER the confirmed entry fill).
+          "NextSessionFlattened",
           // Plan-2B R-AB-1: the multi-day expiry-lead bounded flatten terminal marker. Same
           // hard-terminal-close family as Eod/Expiry force-flatten — it closes a lifecycle that
           // had a real entry.
@@ -358,6 +362,27 @@ public final class AuditEventKinds {
           // In ALL_KINDS only, not in any *_KINDS lifecycle group.
           "BtoCorrectionFlattenRequested",
           "BtoCorrectionFlattened",
+          // PLAN-2026-12-23 Phase 2: dedicated next-session-exit flatten kinds. PositionWorkflow
+          // arms a one-shot timer at scheduled_exit_at; on fire it runs the bounded limit-then-
+          // market flatten with reason=next_session. These dedicated kinds keep the sell lifecycle
+          // event from being mislabeled as the EOD sweep. NextSessionFlattened is the
+          // broker-confirmed terminal marker (P&L rides the accompanying PartialExitFilled);
+          // NextSessionFlattenRequested is the cause-of-flatten marker. NextSessionFlattened is in
+          // HARD_TERMINAL_CLOSE_KINDS (above). NextSessionMalformedInstant is emitted when the
+          // scheduled_exit_at field cannot be parsed — the position continues with its other
+          // timers.
+          "NextSessionFlattenRequested",
+          "NextSessionFlattened",
+          "NextSessionMalformedInstant",
+          // PLAN-2026-12-23 Phase 2: AdoptionWorkflowImpl emits NextSessionExitCalendarFailed when
+          // the MarketCalendarActivity.tradingDays call fails (ActivityFailure) or returns no
+          // qualifying date — the fallback weekday instant is used instead.
+          // NextSessionExitMalformedEt
+          // is emitted when next_session_exit_et on the StrategyConfig cannot be parsed as HH:MM;
+          // the adopted lot receives no scheduled_exit_at in that case. Both are observability-only
+          // neutral events — in ALL_KINDS only, not in any *_KINDS lifecycle group.
+          "NextSessionExitCalendarFailed",
+          "NextSessionExitMalformedEt",
           // KillSwitchWorkflowImpl
           "KillSwitchTripped",
           "KillSwitchResetApproved",

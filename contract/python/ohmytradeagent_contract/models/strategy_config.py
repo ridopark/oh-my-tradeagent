@@ -374,3 +374,9 @@ class StrategyConfig(BaseModel):
     """
     PLAN-2026-12-23 Closing Bell Bounce (Phase 1): wall-clock time (HH:MM in America/New_York) at which the bounce session evaluates the signal rules for SPY and QQQ. Frozen value 15:55. Null = off (the strategy is fully dark; no session is ever evaluated or placed). Paper only.
     """
+    next_session_exit_et: Annotated[
+        str | None, Field(pattern="^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    ] = None
+    """
+    PLAN-2026-12-23 closing-bell-bounce: wall-clock time (HH:MM in US/Eastern) at which PositionWorkflow sells the lot on the next trading session. When set, AdoptionWorkflowImpl resolves the sell instant via NextSessionExit and stores it in PositionWorkflowInput.scheduled_exit_at. The timer arms in the workflow only when that field is set; legacy inputs without it replay unchanged. Null/absent = off, paper strategy only.
+    """
