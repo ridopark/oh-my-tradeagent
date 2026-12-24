@@ -195,6 +195,12 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
   /** True from just before the first {@code placeOrder}: from then on an order may exist. */
   private boolean orderAttempted;
 
+  /**
+   * Broker id of the order being watched, or null when unknown. The position needs it to tell a
+   * late report of this purchase from a report of its own sale.
+   */
+  private String brokerOrderId;
+
   // ---- Main entry point ----
 
   @Override
@@ -243,7 +249,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     // ---- 1. Strategy guards ----
     StrategyConfig config = strategy.get(tenantId, strategyId);
 
-    if (!Boolean.TRUE.equals(config.getEnabled())) {
+    if (Boolean.FALSE.equals(config.getEnabled())) {
       auditSkipped(input, "disabled", null);
       return;
     }
@@ -409,7 +415,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       // B10: getOrderStatus throwing is ignored until the next poll.
       OrderIntentResult status;
       try {
-        status = exec.getOrderStatus(currentKey);
+        status = remember(exec.getOrderStatus(currentKey));
       } catch (RuntimeException e) {
         if (isCancellation(e)) throw e;
         continue; // B10: ignore, retry next poll
@@ -552,13 +558,21 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
   // ---- Placement results ----
 
   /** Places the order; null means the call failed and the broker may or may not hold the order. */
-  private static OrderIntentResult placeOrNull(ExecActivities exec, OrderIntent intent) {
+  private OrderIntentResult placeOrNull(ExecActivities exec, OrderIntent intent) {
+    brokerOrderId = null;
     try {
-      return exec.placeOrder(intent);
+      return remember(exec.placeOrder(intent));
     } catch (RuntimeException e) {
       if (isCancellation(e)) throw e;
       return null;
     }
+  }
+
+  private OrderIntentResult remember(OrderIntentResult result) {
+    if (result.getBrokerOrderId() != null) {
+      brokerOrderId = result.getBrokerOrderId();
+    }
+    return result;
   }
 
   private static boolean isWorking(OrderIntentResult placed) {
@@ -584,14 +598,13 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     OrderIntentResult known = placed;
     if (known == null) {
       try {
-        known = exec.getOrderStatus(key);
+        known = remember(exec.getOrderStatus(key));
       } catch (RuntimeException e) {
         if (isCancellation(e)) throw e;
       }
     }
     if (known != null && known.getState() == OrderIntentResult.State.ERRORED) {
-      auditUnfilled(
-          input, key, known.getBrokerOrderId(), context.orderedContracts, limit, "rejected");
+      auditUnfilled(input, key, context.orderedContracts, limit, "rejected");
       return;
     }
     boolean ambiguous = known == null || known.getBrokerOrderId() == null;
@@ -628,7 +641,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     OrderIntentResult cancelResult = null;
     boolean cancelThrew = false;
     try {
-      cancelResult = exec.cancelOrder(key);
+      cancelResult = remember(exec.cancelOrder(key));
     } catch (RuntimeException e) {
       if (isCancellation(e)) throw e;
       cancelThrew = true;
@@ -754,7 +767,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
         return;
       }
       if (settled.kind == SettleOutcome.Kind.NONE && !ambiguous) {
-        auditUnfilled(input, key, null, contracts, limit, "unfilled");
+        auditUnfilled(input, key, contracts, limit, "unfilled");
         return;
       }
       // LIVE, UNKNOWN, or nothing found for an order whose placement was never confirmed.
@@ -798,7 +811,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
                   "ERROR",
                   "note",
                   "deadline_max_wait_exhausted"));
-          auditUnfilled(input, key, null, contracts, limit, reason);
+          auditUnfilled(input, key, contracts, limit, reason);
         }
         return;
       }
@@ -899,7 +912,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     try {
       posChild.onFill(
           new FillSignalPayload()
-              .withBrokerOrderId(null)
+              .withBrokerOrderId(brokerOrderId)
               .withFilledQty(filledQty)
               .withAvgFillPrice(avgFillPrice)
               .withFilledAt(workflowNow()));
@@ -1128,7 +1141,6 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
   private void auditUnfilled(
       BounceEntryWorkflowInput input,
       String intentKey,
-      String brokerOrderId,
       long qty,
       BigDecimal limitPrice,
       String reason) {
@@ -1167,6 +1179,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     event.setKind(kind);
     event.setSubject(new LinkedHashMap<>(subject));
     event.setActor("workflow:BounceEntryWorkflow");
+    event.setCorrelationId("bounce/" + input.getEtDate() + "/" + input.getSymbol());
     event.setWorkflowId(Workflow.getInfo().getWorkflowId());
     return event;
   }

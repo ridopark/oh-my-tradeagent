@@ -1,10 +1,11 @@
-# PREREG — 2026-12-XX closing-bell-bounce-paper-v1
+# PREREG — 2026-12-24 closing-bell-bounce-paper-v1
 
-DRAFT until tagged. The operator fills in the date and the first day counted, then tags `closing-bell-bounce-paper-v1`.
-The tag must be earlier than the first paper order. After that nothing here and no number in `BounceRules` changes; a fix that
-changes which trades are taken, their size or their price is a `-v2` with its own start date.
+Locked by the tag `closing-bell-bounce-paper-v1`, made before the first paper order. After that nothing here and no number in `BounceRules` changes; a fix that
+changes which trades are taken, their size or their price is a `-v2` with its own start date. The same goes for these settings of the
+strategy: `bounce_entry_et` 15:55, `next_session_exit_et` 09:45, `exit_market_fallback_secs` 60, `capital_weight` 0.08,
+`min_contracts` 1, `max_contracts` 100, `capital_source` account_equity.
 
-First day counted: ____ (the first trading day after `bounce_place_orders` is set to true).
+First day counted: 2026-12-28, or, if `bounce_place_orders` is switched on later, the first trading day after that.
 
 ## Why
 The backtest has 150 trades from 2024-02-21 to 2026-12-16. With the 100/50 contract limits it turned $100,000 into $556,595, worst fall
@@ -26,10 +27,10 @@ paper order filled. Signals that don't qualify are listed with their reason and 
 | 10-day average | exponential, through yesterday's close |
 | Expiry | first trading day at least 4 calendar days out |
 | Contract | option priced closest to 0.20% of the fund's price |
-| Size | 8% of account equity per trade; half when yesterday's VIX close is above 22 or missing |
+| Size | 8% of account equity per trade; half when yesterday's VIX close is above 22, missing or out of date |
 | Most contracts | 100 SPY, 50 QQQ |
 | No trade | Fed, inflation (CPI) and jobs days; early-close days |
-| Buy | limit at the 2:55 PM ask; after 60 seconds one new limit at the current ask, at most 10% above the first; cancelled at 2:59 PM; a part fill is kept |
+| Buy | limit at the 2:55 PM ask; after 60 seconds one new limit at the current ask if that is higher, at most 10% above the first; cancelled at 2:59 PM; a part fill is kept |
 | Sell | everything at 8:45 AM the next trading day: limit first, at the market after 60 seconds; no target, no stop |
 
 ## What is measured

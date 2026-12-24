@@ -530,6 +530,34 @@ class BounceEntryWorkflowImplTest {
     assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
   }
 
+  @Test
+  void orderStaysLivePastTheMaxWait_isReportedAsStillLive() {
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("0.80")));
+    when(exec.cancelOrder(anyString())).thenReturn(submitted("key1", "brokerOrd1"));
+
+    run(defaultInput());
+
+    Map<?, ?> row = lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED);
+    assertThat(row.get("reason")).isEqualTo("cancel_rejected_order_live");
+    assertThat(row.get("broker_order_id")).isEqualTo("brokerOrd1");
+  }
+
+  /** Without the id, a late report of the purchase could be booked as the sale. */
+  @Test
+  void fillHandedOver_carriesTheIdOfTheOrderThatFilled() {
+    when(exec.placeOrder(any()))
+        .thenReturn(submitted("key1", "brokerOrd1"))
+        .thenReturn(submitted("key1:entry:repeg-1", "brokerOrd2"));
+    when(exec.getOrderStatus(contains(":repeg-1")))
+        .thenReturn(filled("key1:entry:repeg-1", "brokerOrd2", 2L, new BigDecimal("0.93")));
+
+    run(defaultInput());
+
+    assertThat(RecordingPositionWorkflowImpl.FILLS.values())
+        .extracting(FillSignalPayload::getBrokerOrderId)
+        .containsExactly("brokerOrd2");
+  }
+
   /** A retried placement can come back already filled; that lot must get an owner. */
   @Test
   void repriceOrderReturnsFilled_isBooked() {
