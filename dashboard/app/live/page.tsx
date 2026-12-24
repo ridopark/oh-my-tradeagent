@@ -73,6 +73,7 @@ import {
   getChainExpirations,
   getOptionChain,
   getWatchlistToday,
+  getBounce,
   type WatchlistTodayResult,
   type ChainExpirationsResult,
   type OptionChainResult,
@@ -96,6 +97,7 @@ import {
   type AccountKillSwitch,
   type LivePromotion,
 } from "@/lib/bff";
+import { BounceBoard } from "@/components/BounceBoard";
 
 export const dynamic = "force-dynamic";
 
@@ -477,6 +479,13 @@ export default async function LivePage() {
     return null;
   });
 
+  // Closing Bell Bounce section — its own degrade like the kill switch above. null = no bounce
+  // strategy for this tenant (section hidden). "unavailable" = fetch failed (section shows a note).
+  const bounceData = await getBounce().catch((err) => {
+    console.error("getBounce failed; rendering /live without the bounce section", err);
+    return "unavailable" as const;
+  });
+
   // Manual-entry panel + Adopt inputs. Read ONLY when one of their flags is on — with both off /live
   // issues exactly the same BFF calls it always has. Degrades to an empty list on failure, which
   // renders no panel (and no Adopt button) rather than a strategy picker that cannot be satisfied.
@@ -831,6 +840,8 @@ export default async function LivePage() {
             statusAction={entryStatusAction}
           />
         )}
+
+        <BounceBoard data={bounceData} now={new Date()} />
 
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <ActivityStrip

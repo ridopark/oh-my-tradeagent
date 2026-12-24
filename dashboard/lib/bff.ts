@@ -19,6 +19,7 @@ import type {
   WatchlistReplica,
 } from "@/lib/watchlist";
 import type { DarkpoolPrintsPage, DarkpoolSummary } from "@/lib/darkpool";
+import type { BounceResponse } from "@/lib/bounce";
 
 // Server-ONLY client for the off-ingress tenant-dashboard BFF. Never import this from a client
 // component. It reads the verified tenant_id from the session and injects it as X-Tenant-Id behind
@@ -1159,6 +1160,23 @@ export async function revokeConnectedApp(
   if (res.status === 204) return "ok";
   if (res.status === 404) return "not_found";
   throw new Error(`BFF /api/mcp/grants/${id}/revoke -> ${res.status}`);
+}
+
+// ---------------------------------------------------------------------------
+// Closing Bell Bounce
+// ---------------------------------------------------------------------------
+
+/**
+ * Reads the Closing Bell Bounce view for today: decisions, open lots and history.
+ * Returns null when the BFF reports no bounce strategies for this tenant (the section
+ * is hidden). Throws on network/auth errors (the caller catches and shows "unavailable").
+ */
+export async function getBounce(): Promise<BounceResponse | null> {
+  const data = await bffGet<BounceResponse>("/api/bounce");
+  if (!data.strategies || data.strategies.length === 0) {
+    return null;
+  }
+  return data;
 }
 
 // Fill helpers live in lib/trades.ts (no server-only imports) so client-rendered views can use
