@@ -55,7 +55,10 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
   public BounceMarketActivityImpl(MarketDataProvider provider) {
     this(
         provider,
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build(),
         Clock.systemUTC(),
         VIX_CSV_URL);
   }
@@ -72,12 +75,16 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
   @Override
   public UnderlyingSnapshot underlying(String symbol, int closes) {
     // A3: use the NBBO mid from latestEquityQuote (not the last trade, which can be an off-market
-    // print). latestEquityQuote throws when unavailable; catch it as no_price.
+    // print). Retry once for transient failures before returning no_price (MEDIUM-4).
     Quote quote;
     try {
       quote = provider.latestEquityQuote(symbol);
-    } catch (Exception e) {
-      return new UnderlyingSnapshot(null, null, null, null, null, "no_price");
+    } catch (Exception first) {
+      try {
+        quote = provider.latestEquityQuote(symbol);
+      } catch (Exception second) {
+        return new UnderlyingSnapshot(null, null, null, null, null, "no_price");
+      }
     }
 
     // Validate NBBO: both sides must be positive and ask must be >= bid.
@@ -148,10 +155,6 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
   /**
    * Closest-mid selection: filters to {@code rightChar}, requires bid &gt; 0 and ask &gt; 0, picks
    * the contract whose mid is nearest to {@code targetPremium}; ties go to the lower strike.
-   *
-   * <p>This is an identical copy of the rule in {@code BounceRules} (orchestrator). The
-   * orchestrator module is not reachable from market-data, so the selection lives here and is
-   * stated so in the PR; there is intentionally one copy per module.
    */
   static ContractPick pickBest(Map<String, Quote> chain, char rightChar, BigDecimal targetPremium) {
     ContractPick best = null;

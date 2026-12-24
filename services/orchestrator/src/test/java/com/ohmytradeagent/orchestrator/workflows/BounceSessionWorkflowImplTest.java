@@ -28,10 +28,12 @@ import com.ohmytradeagent.orchestrator.activities.MarketCalendarActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
 import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowOptions;
+import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -84,8 +86,7 @@ class BounceSessionWorkflowImplTest {
     when(calendar.todayEt()).thenReturn(TODAY);
     lenient().when(calendar.durationUntilEodCloseEt(any())).thenReturn(Duration.ofMinutes(5));
     lenient().when(calendar.durationUntilNextRthOpenEt()).thenReturn(Duration.ofHours(17));
-    lenient().when(tradingCalendar.tradingDays(TODAY, TODAY)).thenReturn(List.of(TODAY));
-    // Wide window for expiry + prev trading day computation:
+    // Single consolidated calendar call (MEDIUM-2): provides market-open check + expiry/prev-day.
     lenient()
         .when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14)))
         .thenReturn(
@@ -243,6 +244,10 @@ class BounceSessionWorkflowImplTest {
         .thenReturn(bounceConfig().withBounceEntryEt(null));
 
     assertThat(run()).isEqualTo("skip:dark_config");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "dark_config"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
@@ -252,14 +257,25 @@ class BounceSessionWorkflowImplTest {
         .thenReturn(bounceConfig().withBrokerTarget(StrategyConfig.BrokerTarget.ALPACA_LIVE));
 
     assertThat(run()).isEqualTo("skip:non_paper_broker_target");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(
+            e -> assertThat(e.getSubject()).containsEntry("reason", "non_paper_broker_target"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
   @Test
   void marketClosed_skips() {
-    when(tradingCalendar.tradingDays(TODAY, TODAY)).thenReturn(List.of());
+    // With the consolidated calendar call, market_closed fires when today is not in the list.
+    when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14)))
+        .thenReturn(List.of(PREV_TRADING_DAY)); // list without TODAY
 
     assertThat(run()).isEqualTo("skip:market_closed");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "market_closed"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
@@ -281,6 +297,10 @@ class BounceSessionWorkflowImplTest {
     when(condorDay.eventSkipReason(TODAY, false)).thenReturn("half_day");
 
     assertThat(run()).isEqualTo("skip:half_day");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "half_day"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
@@ -291,6 +311,10 @@ class BounceSessionWorkflowImplTest {
     when(calendar.durationUntilEodCloseEt(any())).thenReturn(Duration.ZERO);
 
     assertThat(run()).isEqualTo("skip:late_start");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "late_start"));
     verify(bounceMarket, never()).underlying(anyString(), anyInt());
   }
 
@@ -362,7 +386,9 @@ class BounceSessionWorkflowImplTest {
                 new BigDecimal("581.00"),
                 new BigDecimal("580.50"),
                 new BigDecimal("581.50"),
-                OffsetDateTime.now(ZoneOffset.UTC),
+                // priceAt within the entry window: 2026-12-23 20:55 UTC (entry = 15:55 EST = 20:55
+                // UTC).
+                OffsetDateTime.of(2026, 12, 23, 20, 55, 0, 0, ZoneOffset.UTC),
                 staleCloses,
                 null));
     when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
@@ -508,9 +534,10 @@ class BounceSessionWorkflowImplTest {
 
   @Test
   void tradingDaysLacksHistory_producesNoCalendarDecisionRows() {
-    // Empty tradingDays list: no previous day, no expiry, no next day → no_calendar rows.
+    // List with only TODAY: today is a trading day (not market_closed) but no prev/next days
+    // → no_calendar decision rows (cannot compute expiry or stale-closes check).
     when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14)))
-        .thenReturn(java.util.List.of());
+        .thenReturn(java.util.List.of(TODAY));
 
     String result = run();
 
@@ -633,7 +660,10 @@ class BounceSessionWorkflowImplTest {
   // ---- Defect 8: later marks use read_at (from retrievedAt), not quote_at / workflow clock ---
 
   @Test
-  void followUpMarks_useReadAtFieldNotWorkflowClock() {
+  void followUpMarks_useQuoteAtFromRetrievedAt() {
+    // LOW-10: follow-up marks use quote_at (from retrievedAt), not the workflow clock.
+    // The plan names the field quote_at for all four marks (entry uses pick's quoteAt,
+    // follow-ups use OptionQuoteResult's retrievedAt under the same key).
     when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
         .thenReturn(spySnapshot());
     when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
@@ -656,13 +686,13 @@ class BounceSessionWorkflowImplTest {
     List<AuditEvent> quotes = auditsOfKind(BounceSessionWorkflowImpl.KIND_QUOTE);
     // entry mark uses quote_at (from pickContract quoteAt)
     assertThat(quotes.get(0).getSubject()).containsKey("quote_at");
-    // follow-up marks use read_at from retrievedAt, not the workflow clock
+    // follow-up marks use quote_at from retrievedAt — NOT read_at
     AuditEvent mark2m = quotes.get(1);
     // After Temporal's Jackson round-trip, OffsetDateTime is serialized as an ISO-8601 String.
     assertThat(mark2m.getSubject())
-        .containsKey("read_at")
-        .doesNotContainKey("quote_at")
-        .containsEntry("read_at", "2026-12-23T20:57:30Z");
+        .containsKey("quote_at")
+        .doesNotContainKey("read_at")
+        .containsEntry("quote_at", "2026-12-23T20:57:30Z");
   }
 
   // ---- Defect 9: max_contracts from BounceRules constants, TARGET_PREMIUM_RATIO from BounceRules
@@ -733,5 +763,261 @@ class BounceSessionWorkflowImplTest {
     assertThat(spyRow.getSubject().get("change_pct")).isNull();
     assertThat(spyRow.getSubject().get("ema10")).isNull();
     assertThat(spyRow.getSubject().get("size_multiplier")).isNull();
+  }
+
+  // ---- MEDIUM-2: calendar failure skips with no_calendar (not workflow failure) ---
+
+  @Test
+  void calendarActivityThrows_skipsWithNoCalendar() {
+    // When the broker-queue calendar activity throws (Temporal wraps it in ActivityFailure),
+    // the workflow must write a skip row instead of failing the workflow with zero audit rows.
+    when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14)))
+        .thenThrow(new RuntimeException("broker queue down"));
+
+    String result = run();
+
+    assertThat(result).isEqualTo("skip:no_calendar");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "no_calendar"));
+    verify(bounceMarket, never()).underlying(anyString(), anyInt());
+  }
+
+  @Test
+  void calendarReturnsNull_skipsWithNoCalendar() {
+    // docs/development.md convention: null = calendar unavailable; must produce a skip not a
+    // failure.
+    when(tradingCalendar.tradingDays(TODAY.minusDays(7), TODAY.plusDays(14))).thenReturn(null);
+
+    String result = run();
+
+    assertThat(result).isEqualTo("skip:no_calendar");
+    assertThat(auditsOfKind(BounceSessionWorkflowImpl.KIND_SKIP))
+        .hasSize(1)
+        .first()
+        .satisfies(e -> assertThat(e.getSubject()).containsEntry("reason", "no_calendar"));
+    verify(bounceMarket, never()).underlying(anyString(), anyInt());
+  }
+
+  // ---- MEDIUM-3: priceAt window guard (workflow-level) ---
+
+  @Test
+  void priceAt_beforeEntryMinus60s_setsStalePrice() {
+    // priceAt = 20:52 UTC; entry = 15:55 ET (20:55 UTC); entry-60s = 20:54 UTC.
+    // 20:52 < 20:54 → stale_price from the workflow's window guard.
+    OffsetDateTime stale = OffsetDateTime.of(2026, 12, 23, 20, 52, 0, 0, ZoneOffset.UTC);
+    UnderlyingSnapshot snap =
+        new UnderlyingSnapshot(
+            new BigDecimal("579.00"),
+            new BigDecimal("578.50"),
+            new BigDecimal("579.50"),
+            stale,
+            List.of(new DailyClose(PREV_TRADING_DAY, 578.0)),
+            null); // reason=null: activity says it's fine, workflow window guard rejects it
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES)).thenReturn(snap);
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES)).thenReturn(snap);
+
+    run();
+
+    // Both funds should have stale_price (window guard fires for all funds)
+    List<AuditEvent> decisions = auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION);
+    assertThat(decisions).hasSize(2);
+    decisions.forEach(e -> assertThat(e.getSubject()).containsEntry("reason", "stale_price"));
+  }
+
+  @Test
+  void priceAt_afterEntryPlusMaxLateStart_setsLatePrice() {
+    // priceAt = 20:58 UTC; entry = 20:55 UTC; entry+2m = 20:57 UTC.
+    // 20:58 > 20:57 → late_price from the workflow's window guard.
+    OffsetDateTime late = OffsetDateTime.of(2026, 12, 23, 20, 58, 0, 0, ZoneOffset.UTC);
+    UnderlyingSnapshot snap =
+        new UnderlyingSnapshot(
+            new BigDecimal("579.00"),
+            new BigDecimal("578.50"),
+            new BigDecimal("579.50"),
+            late,
+            List.of(new DailyClose(PREV_TRADING_DAY, 578.0)),
+            null); // reason=null: activity says it's fine, workflow window guard rejects it
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES)).thenReturn(snap);
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES)).thenReturn(snap);
+
+    run();
+
+    List<AuditEvent> decisions = auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION);
+    assertThat(decisions).hasSize(2);
+    decisions.forEach(e -> assertThat(e.getSubject()).containsEntry("reason", "late_price"));
+  }
+
+  // ---- LOW-11: success decision row must include reason=null ---
+
+  @Test
+  void successDecisionRow_hasNullReasonKey() {
+    when(bounceMarket.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+    when(bounceMarket.underlying("QQQ", BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(noSignalSnapshot());
+
+    run();
+
+    List<AuditEvent> decisions = auditsOfKind(BounceSessionWorkflowImpl.KIND_DECISION);
+    decisions.forEach(
+        e ->
+            assertThat(e.getSubject())
+                .containsKey("reason") // key must exist even when value is null
+                .satisfies(s -> assertThat(s.get("reason")).isNull()));
+  }
+
+  // ---- LOW-6: pinned-clock test with workflow-time assertions ---
+
+  /**
+   * Thursday 2026-04-02 15:54 ET (Good Friday 2026-04-03 closed). Workflow fires at 15:55 ET. Marks
+   * should land at 15:55, 15:57, 15:59 ET and Monday 2026-04-06 09:45 ET. Expiry = 2026-04-06.
+   */
+  @Test
+  void pinnedClock_signalDay_marksHaveCorrectWorkflowTimes() {
+    // 2026-04-02 15:54 ET = 2026-04-02T19:54:00Z (April is EDT, UTC-4).
+    Instant initialTime = Instant.parse("2026-04-02T19:54:00Z");
+
+    LocalDate pinnedToday = LocalDate.of(2026, 4, 2);
+    LocalDate prevTd = LocalDate.of(2026, 4, 1);
+    LocalDate nextTd = LocalDate.of(2026, 4, 6); // Monday (Good Friday 04-03 closed)
+    // Trading days: Good Friday 04-03 excluded; expiry = 04-06 (first day >= 04-02 + 4 cal days).
+    List<LocalDate> pinnedDays = List.of(prevTd, pinnedToday, nextTd, LocalDate.of(2026, 4, 7));
+
+    // Snapshot for SPY: price 539 > prevClose 538, EMA ≈ 539.6 → price < EMA → call signal.
+    OffsetDateTime priceAt = OffsetDateTime.parse("2026-04-02T19:55:00Z");
+    List<DailyClose> pinnedCloses =
+        List.of(new DailyClose(prevTd.minusDays(1), 540.0), new DailyClose(prevTd, 538.0));
+    UnderlyingSnapshot pinnedSnap =
+        new UnderlyingSnapshot(
+            new BigDecimal("539.00"),
+            new BigDecimal("538.50"),
+            new BigDecimal("539.50"),
+            priceAt,
+            pinnedCloses,
+            null);
+
+    // Snapshot for QQQ: price 537 < prevClose 538 → no call; change -0.186% → no put.
+    // This ensures QQQ produces no direction and no entry mark, giving exactly 4 SPY marks.
+    UnderlyingSnapshot pinnedQqqSnap =
+        new UnderlyingSnapshot(
+            new BigDecimal("537.00"),
+            new BigDecimal("536.50"),
+            new BigDecimal("537.50"),
+            priceAt,
+            pinnedCloses,
+            null);
+
+    ContractPick pinnedPick =
+        new ContractPick(
+            "SPY260406C00540000",
+            540,
+            new BigDecimal("1.08"),
+            new BigDecimal("1.12"),
+            new BigDecimal("1.10"),
+            priceAt,
+            null);
+
+    // Create a pinned env with time-skipping on so sleeps advance the clock to their target.
+    TestWorkflowEnvironment pinnedEnv =
+        TestWorkflowEnvironment.newInstance(
+            TestEnvironmentOptions.newBuilder().setInitialTime(initialTime).build());
+    pinnedEnv.registerSearchAttribute(
+        "TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
+
+    AuditActivities pinnedAudit = Mockito.mock(AuditActivities.class);
+    StrategyActivities pinnedStrategy = Mockito.mock(StrategyActivities.class);
+    MarketCalendarActivities pinnedCalendar = Mockito.mock(MarketCalendarActivities.class);
+    EventDayActivities pinnedEventDay = Mockito.mock(EventDayActivities.class);
+    CondorDayActivities pinnedCondorDay = Mockito.mock(CondorDayActivities.class);
+    BounceMarketActivity pinnedBounceMarket = Mockito.mock(BounceMarketActivity.class);
+    GetOptionQuoteActivity pinnedOptionQuote = Mockito.mock(GetOptionQuoteActivity.class);
+    MarketCalendarActivity pinnedTradingCalendar = Mockito.mock(MarketCalendarActivity.class);
+
+    when(pinnedStrategy.get("staging_paper", "bounce_v1")).thenReturn(bounceConfig());
+    when(pinnedCalendar.todayEt()).thenReturn(pinnedToday);
+    // Entry = 15:55, so sleep-until-entry returns 1 minute; late-cutoff (15:57) returns positive.
+    when(pinnedCalendar.durationUntilEodCloseEt(java.time.LocalTime.of(15, 55)))
+        .thenReturn(Duration.ofMinutes(1));
+    when(pinnedCalendar.durationUntilEodCloseEt(java.time.LocalTime.of(15, 57)))
+        .thenReturn(Duration.ofMinutes(3));
+    when(pinnedTradingCalendar.tradingDays(pinnedToday.minusDays(7), pinnedToday.plusDays(14)))
+        .thenReturn(pinnedDays);
+    when(pinnedEventDay.scheduledEventReason(any())).thenReturn(null);
+    when(pinnedCondorDay.eventSkipReason(any(), anyBoolean())).thenReturn(null);
+    when(pinnedBounceMarket.vixPrevClose()).thenReturn(new VixClose(prevTd, 18.0, null));
+    when(pinnedBounceMarket.underlying(eq("SPY"), anyInt())).thenReturn(pinnedSnap);
+    when(pinnedBounceMarket.underlying(eq("QQQ"), anyInt())).thenReturn(pinnedQqqSnap);
+    when(pinnedBounceMarket.pickContract(eq("SPY"), eq("C"), eq(nextTd), any()))
+        .thenReturn(pinnedPick);
+    when(pinnedOptionQuote.getOptionQuote(any())).thenReturn(okQuote());
+
+    Worker pinnedCore = pinnedEnv.newWorker(CORE_QUEUE);
+    pinnedCore.registerWorkflowImplementationTypes(BounceSessionWorkflowImpl.class);
+    pinnedCore.registerActivitiesImplementations(
+        pinnedAudit, pinnedStrategy, pinnedCalendar, pinnedEventDay, pinnedCondorDay);
+    pinnedEnv
+        .newWorker(MD_QUEUE)
+        .registerActivitiesImplementations(pinnedBounceMarket, pinnedOptionQuote);
+    pinnedEnv.newWorker(BROKER_QUEUE).registerActivitiesImplementations(pinnedTradingCalendar);
+    pinnedEnv.start();
+
+    try {
+      BounceSessionWorkflow wf =
+          pinnedEnv
+              .getWorkflowClient()
+              .newWorkflowStub(
+                  BounceSessionWorkflow.class,
+                  WorkflowOptions.newBuilder()
+                      .setTaskQueue(CORE_QUEUE)
+                      .setWorkflowId("t-staging_paper/s-bounce_v1/bounce-session/pinned")
+                      .build());
+      String result = wf.run(new BounceSessionWorkflowInput("staging_paper", "bounce_v1"));
+      assertThat(result).isEqualTo("decided");
+
+      ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
+      verify(pinnedAudit, Mockito.atLeast(1)).log(captor.capture());
+      List<AuditEvent> all = captor.getAllValues();
+
+      // Decision rows: one per fund.
+      List<AuditEvent> decisions =
+          all.stream()
+              .filter(e -> BounceSessionWorkflowImpl.KIND_DECISION.equals(e.getKind()))
+              .collect(Collectors.toList());
+      assertThat(decisions).hasSize(2);
+
+      // SPY decision: expiry = 2026-04-06.
+      AuditEvent spyDecision =
+          decisions.stream()
+              .filter(e -> "SPY".equals(e.getSubject().get("symbol")))
+              .findFirst()
+              .orElseThrow();
+      assertThat(spyDecision.getSubject()).containsEntry("expiry", "2026-04-06");
+
+      // Quote marks: 4 for SPY (entry, +2m, +4m, next_open).
+      List<AuditEvent> quotes =
+          all.stream()
+              .filter(e -> BounceSessionWorkflowImpl.KIND_QUOTE.equals(e.getKind()))
+              .collect(Collectors.toList());
+      assertThat(quotes).hasSize(4);
+
+      // Workflow times: each mark's occurredAt must be at the expected ET instant (to the second;
+      // Temporal's time-skipping may add a few ms of real-clock noise so we truncate).
+      // entry: 2026-04-02 15:55 ET = 19:55 UTC
+      assertThat(quotes.get(0).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+          .isEqualTo(OffsetDateTime.parse("2026-04-02T19:55:00Z"));
+      // entry+2m: 15:57 ET = 19:57 UTC
+      assertThat(quotes.get(1).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+          .isEqualTo(OffsetDateTime.parse("2026-04-02T19:57:00Z"));
+      // entry+4m: 15:59 ET = 19:59 UTC
+      assertThat(quotes.get(2).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+          .isEqualTo(OffsetDateTime.parse("2026-04-02T19:59:00Z"));
+      // next_open: 2026-04-06 09:45 ET = 13:45 UTC
+      assertThat(quotes.get(3).getOccurredAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+          .isEqualTo(OffsetDateTime.parse("2026-04-06T13:45:00Z"));
+    } finally {
+      pinnedEnv.close();
+    }
   }
 }

@@ -44,6 +44,8 @@ that item from Step 1. `BounceRules` owns the 0.20% constant and passes the targ
 **A4. Order.** Steps 1 and 2 share the Phase 1 worktree and may run in parallel (disjoint files, commit only your own paths by name,
 never `git add -A`). Step 4 then 5 run in the Phase 2 worktree.
 
+**A5. The fund price is the NBBO mid, not the last trade (fix round 1); the VIX fetch follows redirects (fix round 2).**
+
 ## Goal
 
 Phase 1: every weekday at 2:55 PM CT (15:55 ET), `staging_paper`'s `closing-bell-bounce-v1` strategy evaluates the

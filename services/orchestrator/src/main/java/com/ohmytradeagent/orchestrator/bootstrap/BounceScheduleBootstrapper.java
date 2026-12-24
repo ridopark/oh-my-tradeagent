@@ -15,9 +15,11 @@ import io.temporal.client.schedules.ScheduleCalendarSpec;
 import io.temporal.client.schedules.ScheduleClient;
 import io.temporal.client.schedules.ScheduleListDescription;
 import io.temporal.client.schedules.ScheduleOptions;
+import io.temporal.client.schedules.SchedulePolicy;
 import io.temporal.client.schedules.ScheduleRange;
 import io.temporal.client.schedules.ScheduleSpec;
 import io.temporal.serviceclient.WorkflowServiceStubs;
+import java.time.Duration;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
@@ -170,10 +172,14 @@ public class BounceScheduleBootstrapper implements ApplicationRunner {
                         .build()))
             .setTimeZoneName(TIME_ZONE)
             .build();
+    // MEDIUM-5: 1-minute catch-up window so a missed Tuesday fire does not create a catch-up run
+    // on Wednesday when the worker restarts (the default is unbounded catch-up).
+    SchedulePolicy policy =
+        SchedulePolicy.newBuilder().setCatchupWindow(Duration.ofMinutes(1)).build();
     try {
       scheduleClient.createSchedule(
           scheduleId,
-          Schedule.newBuilder().setAction(action).setSpec(spec).build(),
+          Schedule.newBuilder().setAction(action).setSpec(spec).setPolicy(policy).build(),
           ScheduleOptions.newBuilder().build());
       log.info("bounce schedule: created {} ({} {} Mon-Fri)", scheduleId, fire, TIME_ZONE);
     } catch (ScheduleAlreadyRunningException already) {

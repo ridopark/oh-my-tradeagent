@@ -88,10 +88,13 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
   // Market-data reads: short timeout so the entry quote is taken within ~30 seconds total (two
   // attempts × ~12s each). The activity never throws on stale/missing data; retries are for
   // transient infra failures only.
+  // MEDIUM-3: 30 s schedule-to-close, 12 s start-to-close, 2 attempts. A queued task
+  // must start within 18 s and finish within 12 s or fail fast.
   private static final ActivityOptions MARKET_DATA_OPTIONS =
       ActivityOptions.newBuilder()
           .setTaskQueue(WatchlistTriggerWorkflowImpl.MARKET_DATA_TASK_QUEUE)
-          .setStartToCloseTimeout(Duration.ofSeconds(20))
+          .setScheduleToCloseTimeout(Duration.ofSeconds(30))
+          .setStartToCloseTimeout(Duration.ofSeconds(12))
           .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
           .build();
 
@@ -139,10 +142,6 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     }
 
     LocalDate today = calendar.todayEt();
-    List<LocalDate> tradingToday = tradingCalendar(brokerTarget).tradingDays(today, today);
-    if (tradingToday == null || tradingToday.isEmpty()) {
-      return skip("market_closed");
-    }
 
     // Skip on scheduled event days (always skips; no config toggle for bounce).
     String eventReason = eventDay.scheduledEventReason(today);
@@ -170,10 +169,9 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     // VIX (read before the entry sleep; it is a daily CSV row that does not change intraday).
     VixClose vix = readVix();
 
-    // Trading days window: past week + next 2 weeks. Read BEFORE the entry sleep so a calendar
-    // failure is detected before we waste time sleeping, and so the prev-day stale-closes check,
-    // the expiry, and the next-open mark all use the same consistent snapshot.
-    // One call covers both; the broker calendar knows holidays.
+    // MEDIUM-2: One consolidated calendar call covers market_closed, prev-day stale-closes check,
+    // expiry, and next-open mark. Read BEFORE the entry sleep so a calendar failure is detected
+    // before we waste time sleeping, and so all derived values use the same consistent snapshot.
     List<LocalDate> tradingDays;
     try {
       tradingDays =
@@ -181,9 +179,15 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     } catch (ActivityFailure e) {
       tradingDays = null;
     }
-    LocalDate prevTradingDay = tradingDays == null ? null : prevTradingDay(tradingDays, today);
-    LocalDate nextTradingDay = tradingDays == null ? null : nextTradingDay(tradingDays, today);
-    LocalDate expiry = tradingDays == null ? null : BounceRules.expiry(today, tradingDays);
+    if (tradingDays == null) {
+      return skip("no_calendar");
+    }
+    if (!tradingDays.contains(today)) {
+      return skip("market_closed");
+    }
+    LocalDate prevTradingDay = prevTradingDay(tradingDays, today);
+    LocalDate nextTradingDay = nextTradingDay(tradingDays, today);
+    LocalDate expiry = BounceRules.expiry(today, tradingDays);
 
     // If the calendar can't answer the previous day or the next trading day, we cannot run the
     // stale-closes check or the next-open mark: emit no_calendar decision rows and exit cleanly.
@@ -221,15 +225,14 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       }
     }
 
+    // MEDIUM-3b: entry instant for the priceAt window guard.
+    Instant entryInstant = today.atTime(entryTime).atZone(ET_ZONE).toInstant();
+
     // --- Per-fund decision loop ---
 
-    record FundSignal(
-        String symbol,
-        String occ,
-        BigDecimal bid,
-        BigDecimal ask,
-        BigDecimal mid,
-        OffsetDateTime quoteAt) {}
+    // LOW-9: FundSignal carries only what the follow-up quote loop needs (occ for the quote
+    // request, symbol for the audit row). bid/ask/mid/quoteAt from the pick are not read later.
+    record FundSignal(String symbol, String occ) {}
     List<FundSignal> signals = new ArrayList<>();
 
     for (String symbol : FUNDS) {
@@ -254,29 +257,9 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       }
 
       if (snap.reason() != null) {
-        logAudit(
-            KIND_DECISION,
-            subject(
-                "et_date",
-                today.toString(),
-                "symbol",
-                symbol,
-                "price_at",
-                snap.priceAt(),
-                "price_basis",
-                snap.price() != null ? "nbbo_mid" : null,
-                "reason",
-                snap.reason(),
-                "expiry",
-                expiry == null ? null : expiry.toString(),
-                "max_contracts",
-                (long) BounceRules.maxContracts(symbol)));
-        continue;
-      }
-
-      // Stale closes check: last close date must be the previous trading day.
-      List<DailyClose> closes = snap.closes();
-      if (closes == null || closes.isEmpty()) {
+        // LOW-8: snap.reason() catches "no_closes" (set by the activity when closes is empty),
+        // making a later workflow-side closes==null/empty check dead. Include price/bid/ask/vix
+        // here so "no_closes" rows carry the same fields as "stale_closes" rows.
         logAudit(
             KIND_DECISION,
             subject(
@@ -286,14 +269,62 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
                 "bid", snap.bid(),
                 "ask", snap.ask(),
                 "price_at", snap.priceAt(),
-                "price_basis", "nbbo_mid",
-                "reason", "no_closes",
+                "price_basis", snap.price() != null ? "nbbo_mid" : null,
+                "reason", snap.reason(),
                 "vix_close", vixClose(vix),
                 "vix_date", vixDateStr(vix),
                 "expiry", expiry == null ? null : expiry.toString(),
                 "max_contracts", (long) BounceRules.maxContracts(symbol)));
         continue;
       }
+
+      // MEDIUM-3b: workflow-level price-window guard. The activity's own stale check runs before
+      // this, but cannot detect a late price caused by a backed-up Temporal task queue (the
+      // activity considers its quote fresh even if the queue delayed it past the entry window).
+      if (snap.priceAt() != null) {
+        Instant priceInstant = snap.priceAt().toInstant();
+        if (priceInstant.isBefore(entryInstant.minus(Duration.ofSeconds(60)))) {
+          logAudit(
+              KIND_DECISION,
+              subject(
+                  "et_date", today.toString(),
+                  "symbol", symbol,
+                  "price", snap.price(),
+                  "bid", snap.bid(),
+                  "ask", snap.ask(),
+                  "price_at", snap.priceAt(),
+                  "price_basis", "nbbo_mid",
+                  "reason", "stale_price",
+                  "vix_close", vixClose(vix),
+                  "vix_date", vixDateStr(vix),
+                  "expiry", expiry == null ? null : expiry.toString(),
+                  "max_contracts", (long) BounceRules.maxContracts(symbol)));
+          continue;
+        }
+        if (priceInstant.isAfter(entryInstant.plus(MAX_LATE_START))) {
+          logAudit(
+              KIND_DECISION,
+              subject(
+                  "et_date", today.toString(),
+                  "symbol", symbol,
+                  "price", snap.price(),
+                  "bid", snap.bid(),
+                  "ask", snap.ask(),
+                  "price_at", snap.priceAt(),
+                  "price_basis", "nbbo_mid",
+                  "reason", "late_price",
+                  "vix_close", vixClose(vix),
+                  "vix_date", vixDateStr(vix),
+                  "expiry", expiry == null ? null : expiry.toString(),
+                  "max_contracts", (long) BounceRules.maxContracts(symbol)));
+          continue;
+        }
+      }
+
+      // Stale closes check: last close date must be the previous trading day.
+      // LOW-8: the dead closes==null/empty block has been removed; the activity sets
+      // reason="no_closes" before returning, which is caught by the snap.reason() block above.
+      List<DailyClose> closes = snap.closes();
       LocalDate lastCloseDate = closes.get(closes.size() - 1).date();
       if (!lastCloseDate.equals(prevTradingDay)) {
         logAudit(
@@ -345,6 +376,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
               "vix_date", vixDateStr(vix),
               "size_multiplier", size.multiplier(),
               "size_reason", size.reason(),
+              "reason", null, // LOW-11: always present; null = no skip reason
               "expiry", expiry == null ? null : expiry.toString(),
               "max_contracts", (long) BounceRules.maxContracts(symbol)));
 
@@ -379,9 +411,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         // A stale_quote has an OCC and known prices; its follow-up marks are still useful.
         // Only no_chain (occ == null) has no contract to quote.
         if (pick.occ() != null) {
-          signals.add(
-              new FundSignal(
-                  symbol, pick.occ(), pick.bid(), pick.ask(), pick.mid(), pick.quoteAt()));
+          signals.add(new FundSignal(symbol, pick.occ()));
         }
       }
     }
@@ -511,8 +541,9 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
 
   /**
    * Builds the audit subject for a follow-up option quote mark (entry+2m, entry+4m, next_open).
-   * Uses {@code read_at} (from {@link OptionQuoteResult#getRetrievedAt()}) instead of {@code
-   * quote_at} to record the actual snapshot time, not the workflow clock.
+   * Uses {@code quote_at} (from {@link OptionQuoteResult#getRetrievedAt()}) to record the actual
+   * snapshot time; this aligns with the entry mark's {@code quote_at} from {@link
+   * BounceMarketActivity.ContractPick#quoteAt()}.
    */
   private Map<String, Object> quoteFromResult(
       String symbol, String mark, String occ, OptionQuoteResult result) {
@@ -540,7 +571,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         result.getAsk(),
         "mid",
         result.getMid(),
-        "read_at",
+        "quote_at",
         result.getRetrievedAt(),
         "reason",
         null);

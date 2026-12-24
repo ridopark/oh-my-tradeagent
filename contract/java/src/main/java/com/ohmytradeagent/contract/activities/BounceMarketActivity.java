@@ -10,7 +10,7 @@ import java.util.List;
  * Closing Bell Bounce (PLAN-2026-12-23 Phase 1) cross-service contract. Implementation lives in
  * {@code services/market-data}; the bounce session workflow declares a stub against this interface
  * on the {@code market-data} task queue. Everything non-deterministic the session needs — the
- * underlying's last trade, daily closes and the contract chain — is behind these reads.
+ * underlying's NBBO mid, daily closes and the contract chain — is behind these reads.
  *
  * <p>No method throws on missing or stale data: a non-null {@code reason} in the result means the
  * datum is not usable and the session records it as-is (fail-closed, no signal).

@@ -12,14 +12,17 @@ import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.orchestrator.platform.StrategyRegistry;
 import com.ohmytradeagent.orchestrator.platform.TenantStrategy;
 import io.temporal.client.WorkflowClient;
+import io.temporal.client.schedules.Schedule;
 import io.temporal.client.schedules.ScheduleClient;
 import io.temporal.client.schedules.ScheduleHandle;
 import io.temporal.client.schedules.ScheduleListDescription;
 import io.temporal.serviceclient.WorkflowServiceStubs;
+import java.time.Duration;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class BounceScheduleBootstrapperTest {
 
@@ -66,6 +69,23 @@ class BounceScheduleBootstrapperTest {
 
     verify(handle).delete();
     verify(client).createSchedule(eq("bounce-v1-t-staging_paper-s-bounce_v1-1554"), any(), any());
+  }
+
+  @Test
+  void schedule_hasCatchUpWindowOfOneMinute() {
+    // MEDIUM-5: catch-up window must be 1 minute so a missed Tuesday fire on Wednesday
+    // does not create a catch-up run.
+    when(registry.list()).thenReturn(List.of(TS));
+    when(registry.get("staging_paper", "bounce_v1")).thenReturn(bounce());
+    when(client.listSchedules()).thenReturn(java.util.stream.Stream.of());
+
+    bootstrapper.runWith(client);
+
+    ArgumentCaptor<Schedule> scheduleCaptor = ArgumentCaptor.forClass(Schedule.class);
+    verify(client).createSchedule(any(), scheduleCaptor.capture(), any());
+    Schedule created = scheduleCaptor.getValue();
+    assertThat(created.getPolicy()).isNotNull();
+    assertThat(created.getPolicy().getCatchupWindow()).isEqualTo(Duration.ofMinutes(1));
   }
 
   @Test

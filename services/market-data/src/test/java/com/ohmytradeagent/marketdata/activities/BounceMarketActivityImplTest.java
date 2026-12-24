@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -654,6 +655,86 @@ class BounceMarketActivityImplTest {
     assertThat(req.getHeader("APCA-API-SECRET-KEY")).isNull();
     assertThat(req.getHeader("Authorization")).isNull();
     assertThat(req.getMethod()).isEqualTo("GET");
+  }
+
+  // --- HIGH-1: VIX 307 redirect, production-configured client ---
+
+  @Test
+  void vixPrevClose_productionClient_follows307Redirect() throws IOException {
+    // The production constructor builds an HttpClient with followRedirects(NORMAL).
+    // This test uses that same configuration so a 307 is followed.
+    MockWebServer redirectServer = new MockWebServer();
+    redirectServer.start();
+    // The final server serves the CSV.
+    MockWebServer csvServer = new MockWebServer();
+    csvServer.start();
+    try {
+      String csvUrl = csvServer.url("/VIX_History.csv").toString();
+      String redirectUrl = redirectServer.url("/VIX_History.csv").toString();
+
+      // Redirect server: 307 → csv server.
+      redirectServer.enqueue(new MockResponse().setResponseCode(307).setHeader("Location", csvUrl));
+      // CSV server: 200 with VIX data.
+      csvServer.enqueue(
+          new MockResponse()
+              .setResponseCode(200)
+              .setBody("DATE,OPEN,HIGH,LOW,CLOSE\n12/22/2026,13.0,14.0,12.0,13.5\n"));
+
+      // Build the client exactly as the production constructor does (followRedirects NORMAL).
+      HttpClient productionClient =
+          HttpClient.newBuilder()
+              .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+              .connectTimeout(Duration.ofSeconds(10))
+              .build();
+      BounceMarketActivityImpl productionActivity =
+          new BounceMarketActivityImpl(provider, productionClient, CLOCK, redirectUrl);
+
+      VixClose result = productionActivity.vixPrevClose();
+
+      assertThat(result.reason()).isNull();
+      assertThat(result.date()).isEqualTo(LocalDate.of(2026, 12, 22));
+      assertThat(result.close()).isEqualTo(13.5);
+    } finally {
+      redirectServer.shutdown();
+      csvServer.shutdown();
+    }
+  }
+
+  // --- MEDIUM-4: retry once inside underlying() before returning no_price ---
+
+  @Test
+  void underlying_transientFailure_retriedOnceBeforeNoPrice() {
+    // First call throws, second call succeeds → result is NOT no_price.
+    OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
+    when(provider.latestEquityQuote("SPY"))
+        .thenThrow(new RuntimeException("transient"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                freshAt));
+    when(provider.dailyCloses("SPY", 10))
+        .thenReturn(List.of(new DailyClose(LocalDate.of(2026, 12, 22), 579.0)));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 10);
+
+    assertThat(result.reason()).isNull();
+    assertThat(result.price()).isEqualByComparingTo("580.00");
+  }
+
+  @Test
+  void underlying_bothAttemptsThrow_returnsNoPrice() {
+    // Both calls throw → no_price after exhausting the one retry.
+    when(provider.latestEquityQuote("SPY"))
+        .thenThrow(new RuntimeException("first"))
+        .thenThrow(new RuntimeException("second"));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 10);
+
+    assertThat(result.reason()).isEqualTo("no_price");
+    assertThat(result.price()).isNull();
   }
 
   // --- OCC helpers ---
