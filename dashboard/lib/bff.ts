@@ -1161,6 +1161,25 @@ export async function revokeConnectedApp(
   throw new Error(`BFF /api/mcp/grants/${id}/revoke -> ${res.status}`);
 }
 
+// ---------------------------------------------------------------------------
+// Closing Bell Bounce
+// ---------------------------------------------------------------------------
+
+import type { BounceResponse } from "@/lib/bounce";
+
+/**
+ * Reads the Closing Bell Bounce view for today: decisions, open lots and history.
+ * Returns null when the BFF reports no bounce strategies for this tenant (the section
+ * is hidden). Throws on network/auth errors (the caller catches and shows "unavailable").
+ */
+export async function getBounce(): Promise<BounceResponse | null> {
+  const data = await bffGet<BounceResponse>("/api/bounce");
+  if (!data.strategies || data.strategies.length === 0) {
+    return null;
+  }
+  return data;
+}
+
 // Fill helpers live in lib/trades.ts (no server-only imports) so client-rendered views can use
 // them; re-exported here so existing imports keep working.
 export { tradeFill, tradePnl } from "@/lib/trades";
