@@ -273,6 +273,12 @@ export const STRATEGY_CONFIG_FIELDS: GeneratedConfigField[] = [
     description: "Issue #205 (originally #16): governs partial_exit when remainingQty <= 1 AND floor(remainingQty * fraction) == 0 — the integer broker quantum can no longer represent a partial honestly. 'skip' (default) logs PartialExitSkippedMinQty and places no order; the runner rides to trail/EOD/STC. 'full_close' closes the last contract on the partial signal. Null/absent treated as 'skip'. PositionWorkflowImpl gates the new branch behind Workflow.getVersion('min-partial-qty-skip', DEFAULT, 1) so in-flight pre-#205 workflows preserve their legacy ceil(remainingQty * fraction) behavior on replay.",
   },
   {
+    field: "next_session_exit_et",
+    kind: "string",
+    control: "time",
+    description: "PLAN-2026-12-23 closing-bell-bounce: wall-clock time (HH:MM in US/Eastern) at which PositionWorkflow sells the lot on the next trading session. When set, AdoptionWorkflowImpl resolves the sell instant via NextSessionExit and stores it in PositionWorkflowInput.scheduled_exit_at. The timer arms in the workflow only when that field is set; legacy inputs without it replay unchanged. Null/absent = off, paper strategy only.",
+  },
+  {
     field: "no_entry_within_close_minutes",
     kind: "number",
     description: "Watchlist-trigger EOD entry cutoff: refuse to open a new position when fewer than this many minutes remain until the strategy's close/flatten time (force_close_eod_et if set, else the 16:00 ET market close). WatchlistTriggerWorkflowImpl.fire rejects with reason=too_close_to_eod and the leg completes with NO order (outcome=eod_skip), so a late breakout cannot open a lot that cannot be flattened before the bell. Opt-in: null/absent disables the cutoff. getVersion-gated (watchlist-eod-entry-guard-v1).",

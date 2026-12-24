@@ -99,6 +99,10 @@ class PositionWorkflowCarryForwardClassificationTest {
           "eodFired",
           "expiryFired",
           "expiryLeadFired",
+          // PLAN-2026-12-23 Phase 2: the timer fires once; on a carried run the carry-forward input
+          // carries the same scheduled_exit_at and the new run re-arms from that instant. The flag
+          // itself is never true at roll time (rollBarrierHolds includes !nextSessionFired).
+          "nextSessionFired",
           "closeReason",
           // written only by flatten bookkeeping; every flatten path first sets closeReason or an
           // eod/expiry fired flag, none of which is ever reset
@@ -193,6 +197,11 @@ class PositionWorkflowCarryForwardClassificationTest {
           "VERSION_FLATTEN_RETRY_NEXT_SESSION",
           "VERSION_BTO_CORRECTION_SUPERSEDE",
           "VERSION_PARTIAL_PLACE_RETRY_NEXT_SESSION",
+          // PLAN-2026-12-23 Phase 2: arms the next-session-exit timer (v>=1) when
+          // scheduled_exit_at is set. On a carried run this resolves to 1 (empty history → max),
+          // so the carried run re-arms its own timer at the same instant. Due-now case fires
+          // immediately — the main loop then exits and flattenRemaining("next_session") is called.
+          "VERSION_NEXT_SESSION_EXIT",
           "VERSION_EXIT_CUMULATIVE_LEDGER",
           "VERSION_EXIT_PARTIAL_AWAIT_LOOP",
           "VERSION_ENTRY_FILL_NOT_AN_EXIT",

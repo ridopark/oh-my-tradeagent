@@ -38,6 +38,7 @@ import io.temporal.worker.Worker;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -1323,6 +1324,57 @@ class PositionWorkflowImplContinueAsNewTest {
         .filteredOn(e -> "sig-y".equals(e.getSubject().get("signal_id")))
         .as("both later copies suppressed (handler or drain)")
         .hasSize(2);
+  }
+
+  // ------------------------------------------------------------------ Finding 6d: scheduledExitAt
+  // carry
+
+  /**
+   * PLAN-2026-12-23 Fix Round 1 Finding 6d: {@code scheduled_exit_at} must survive a
+   * continue-as-new roll. The carried run must re-arm the timer and fire the flatten when virtual
+   * time reaches the exit instant.
+   *
+   * <p>Setup: {@code scheduledExitAt} set one hour in the future (safely past the roll so it has
+   * not fired before the continuation). After the roll, the new run re-arms the timer. {@code
+   * env.sleep(61m)} advances virtual time past the exit instant; the sell should follow.
+   */
+  @Test
+  void scheduledExitAt_carriedThroughContinueAsNew_timerReArmsAndSells() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+
+    Instant exitAt = Instant.now().plusSeconds(3600);
+    PositionWorkflowInput in = futureInput(5);
+    in.setScheduledExitAt(exitAt.toString());
+    in.setExitFloorAbs(new BigDecimal("0.05"));
+
+    String wfId = "pos-can-scheduled-exit";
+    PositionWorkflow stub = newStub(wfId);
+    WorkflowStub.fromTyped(stub).start(in);
+    String firstRunId = currentRunId(wfId);
+    confirmEntry(stub, 5L);
+
+    stub.armChandelier(armPayload(wfId, "src-1", new BigDecimal("3.00"), new BigDecimal("0.20")));
+    waitForArmed(stub);
+
+    // Lower watermark and feed ticks until the roll happens.
+    lowerWatermarkOnceBlocked();
+    String secondRunId = feedTicksUntilRolled(stub, wfId, firstRunId);
+    assertThat(secondRunId).as("workflow rolled to a new run").isNotEqualTo(firstRunId);
+
+    // Advance virtual time past the exit instant — the carried timer should fire.
+    env.sleep(Duration.ofMinutes(61));
+
+    // Entry fills arrive via onFill (no BUY placeOrder); exactly 1 SELL is expected once the
+    // next-session timer fires on the carried run.
+    waitForPlaceOrderAtLeast(1);
+    ArgumentCaptor<OrderIntent> captor = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(captor.capture());
+    List<OrderIntent> sells =
+        captor.getAllValues().stream()
+            .filter(o -> OrderIntent.Side.SELL.equals(o.getSide()))
+            .toList();
+    assertThat(sells).as("SELL placed after carried next-session timer fires").isNotEmpty();
+    assertThat(sells.get(0).getQty()).as("full remaining lot (5) sold").isEqualTo(5L);
   }
 
   /** Below the watermark nothing rolls, no matter how quiet the position is. */

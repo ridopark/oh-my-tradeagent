@@ -9,14 +9,18 @@ import com.ohmytradeagent.contract.FillSignalPayload;
 import com.ohmytradeagent.contract.JournalEntry;
 import com.ohmytradeagent.contract.PositionWorkflowInput;
 import com.ohmytradeagent.contract.StrategyConfig;
+import com.ohmytradeagent.contract.activities.MarketCalendarActivity;
 import com.ohmytradeagent.contract.activities.ReconciliationExecActivity;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
 import com.ohmytradeagent.orchestrator.activities.AuditActivities;
 import com.ohmytradeagent.orchestrator.activities.PositionLookupActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
+import com.ohmytradeagent.orchestrator.domain.NextSessionExit;
 import com.ohmytradeagent.orchestrator.domain.OccSymbol;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.api.enums.v1.ParentClosePolicy;
+import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
 import io.temporal.workflow.Async;
 import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Workflow;
@@ -68,6 +72,12 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
   static final String VERSION_ADOPTION = "adoption-v1";
 
   private static final String KIND_POSITION_ADOPTED = "PositionAdopted";
+
+  // PLAN-2026-12-23 Phase 2: audit kinds for next-session-exit calendar/config failures.
+  // Registered in AuditEventKinds.ALL_KINDS — observability only, not lifecycle events.
+  private static final String KIND_NEXT_SESSION_EXIT_CALENDAR_FAILED =
+      "NextSessionExitCalendarFailed";
+  private static final String KIND_NEXT_SESSION_EXIT_MALFORMED_ET = "NextSessionExitMalformedEt";
 
   private static final LocalTime ET_CLOSE = LocalTime.of(16, 0);
 
@@ -212,8 +222,23 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     // 3. Reconstruct PositionWorkflowInput from broker truth + journal + config.
     long qty = brokerLot.getQty();
 
+    // PLAN-2026-12-23 Phase 2: resolve the next-session sell instant when the config opts in.
+    // The MarketCalendarActivity call is guarded by a null-check so old histories (config never
+    // had the field) replay unchanged — no new Temporal command is recorded for a null field.
+    // Falls back to the next weekday when the calendar activity fails or cannot answer.
+    Instant scheduledExitAt =
+        resolveScheduledExitAt(config, tenantId, strategyId, occ, posWfId, entrySignalId);
+
     PositionWorkflowInput posInput =
-        buildInput(tenantId, strategyId, canonicalOcc, entrySignalId, qty, entryPremium, config);
+        buildInput(
+            tenantId,
+            strategyId,
+            canonicalOcc,
+            entrySignalId,
+            qty,
+            entryPremium,
+            config,
+            scheduledExitAt);
 
     // 4. Start the PositionWorkflow as an ABANDON child with the canonical id + search attributes
     // (the child must outlive this short-lived adoption workflow). Mirrors
@@ -371,6 +396,136 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
     return null;
   }
 
+  /**
+   * PLAN-2026-12-23 Phase 2: resolve the sell instant for next-session-exit when the config opts in
+   * ({@code next_session_exit_et} is non-null). Returns null when the config field is absent (the
+   * common case; no Temporal command is recorded). When the field is set:
+   *
+   * <ol>
+   *   <li>Parses the HH:MM exit time; a malformed value emits {@link
+   *       #KIND_NEXT_SESSION_EXIT_MALFORMED_ET} and returns null (no scheduled exit).
+   *   <li>Calls {@code MarketCalendarActivity.tradingDays} on the exec queue (bounded: 60 s
+   *       schedule-to-close, max 3 attempts) and resolves the instant via {@link
+   *       NextSessionExit#forAdoption}.
+   *   <li>On {@link ActivityFailure} or an empty calendar result: emits {@link
+   *       #KIND_NEXT_SESSION_EXIT_CALENDAR_FAILED} and falls back to {@link
+   *       NextSessionExit#nextWeekdayFallback} (same-day if weekday before 15:50 ET, else next
+   *       weekday) so the lot is never left without a sell time.
+   * </ol>
+   */
+  private Instant resolveScheduledExitAt(
+      StrategyConfig config,
+      String tenantId,
+      String strategyId,
+      String occ,
+      String posWfId,
+      String entrySignalId) {
+    if (config == null || config.getNextSessionExitEt() == null) {
+      return null;
+    }
+    ZoneId etZone = ZoneId.of("America/New_York");
+    ZonedDateTime nowEt = Instant.ofEpochMilli(Workflow.currentTimeMillis()).atZone(etZone);
+    LocalDate today = nowEt.toLocalDate();
+    LocalTime exitEt;
+    try {
+      exitEt = LocalTime.parse(config.getNextSessionExitEt());
+    } catch (Exception parseEx) {
+      audit.log(
+          simpleAuditEvent(
+              tenantId,
+              strategyId,
+              posWfId,
+              entrySignalId,
+              KIND_NEXT_SESSION_EXIT_MALFORMED_ET,
+              Map.of(
+                  "next_session_exit_et",
+                  config.getNextSessionExitEt(),
+                  "occ",
+                  occ,
+                  "error",
+                  parseEx.getMessage())));
+      return null;
+    }
+    try {
+      MarketCalendarActivity calendar =
+          Workflow.newActivityStub(
+              MarketCalendarActivity.class,
+              ActivityOptions.newBuilder()
+                  .setTaskQueue(
+                      ExecActivitiesFactory.taskQueueFor(
+                          config.getBrokerTarget() != null
+                              ? config.getBrokerTarget().value()
+                              : null))
+                  .setStartToCloseTimeout(Duration.ofSeconds(15))
+                  .setScheduleToCloseTimeout(Duration.ofSeconds(60))
+                  .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build())
+                  .build());
+      List<LocalDate> tradingDays = calendar.tradingDays(today, today.plusDays(10));
+      Instant resolved = NextSessionExit.forAdoption(nowEt, exitEt, tradingDays);
+      if (resolved != null) {
+        return resolved;
+      }
+      // Calendar answered but no qualifying date found (empty or no day beyond today+10).
+      audit.log(
+          simpleAuditEvent(
+              tenantId,
+              strategyId,
+              posWfId,
+              entrySignalId,
+              KIND_NEXT_SESSION_EXIT_CALENDAR_FAILED,
+              Map.of(
+                  "reason",
+                  "calendar_empty",
+                  "occ",
+                  occ,
+                  "exit_et",
+                  config.getNextSessionExitEt())));
+    } catch (ActivityFailure calEx) {
+      // Calendar activity failed after bounded retries; fall through to weekday fallback.
+      audit.log(
+          simpleAuditEvent(
+              tenantId,
+              strategyId,
+              posWfId,
+              entrySignalId,
+              KIND_NEXT_SESSION_EXIT_CALENDAR_FAILED,
+              Map.of(
+                  "reason",
+                  "activity_failed",
+                  "occ",
+                  occ,
+                  "exit_et",
+                  config.getNextSessionExitEt(),
+                  "error",
+                  calEx.getMessage())));
+    }
+    // Weekday fallback: same day if weekday before 15:50 ET (matches forAdoption semantics),
+    // else next weekday. Uses NextSessionExit.nextWeekdayFallback (pure, no calendar access).
+    return NextSessionExit.nextWeekdayFallback(nowEt, exitEt);
+  }
+
+  /** Minimal audit event for observability-only (non-lifecycle) kinds in this workflow. */
+  private AuditEvent simpleAuditEvent(
+      String tenantId,
+      String strategyId,
+      String posWfId,
+      String entrySignalId,
+      String kind,
+      Map<String, Object> subject) {
+    AuditEvent event = new AuditEvent();
+    event.setSchemaVersion(1L);
+    event.setTenantId(tenantId);
+    event.setStrategyId(strategyId);
+    event.setEventId(Workflow.randomUUID().toString());
+    event.setOccurredAt(workflowNow());
+    event.setKind(kind);
+    event.setSubject(new LinkedHashMap<>(subject));
+    event.setActor("adoption");
+    event.setWorkflowId(posWfId);
+    event.setCorrelationId(entrySignalId);
+    return event;
+  }
+
   private PositionWorkflowInput buildInput(
       String tenantId,
       String strategyId,
@@ -378,7 +533,8 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
       String entrySignalId,
       long qty,
       BigDecimal entryPremium,
-      StrategyConfig config) {
+      StrategyConfig config,
+      Instant scheduledExitAt) {
     PositionWorkflowInput posInput = new PositionWorkflowInput();
     posInput.setSchemaVersion(1L);
     posInput.setTenantId(tenantId);
@@ -422,6 +578,11 @@ public class AdoptionWorkflowImpl implements AdoptionWorkflow {
       posInput.setFlattenLeadMinutes(config.getFlattenLeadMinutes());
       posInput.setExitRepriceSteps(config.getExitRepriceSteps());
       posInput.setExitRepriceTick(config.getExitRepriceTick());
+    }
+    // PLAN-2026-12-23 Phase 2: carry the resolved next-session sell instant when non-null.
+    // The resolution is done in adopt() so this method stays pure (no activity calls here).
+    if (scheduledExitAt != null) {
+      posInput.setScheduledExitAt(scheduledExitAt.toString());
     }
     return posInput;
   }
