@@ -43,6 +43,24 @@ that is absent from that row today, and absent/false means exactly today's behav
   fund loop; collect start failures before the +2 min mark.
 - **B6. At the deadline, a cancel that is not confirmed** gets one more `cancelOrder` 5 s later before giving up. If it still is not
   confirmed, leave it to recon as planned: `AdoptionWorkflowImpl` sets the sale time from `next_session_exit_et`.
+- **B8. One settle routine for every cancel.** After the first `placeOrder` attempt, the child may only end in one of four ways: a
+  `PositionWorkflow` owns what was filled; the broker confirmed nothing was filled and nothing is working; an ERROR row says the state is
+  unknown; an ERROR row says the order is still live. `BounceEntrySkipped` is never written after a `placeOrder` attempt.
+  `settle(key, limit)` returns `FILLED(qty, price)`, `NONE`, `UNKNOWN` or `LIVE`:
+  1. `cancelOrder(key)`. State `FILLED`, or `CANCELLED` with `filled_qty > 0` -> `FILLED`.
+  2. `CANCELLED`, `EXPIRED` or `ERRORED` without a quantity (also `FILLED` with a null quantity) -> read the position AND the open orders.
+     Position qty > 0 -> `FILLED(min(position, ordered), avg_entry_price)`. Open order on the OCC -> `LIVE`. Both reads succeeded and
+     found nothing -> `NONE`. Either read failed -> `UNKNOWN`.
+  3. Any other state -> `LIVE`. `cancelOrder` threw -> do the two reads: position held -> `FILLED`; otherwise `UNKNOWN`, or `LIVE` if an order shows.
+  A replacement is placed only on `NONE`. `UNKNOWN` and `LIVE` at the re-price: no replacement; keep watching the original.
+- **B9. The deadline does not give up on a live order.** At `cancelAt`, call `settle`; on `LIVE` or `UNKNOWN` repeat every 15 s for up to 20
+  minutes (SPY and QQQ options trade until 16:15 ET). This replaces B6. After that: book any position found; audit the rest at ERROR.
+- **B10. B4 does not apply to `cancelOrder` and `getOrderStatus`.** With a live order, waiting for the broker worker to come back is right.
+  A thrown `getOrderStatus` is ignored until the next poll. `placeOrder` keeps the factory's 180 s bound.
+- **B11. After a fill, no helper failure may stop the hand-off.** A failed owner-running check means "start it"; "already started" means it
+  has an owner and is not an error; `onFill` and `cachePositionMapping` failures are caught and audited. A failed start is retried a few
+  times, then audited at ERROR.
+- **B12. The paper check reads the current config as well as the input,** and refuses when they differ.
 - **B7. Open questions 1-12: the defaults are accepted.**
 
 ## Goal
