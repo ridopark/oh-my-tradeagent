@@ -210,8 +210,7 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
         {reasonNote && <span className="ml-1 text-slate-500">({reasonNote})</span>}
         {fund.occ && fund.decision !== null && (
           <span className="ml-2 text-slate-500">
-            <ContractLink occ={fund.occ} />
-            {fund.expiry && <span className="ml-1">exp {fund.expiry}</span>}
+            <ContractLink occ={fund.occ} compact stack={false} />
             {fund.ask != null && <span className="ml-1">ask {fmtPrice(fund.ask)}</span>}
           </span>
         )}
@@ -222,17 +221,19 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
       </p>
 
       {/* Entry outcome */}
-      <p className="mt-0.5 text-slate-500">
-        {entryStateText(fund.entry)}
-        {fund.entry.fill_price != null && (
-          <span className="ml-1">Fill {fmtPrice(fund.entry.fill_price)}</span>
-        )}
-        {fund.entry.scheduled_exit_at != null && (
-          <span className="ml-1">
-            · Sells {ctDateTime(fund.entry.scheduled_exit_at)}
-          </span>
-        )}
-      </p>
+      {!(pickReasonNote && fund.entry.state === "recording_only") && (
+        <p className="mt-0.5 text-slate-500">
+          {entryStateText(fund.entry)}
+          {fund.entry.fill_price != null && (
+            <span className="ml-1">Fill {fmtPrice(fund.entry.fill_price)}</span>
+          )}
+          {fund.entry.scheduled_exit_at != null && (
+            <span className="ml-1">
+              · Sells {ctDateTime(fund.entry.scheduled_exit_at)}
+            </span>
+          )}
+        </p>
+      )}
     </div>
   );
 }
@@ -278,7 +279,7 @@ function OpenSection({
 function OpenLotRow({ lot }: { lot: BounceOpenLot }) {
   return (
     <p className="text-slate-300">
-      <ContractLink occ={lot.contract_symbol} />{" "}
+      <ContractLink occ={lot.contract_symbol} compact stack={false} />{" "}
       <span className="text-slate-400">
         ×{lot.qty} @ {fmtPrice(lot.entry_premium)}
       </span>
@@ -353,7 +354,7 @@ function HistoryRowTr({
       <td className="py-1 pr-4">{fmtDate(row.et_date)}</td>
       <td className="py-1 pr-4">
         {row.occ ? (
-          <ContractLink occ={row.occ} />
+          <ContractLink occ={row.occ} compact stack={false} />
         ) : (
           <span>{row.symbol}</span>
         )}

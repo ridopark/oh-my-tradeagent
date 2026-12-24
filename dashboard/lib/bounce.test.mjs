@@ -186,7 +186,7 @@ test("decisionReasonText: late_price", () => {
 });
 
 test("decisionReasonText: activity_failed", () => {
-  assert.equal(decisionReasonText("activity_failed"), "Market data activity failed.");
+  assert.equal(decisionReasonText("activity_failed"), "Couldn't read market data.");
 });
 
 test("decisionReasonText: unknown code falls back to itself", () => {
@@ -329,7 +329,7 @@ test("entryStateText: skipped – bounce_place_orders_not_true", () => {
 test("entryStateText: skipped – activity_failed", () => {
   assert.equal(
     entryStateText({ state: "skipped", reason: "activity_failed", reason_code: null, qty: null, limit_price: null, fill_price: null, scheduled_exit_at: null, at: null }),
-    "An activity failed; no order placed.",
+    "A check failed, so no order was placed.",
   );
 });
 

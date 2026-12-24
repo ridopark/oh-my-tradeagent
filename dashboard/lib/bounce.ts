@@ -270,7 +270,7 @@ export function decisionReasonText(reason: string | null): string | null {
     case "late_price":
       return "Price arrived too late.";
     case "activity_failed":
-      return "Market data activity failed.";
+      return "Couldn't read market data.";
     default:
       return reason;
   }
@@ -352,7 +352,7 @@ function entrySkipText(state: BounceEntryState): string {
     case "already_started_today":
       return "Entry already started today.";
     case "child_start_failed":
-      return "Entry workflow failed to start.";
+      return "The order step failed to start.";
     case "too_late":
       return "Past the entry window, no order.";
     case "no_chain":
@@ -364,7 +364,7 @@ function entrySkipText(state: BounceEntryState): string {
     case "bounce_place_orders_not_true":
       return "Recording only, no order.";
     case "activity_failed":
-      return "An activity failed; no order placed.";
+      return "A check failed, so no order was placed.";
     default:
       return state.reason !== null ? `Skipped: ${state.reason}.` : "Skipped.";
   }
