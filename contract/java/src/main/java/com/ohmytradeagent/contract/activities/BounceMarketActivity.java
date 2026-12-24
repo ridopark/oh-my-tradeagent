@@ -24,15 +24,21 @@ import java.util.List;
 public interface BounceMarketActivity {
 
   /**
-   * Last trade price of {@code symbol} and the {@code closes} most-recent daily closes (today's
-   * partial bar excluded), oldest first.
+   * NBBO mid of {@code symbol} (from the equity quote, not the last trade) and the {@code closes}
+   * most-recent daily closes (today's partial bar excluded), oldest first. At most {@code closes}
+   * closes are returned.
+   *
+   * <p>Using the NBBO mid instead of the last trade avoids off-market prints (e.g. a pre-market
+   * trade at 09:00 ET that is still the "last trade" at 15:55 ET). The research page used a 2:55 PM
+   * trade/bar price; the audit row records this difference as {@code price_basis=nbbo_mid}.
    *
    * @param symbol underlying ticker (e.g. {@code SPY}, {@code QQQ})
-   * @param closes number of daily closes to return
-   * @return snapshot with {@code reason=null} on success; {@code no_price} when the trade is
-   *     unavailable; {@code stale_price} when the last trade is older than 60 seconds (priceAt is
-   *     still populated so callers can observe the actual trade time); {@code no_closes} when daily
-   *     close data is unavailable (price and priceAt are still populated)
+   * @param closes number of daily closes to return (result capped to this count)
+   * @return snapshot with {@code reason=null} on success; {@code no_price} when the quote is
+   *     unavailable, bid &lt;= 0, ask &lt;= 0, or ask &lt; bid; {@code stale_price} when the quote
+   *     time is missing or older than 60 seconds (priceAt is still populated for the stale case so
+   *     callers can observe the actual quote time); {@code no_closes} when daily close data is
+   *     unavailable (price and priceAt are still populated)
    */
   UnderlyingSnapshot underlying(String symbol, int closes);
 
@@ -63,10 +69,10 @@ public interface BounceMarketActivity {
   record DailyClose(LocalDate date, double close) {}
 
   /**
-   * @param price last trade price; null when {@code reason} is {@code no_price} or {@code
+   * @param price NBBO mid at quote time; null when {@code reason} is {@code no_price} or {@code
    *     stale_price}
-   * @param priceAt time of the last trade; null when {@code reason} is {@code no_price}; populated
-   *     for {@code stale_price} and success
+   * @param priceAt time of the NBBO quote; null when {@code reason} is {@code no_price} or when the
+   *     quote has no timestamp; populated for {@code stale_price} (non-null quote time) and success
    * @param closes daily closes oldest-first; null when {@code reason} is {@code no_price} or {@code
    *     stale_price}; empty list when {@code reason} is {@code no_closes}
    * @param reason null on success; otherwise why the snapshot is not usable

@@ -10,7 +10,6 @@ import com.ohmytradeagent.contract.activities.BounceMarketActivity.UnderlyingSna
 import com.ohmytradeagent.contract.activities.BounceMarketActivity.VixClose;
 import com.ohmytradeagent.marketdata.provider.MarketDataProvider;
 import com.ohmytradeagent.marketdata.provider.Quote;
-import com.ohmytradeagent.marketdata.provider.Tick;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
@@ -21,7 +20,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -61,7 +59,9 @@ class BounceMarketActivityImplTest {
 
   @Test
   void underlying_noTrade_returnsNoPrice() {
-    when(provider.snapshotEquityTrade("SPY")).thenReturn(Optional.empty());
+    // latestEquityQuote throws when unavailable → no_price.
+    when(provider.latestEquityQuote("SPY"))
+        .thenThrow(new UnsupportedOperationException("unavailable"));
 
     UnderlyingSnapshot result = activity.underlying("SPY", 120);
 
@@ -73,10 +73,16 @@ class BounceMarketActivityImplTest {
 
   @Test
   void underlying_staleTrade_returnsStalePrice() {
-    // Trade is 90 seconds old — past the 60s threshold.
+    // Quote is 90 seconds old — past the 60s threshold.
     OffsetDateTime staleAt = NOW.minusSeconds(90).atOffset(ZoneOffset.UTC);
-    when(provider.snapshotEquityTrade("SPY"))
-        .thenReturn(Optional.of(new Tick("SPY", new BigDecimal("580.00"), staleAt)));
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                staleAt));
 
     UnderlyingSnapshot result = activity.underlying("SPY", 120);
 
@@ -89,14 +95,20 @@ class BounceMarketActivityImplTest {
   @Test
   void underlying_noCloses_returnsNoCloses() {
     OffsetDateTime freshAt = NOW.minusSeconds(10).atOffset(ZoneOffset.UTC);
-    when(provider.snapshotEquityTrade("SPY"))
-        .thenReturn(Optional.of(new Tick("SPY", new BigDecimal("580.00"), freshAt)));
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                freshAt));
     when(provider.dailyCloses("SPY", 120)).thenReturn(List.of());
 
     UnderlyingSnapshot result = activity.underlying("SPY", 120);
 
     assertThat(result.reason()).isEqualTo("no_closes");
-    assertThat(result.price()).isEqualByComparingTo("580.00");
+    assertThat(result.price()).isEqualByComparingTo("580.00"); // mid
     assertThat(result.priceAt()).isEqualTo(freshAt);
     assertThat(result.closes()).isEmpty();
   }
@@ -104,8 +116,14 @@ class BounceMarketActivityImplTest {
   @Test
   void underlying_success_returnsPriceAndCloses() {
     OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
-    when(provider.snapshotEquityTrade("SPY"))
-        .thenReturn(Optional.of(new Tick("SPY", new BigDecimal("580.50"), freshAt)));
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("580.00"),
+                new BigDecimal("580.50"),
+                new BigDecimal("581.00"),
+                freshAt));
     List<DailyClose> closes =
         List.of(
             new DailyClose(LocalDate.of(2026, 12, 20), 578.0),
@@ -115,7 +133,7 @@ class BounceMarketActivityImplTest {
     UnderlyingSnapshot result = activity.underlying("SPY", 120);
 
     assertThat(result.reason()).isNull();
-    assertThat(result.price()).isEqualByComparingTo("580.50");
+    assertThat(result.price()).isEqualByComparingTo("580.50"); // mid
     assertThat(result.priceAt()).isEqualTo(freshAt);
     assertThat(result.closes()).hasSize(2);
     assertThat(result.closes().get(0).date()).isEqualTo(LocalDate.of(2026, 12, 20));
@@ -126,14 +144,207 @@ class BounceMarketActivityImplTest {
   void underlying_tradeExactly60sOld_notStale() {
     // 60s is exactly the threshold: NOT stale (> 60, not >=).
     OffsetDateTime at60 = NOW.minusSeconds(60).atOffset(ZoneOffset.UTC);
-    when(provider.snapshotEquityTrade("SPY"))
-        .thenReturn(Optional.of(new Tick("SPY", new BigDecimal("580.00"), at60)));
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                at60));
     when(provider.dailyCloses("SPY", 10))
         .thenReturn(List.of(new DailyClose(LocalDate.of(2026, 12, 20), 579.0)));
 
     UnderlyingSnapshot result = activity.underlying("SPY", 10);
 
     assertThat(result.reason()).isNull();
+  }
+
+  // --- underlying NBBO mid (Fix 2) ---
+
+  @Test
+  void underlying_returnsMidNotLastTrade() {
+    // NBBO mid=580.00; snapshotEquityTrade is NOT mocked (should not be called)
+    OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                freshAt));
+    when(provider.dailyCloses("SPY", 10))
+        .thenReturn(List.of(new DailyClose(LocalDate.of(2026, 12, 20), 579.0)));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 10);
+
+    assertThat(result.reason()).isNull();
+    assertThat(result.price()).isEqualByComparingTo("580.00"); // mid, not bid or ask
+    assertThat(result.priceAt()).isEqualTo(freshAt);
+  }
+
+  @Test
+  void underlying_providerThrows_returnsNoPrice() {
+    // latestEquityQuote throws when quote is unavailable.
+    when(provider.latestEquityQuote("SPY")).thenThrow(new RuntimeException("unavailable"));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 120);
+
+    assertThat(result.reason()).isEqualTo("no_price");
+    assertThat(result.price()).isNull();
+    assertThat(result.priceAt()).isNull();
+    assertThat(result.closes()).isNull();
+  }
+
+  @Test
+  void underlying_bidZero_returnsNoPrice() {
+    OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                BigDecimal.ZERO,
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                freshAt));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 120);
+
+    assertThat(result.reason()).isEqualTo("no_price");
+    assertThat(result.price()).isNull();
+  }
+
+  @Test
+  void underlying_askZero_returnsNoPrice() {
+    OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                BigDecimal.ZERO,
+                freshAt));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 120);
+
+    assertThat(result.reason()).isEqualTo("no_price");
+    assertThat(result.price()).isNull();
+  }
+
+  @Test
+  void underlying_askLessThanBid_returnsNoPrice() {
+    OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
+    // ask=578.00 < bid=582.00: crossed quote
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("582.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("578.00"),
+                freshAt));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 120);
+
+    assertThat(result.reason()).isEqualTo("no_price");
+    assertThat(result.price()).isNull();
+  }
+
+  @Test
+  void underlying_nullQuoteTime_returnsStalePrice() {
+    // Quote time is null → stale_price (cannot determine freshness)
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                null));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 120);
+
+    assertThat(result.reason()).isEqualTo("stale_price");
+    assertThat(result.price()).isNull();
+    assertThat(result.priceAt()).isNull();
+  }
+
+  @Test
+  void underlying_capsClosesToRequestedCount() {
+    // Provider returns 5 closes but only 3 requested → result has 3.
+    OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("578.00"),
+                new BigDecimal("580.00"),
+                new BigDecimal("582.00"),
+                freshAt));
+    List<DailyClose> tooMany =
+        List.of(
+            new DailyClose(LocalDate.of(2026, 12, 15), 575.0),
+            new DailyClose(LocalDate.of(2026, 12, 16), 576.0),
+            new DailyClose(LocalDate.of(2026, 12, 17), 577.0),
+            new DailyClose(LocalDate.of(2026, 12, 18), 578.0),
+            new DailyClose(LocalDate.of(2026, 12, 19), 579.0));
+    when(provider.dailyCloses("SPY", 3)).thenReturn(tooMany);
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 3);
+
+    assertThat(result.reason()).isNull();
+    assertThat(result.closes()).hasSize(3);
+    // Should be the LAST 3 (oldest-first after capping)
+    assertThat(result.closes().get(0).date()).isEqualTo(LocalDate.of(2026, 12, 17));
+    assertThat(result.closes().get(2).date()).isEqualTo(LocalDate.of(2026, 12, 19));
+  }
+
+  // --- pickContract null/empty right safety (Fix 5) ---
+
+  @Test
+  void pickContract_nullRight_returnsNoChain() {
+    ContractPick result =
+        activity.pickContract("SPY", null, LocalDate.of(2026, 12, 26), new BigDecimal("1.00"));
+
+    assertThat(result.reason()).isEqualTo("no_chain");
+    assertThat(result.occ()).isNull();
+  }
+
+  @Test
+  void pickContract_emptyRight_returnsNoChain() {
+    ContractPick result =
+        activity.pickContract("SPY", "", LocalDate.of(2026, 12, 26), new BigDecimal("1.00"));
+
+    assertThat(result.reason()).isEqualTo("no_chain");
+    assertThat(result.occ()).isNull();
+  }
+
+  @Test
+  void pickBest_malformedKey_isSkipped() {
+    // A malformed OCC key (too short: length 7, charAt(-2) throws) must be silently skipped.
+    OffsetDateTime qt = NOW.atOffset(ZoneOffset.UTC);
+    Quote good =
+        new Quote(
+            "SPY261226C00580000",
+            new BigDecimal("1.00"),
+            new BigDecimal("1.10"),
+            new BigDecimal("1.20"),
+            qt);
+    Map<String, Quote> chain = new java.util.LinkedHashMap<>();
+    // "TOOLONG" is 7 chars: charAt(7-9)=charAt(-2) throws if not guarded.
+    chain.put(
+        "TOOLONG",
+        new Quote(
+            "TOOLONG", new BigDecimal("1.00"), new BigDecimal("1.10"), new BigDecimal("1.20"), qt));
+    chain.put("SPY261226C00580000", good);
+
+    ContractPick pick = BounceMarketActivityImpl.pickBest(chain, 'C', new BigDecimal("1.10"));
+
+    // The malformed key is skipped; the valid one is picked.
+    assertThat(pick).isNotNull();
+    assertThat(pick.occ()).isEqualTo("SPY261226C00580000");
   }
 
   // --- pickContract ---

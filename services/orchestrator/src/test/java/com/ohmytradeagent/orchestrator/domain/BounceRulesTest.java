@@ -368,4 +368,45 @@ class BounceRulesTest {
     assertThat(r.multiplier()).isEqualTo(1.0);
     assertThat(r.reason()).isNull();
   }
+
+  // ── changePct percent rounding + put boundary ─────────────────────────────────────────────────
+
+  /**
+   * changePct must return a PERCENT rounded to 5 decimal places, not a fraction. For example,
+   * -0.5746% as a percent rounded to 5 decimals is -0.57460, not -0.00575 (the fraction rounded to
+   * 5 decimals).
+   */
+  @Test
+  void changePct_returnsPercentNotFraction() {
+    // -0.5746% drop: fraction is -0.005746, percent is -0.5746.
+    // The fraction rounded to 5 decimal places would be -0.00575; the percent is -0.57460.
+    double result = BounceRules.changePct(99.4254, 100.0);
+    assertThat(result).isEqualTo(-0.5746);
+  }
+
+  /**
+   * A drop of exactly 0.5746% rounds to -0.57460 as percent (5 decimal places). Since -0.57460 >
+   * -0.575, the put threshold is NOT met, so there should be no signal.
+   */
+  @Test
+  void decide_put_boundary_minus0_5746pct_noPut() {
+    // prevClose=100.0, now=99.4254 → change = -0.5746%; ema10=99.0 (now > ema10, put condition 2
+    // met)
+    // -0.5746% → no put because -0.57460 > -0.575 threshold
+    assertThat(BounceRules.decide("SPY", 99.4254, 100.0, 99.0)).isNull();
+  }
+
+  /** A drop of exactly 0.575% rounds to -0.57500, which is exactly at threshold → put. */
+  @Test
+  void decide_put_boundary_exactly_minus0_575pct_isPut() {
+    // prevClose=100.0, now=99.425 → change = -0.575% exactly; ema10=99.0
+    assertThat(BounceRules.decide("SPY", 99.425, 100.0, 99.0)).isEqualTo("P");
+  }
+
+  /** A drop of -0.57499% rounds to -0.57499, which is above the -0.575 threshold → no put. */
+  @Test
+  void decide_put_boundary_minus0_57499pct_noPut() {
+    // prevClose=100.0, now=99.42501 → change = -0.57499%; ema10=99.0
+    assertThat(BounceRules.decide("SPY", 99.42501, 100.0, 99.0)).isNull();
+  }
 }

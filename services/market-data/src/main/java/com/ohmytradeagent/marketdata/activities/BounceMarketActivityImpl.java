@@ -16,7 +16,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -24,11 +23,14 @@ import org.springframework.stereotype.Component;
  * Closing Bell Bounce (PLAN-2026-12-23 Phase 1) worker-side implementation of {@link
  * BounceMarketActivity}, registered on the {@code market-data} task queue.
  *
+ * <p><b>Price source:</b> {@link #underlying} reads the NBBO mid from {@link
+ * MarketDataProvider#latestEquityQuote} (not the last trade). The research page used a 2:55 PM
+ * trade/bar price; live uses the NBBO mid. The audit row records this difference.
+ *
  * <p><b>Contract pick vs page:</b> the research page selected among contracts that TRADED in the
  * prior 10 minutes using trade prices; {@link #pickContract} selects among two-sided quotes (bid
  * &gt; 0 and ask &gt; 0) using the quote mid. The selection rule (closest mid to targetPremium; tie
- * → lower strike) is an identical copy of the rule in {@code BounceRules} — the orchestrator is not
- * reachable from market-data so a single copy lives here and is stated so in the PR.
+ * → lower strike) lives only here; there is no copy in {@code BounceRules}.
  *
  * <p>No method throws on missing or stale data; all error paths return a non-null {@code reason}.
  */
@@ -69,22 +71,41 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
 
   @Override
   public UnderlyingSnapshot underlying(String symbol, int closes) {
-    Optional<com.ohmytradeagent.marketdata.provider.Tick> tradeOpt =
-        provider.snapshotEquityTrade(symbol);
-    if (tradeOpt.isEmpty() || tradeOpt.get().premium() == null) {
+    // A3: use the NBBO mid from latestEquityQuote (not the last trade, which can be an off-market
+    // print). latestEquityQuote throws when unavailable; catch it as no_price.
+    Quote quote;
+    try {
+      quote = provider.latestEquityQuote(symbol);
+    } catch (Exception e) {
       return new UnderlyingSnapshot(null, null, null, "no_price");
     }
-    var trade = tradeOpt.get();
-    BigDecimal price = trade.premium();
-    OffsetDateTime priceAt = trade.retrievedAt();
 
-    // A3: a trade older than 60 s at decision time is not usable as today's price.
-    if (priceAt != null
-        && Duration.between(priceAt.toInstant(), clock.instant()).compareTo(STALENESS) > 0) {
+    // Validate NBBO: both sides must be positive and ask must be >= bid.
+    if (quote.bid() == null
+        || quote.ask() == null
+        || quote.bid().compareTo(BigDecimal.ZERO) <= 0
+        || quote.ask().compareTo(BigDecimal.ZERO) <= 0
+        || quote.ask().compareTo(quote.bid()) < 0) {
+      return new UnderlyingSnapshot(null, null, null, "no_price");
+    }
+
+    OffsetDateTime priceAt = quote.retrievedAt();
+
+    // A3: a null quote time or a quote older than 60 s is not usable.
+    if (priceAt == null) {
+      return new UnderlyingSnapshot(null, null, null, "stale_price");
+    }
+    if (Duration.between(priceAt.toInstant(), clock.instant()).compareTo(STALENESS) > 0) {
       return new UnderlyingSnapshot(null, priceAt, null, "stale_price");
     }
 
+    BigDecimal price = quote.mid();
+
     List<DailyClose> dailyCloses = provider.dailyCloses(symbol, closes);
+    // Cap to the requested count in case the provider returns more.
+    if (dailyCloses.size() > closes) {
+      dailyCloses = dailyCloses.subList(dailyCloses.size() - closes, dailyCloses.size());
+    }
     if (dailyCloses.isEmpty()) {
       return new UnderlyingSnapshot(price, priceAt, List.of(), "no_closes");
     }
@@ -94,6 +115,9 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
   @Override
   public ContractPick pickContract(
       String symbol, String right, LocalDate expiry, BigDecimal targetPremium) {
+    if (right == null || right.isEmpty()) {
+      return new ContractPick(null, 0, null, null, null, null, "no_chain");
+    }
     char rightChar = right.charAt(0);
     Map<String, Quote> chain = provider.optionChainQuotes(symbol, expiry);
 
@@ -133,25 +157,30 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
     int bestStrike = Integer.MAX_VALUE;
 
     for (Map.Entry<String, Quote> e : chain.entrySet()) {
-      String occ = e.getKey();
-      Quote q = e.getValue();
-      if (rightOf(occ) != rightChar) {
+      try {
+        String occ = e.getKey();
+        Quote q = e.getValue();
+        if (rightOf(occ) != rightChar) {
+          continue;
+        }
+        if (q.bid() == null
+            || q.ask() == null
+            || q.bid().compareTo(BigDecimal.ZERO) <= 0
+            || q.ask().compareTo(BigDecimal.ZERO) <= 0) {
+          continue;
+        }
+        int strike = strikeOf(occ);
+        BigDecimal dist = q.mid().subtract(targetPremium).abs();
+        if (bestDist == null
+            || dist.compareTo(bestDist) < 0
+            || (dist.compareTo(bestDist) == 0 && strike < bestStrike)) {
+          best = new ContractPick(occ, strike, q.bid(), q.ask(), q.mid(), q.retrievedAt(), null);
+          bestDist = dist;
+          bestStrike = strike;
+        }
+      } catch (RuntimeException ex) {
+        // Skip malformed chain keys (unexpected format, non-numeric strike, etc.)
         continue;
-      }
-      if (q.bid() == null
-          || q.ask() == null
-          || q.bid().compareTo(BigDecimal.ZERO) <= 0
-          || q.ask().compareTo(BigDecimal.ZERO) <= 0) {
-        continue;
-      }
-      int strike = strikeOf(occ);
-      BigDecimal dist = q.mid().subtract(targetPremium).abs();
-      if (bestDist == null
-          || dist.compareTo(bestDist) < 0
-          || (dist.compareTo(bestDist) == 0 && strike < bestStrike)) {
-        best = new ContractPick(occ, strike, q.bid(), q.ask(), q.mid(), q.retrievedAt(), null);
-        bestDist = dist;
-        bestStrike = strike;
       }
     }
 

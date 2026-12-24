@@ -14,13 +14,14 @@ import java.util.List;
  * <ul>
  *   <li>Check time: 2:55 PM CT (15:55 ET).
  *   <li>Calls (SPY and QQQ): price above yesterday's close AND below the 10-day EMA.
- *   <li>Puts (SPY only): price down at least 0.575% (5-decimal rounded) AND above the 10-day EMA.
+ *   <li>Puts (SPY only): price down at least 0.575% (5-decimal percent rounded) AND above the
+ *       10-day EMA.
  *   <li>Expiry: first trading day at least 4 calendar days after the signal date.
  *   <li>Size: 1.0×; 0.5× when yesterday's VIX close is above 22, missing, or stale.
  * </ul>
  *
- * <p>Contract selection ({@code pickContract}) lives in market-data (Step 2), not here, so the
- * orchestrator and market-data modules each test the rule against their own data sources.
+ * <p>Contract selection ({@code pickContract}) lives in market-data only; there is no copy of that
+ * logic in this class.
  */
 public final class BounceRules {
 
@@ -31,8 +32,8 @@ public final class BounceRules {
 
   private static final double EMA_MULTIPLIER = 2.0 / (EMA_PERIOD + 1.0);
 
-  /** Put rule: price must be down at least this fraction (5-decimal rounded). */
-  private static final double MIN_PUT_DOWN_PCT = -0.00575;
+  /** Put rule: price must be down at least this percent (5-decimal rounded). */
+  private static final double MIN_PUT_DOWN_PCT = -0.575;
 
   /** VIX threshold: a close strictly above this triggers half-size. */
   private static final double VIX_HIGH_THRESHOLD = 22.0;
@@ -44,13 +45,17 @@ public final class BounceRules {
   private static final int CHANGE_PCT_SCALE = 5;
 
   /**
-   * Price change as a fraction, rounded to 5 decimal places (HALF_UP). For example, (496.84 −
-   * 496.76) / 496.76 = 0.000161…, rounded to 0.00016.
+   * Price change as a PERCENT, rounded to 5 decimal places (HALF_UP). Matches the research page's
+   * Python {@code round((now - prevClose) / prevClose * 100, 5)}. For example, (496.84 − 496.76) /
+   * 496.76 × 100 = 0.01611…%, rounded to 0.01611.
+   *
+   * <p>Note: returning a percent (not a fraction) means -0.5746% rounds to -0.57460, which is above
+   * the -0.575 threshold and correctly produces no signal — rounding the fraction first would give
+   * -0.00575, triggering a false put.
    */
   public static double changePct(double now, double prevClose) {
-    return BigDecimal.valueOf(now - prevClose)
-        .divide(BigDecimal.valueOf(prevClose), CHANGE_PCT_SCALE, RoundingMode.HALF_UP)
-        .doubleValue();
+    double pct = (now - prevClose) / prevClose * 100.0;
+    return BigDecimal.valueOf(pct).setScale(CHANGE_PCT_SCALE, RoundingMode.HALF_UP).doubleValue();
   }
 
   /**
