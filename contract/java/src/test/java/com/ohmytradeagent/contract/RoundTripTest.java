@@ -487,6 +487,34 @@ class RoundTripTest {
   }
 
   @Test
+  void strategyConfig_bounceEntryEt_roundTrip() throws Exception {
+    // PLAN-2026-12-23 Closing Bell Bounce Phase 1: bounce_entry_et optional field.
+    String json =
+        "{\"schema_version\":1,\"tenant_id\":\"staging_paper\",\"strategy_id\":\"bounce_v1\","
+            + "\"broker_target\":\"alpaca-paper\","
+            + "\"max_signal_age_bto_secs\":30,\"max_signal_age_stc_secs\":60,\"max_positions\":1,"
+            + "\"capital_weight\":1000,\"min_contracts\":1,\"max_contracts\":10,"
+            + "\"bounce_entry_et\":\"15:55\"}";
+
+    StrategyConfig deserialized = mapper.readValue(json, StrategyConfig.class);
+    assertThat(deserialized.getBounceEntryEt()).isEqualTo("15:55");
+
+    String reserialized = mapper.writeValueAsString(deserialized);
+    assertThat(mapper.readTree(reserialized).get("bounce_entry_et"))
+        .isEqualTo(mapper.readTree(json).get("bounce_entry_et"));
+  }
+
+  @Test
+  void strategyConfig_bounceEntryEtAbsent_isNull() throws Exception {
+    // Absent = fully dark: every existing strategy row deserializes with bounce_entry_et null.
+    String json = Files.readString(FIXTURES.resolve("strategy-config-copytrade-v1.json"));
+
+    StrategyConfig deserialized = mapper.readValue(json, StrategyConfig.class);
+
+    assertThat(deserialized.getBounceEntryEt()).isNull();
+  }
+
+  @Test
   void copytradeSignalPayload_manualEntryFields_roundTrip() throws Exception {
     // PLAN-2026-08-10-live-manual-bto: the /live manual BTO is a synthetic CopytradeSignalPayload,
     // distinguished from a sidecar-emitted one by source=manual + an operator qty_override.

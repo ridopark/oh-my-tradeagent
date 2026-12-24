@@ -34,6 +34,7 @@ import com.ohmytradeagent.orchestrator.workflows.AccountKillSwitchWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.AccountSnapshotWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.AdoptionWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.AuditEmitWorkflowImpl;
+import com.ohmytradeagent.orchestrator.workflows.BounceSessionWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.BrokerCredentialAuditWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.CondorHoldWorkflowImpl;
 import com.ohmytradeagent.orchestrator.workflows.CondorSessionWorkflowImpl;
@@ -255,7 +256,11 @@ public class TemporalWorkerConfig {
         // market-data
         // and exec activities run on the market-data / broker-<target> queues.
         CondorSessionWorkflowImpl.class,
-        CondorHoldWorkflowImpl.class);
+        CondorHoldWorkflowImpl.class,
+        // Closing Bell Bounce (PLAN-2026-12-23 Phase 1): the daily session started by
+        // BounceScheduleBootstrapper's schedules. Market-data activities run on the market-data
+        // queue; trading-calendar activity runs on the broker-<target> queue. No exec activities.
+        BounceSessionWorkflowImpl.class);
     worker.registerActivitiesImplementations(
         audit,
         auditQuery,
