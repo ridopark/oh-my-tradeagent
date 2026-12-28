@@ -346,6 +346,7 @@ class AccountKillSwitchWorkflowImplTest {
   // condor-only book it takes the existing MTM debounce: a deferred page, then a fail-closed trip.
   @Test
   void heartbeat_unreadableCondorHold_debouncesThenFailsClosed_neverThrows() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(accountPnl.accountOpenBook(anyString()))
         .thenReturn(new AccountOpenBook(List.of(), 0, 0, BigDecimal.ZERO, 1, 1));
@@ -370,6 +371,7 @@ class AccountKillSwitchWorkflowImplTest {
   // takes the same debounce path rather than silently charging nothing.
   @Test
   void heartbeat_nullCondorMaxLossAtV1_debouncesThenFailsClosed() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(accountPnl.accountOpenBook(anyString()))
         .thenReturn(new AccountOpenBook(List.of(), 0, 0, null, 0, 0));
@@ -663,6 +665,7 @@ class AccountKillSwitchWorkflowImplTest {
   // asserted a trip on the first miss — that is exactly the over-sensitivity being fixed.)
   @Test
   void heartbeat_smallBookUnpriceable_debouncesThenFailsClosedOnSecondTick() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
@@ -744,6 +747,7 @@ class AccountKillSwitchWorkflowImplTest {
   // branch is not entered). One page per miss-episode, not per-tick spam.
   @Test
   void heartbeat_smallBookTwoConsecutive_deferredPageOnceThenTrip() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
@@ -771,6 +775,67 @@ class AccountKillSwitchWorkflowImplTest {
     assertThat(s.getTripped()).isTrue();
     assertThat(s.getReason()).isEqualTo("auto:account_mtm_unavailable");
     assertThat(countKind("AccountKillSwitchMtmDeferred")).isEqualTo(1L);
+  }
+
+  // ---------- PLAN-2026-12-28: a paper account pages on a price outage, never halts ----------
+
+  // The default fixture is a paper account (its one strategy trades on alpaca-paper). With a pct
+  // cap (as on staging_paper), a book that stays unpriceable well past the debounce does NOT trip
+  // auto:account_mtm_unavailable: the first tick pages AccountKillSwitchMtmDeferred once, the third
+  // pages AccountKillSwitchCapInactive once, and the account keeps trading.
+  @Test
+  void heartbeat_paperAccountPriceOutage_pagesNeverTrips() {
+    AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
+    AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
+    when(tenantConfig.accountDailyLossPct(anyString())).thenReturn(new BigDecimal("0.40"));
+    when(accountPnl.accountOpenBook(anyString()))
+        .thenReturn(
+            new AccountOpenBook(
+                List.of(
+                    new OpenPositionValuation("NVDA  261218C00140000", new BigDecimal("3.00"), 5L),
+                    new OpenPositionValuation("AAPL  261218C00200000", new BigDecimal("5.00"), 5L)),
+                2,
+                0));
+    when(optionQuote.getOptionQuote(any())).thenReturn(unavailableQuote("NVDA  261218C00140000"));
+
+    AccountKillSwitchWorkflow stub = newStub("t-dev/account/killswitch-paper-outage");
+    WorkflowStub.fromTyped(stub).start(input());
+
+    // Five consecutive unpriceable ticks.
+    env.sleep(Duration.ofSeconds(75 + 4 * 60));
+    assertThat(stub.killswitchState().getTripped()).isFalse();
+    assertThat(countKind("KillSwitchTripped")).isEqualTo(0L);
+    assertThat(countKind("AccountKillSwitchMtmDeferred")).isEqualTo(1L);
+    assertThat(countKind("AccountKillSwitchCapInactive")).isEqualTo(1L);
+  }
+
+  // One strategy on a live broker makes it a real-money account: the same outage still halts.
+  @Test
+  void heartbeat_accountWithALiveStrategyPriceOutage_stillTrips() {
+    AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
+    AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
+    when(accountPnl.tenantStrategyBrokerTargets(anyString()))
+        .thenReturn(
+            List.of(
+                new TenantStrategyBrokerTarget("s1", BROKER_TARGET),
+                new TenantStrategyBrokerTarget("s2", "alpaca-live")));
+    when(accountPnl.accountOpenBook(anyString()))
+        .thenReturn(
+            new AccountOpenBook(
+                List.of(
+                    new OpenPositionValuation("NVDA  261218C00140000", new BigDecimal("3.00"), 5L),
+                    new OpenPositionValuation("AAPL  261218C00200000", new BigDecimal("5.00"), 5L)),
+                2,
+                0));
+    when(optionQuote.getOptionQuote(any())).thenReturn(unavailableQuote("NVDA  261218C00140000"));
+
+    AccountKillSwitchWorkflow stub = newStub("t-dev/account/killswitch-mixed-outage");
+    WorkflowStub.fromTyped(stub).start(input());
+
+    env.sleep(Duration.ofSeconds(75 + 60));
+    KillSwitchState s = stub.killswitchState();
+    assertThat(s.getTripped()).isTrue();
+    assertThat(s.getReason()).isEqualTo("auto:account_mtm_unavailable");
   }
 
   // A cleanly-priced book never enters the defer branch → no deferred page.
@@ -921,6 +986,7 @@ class AccountKillSwitchWorkflowImplTest {
   // first-tick trip being fixed.)
   @Test
   void heartbeat_largeBookAllQuotesFail_debouncesThenFailsClosedOnSecondTick() throws Exception {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
     when(accountPnl.accountOpenBook(anyString())).thenReturn(largeBook());
@@ -1065,6 +1131,7 @@ class AccountKillSwitchWorkflowImplTest {
   // unpriceable outage must take N ticks AGAIN (not immediately re-fail-close on a stale counter).
   @Test
   void heartbeat_smallBookDebounce_clearedOnUntrip() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
@@ -1107,6 +1174,7 @@ class AccountKillSwitchWorkflowImplTest {
   // count.
   @Test
   void heartbeat_smallBookDebounce_resetOnNewTradingDay() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
@@ -1152,6 +1220,7 @@ class AccountKillSwitchWorkflowImplTest {
   // carry. Exactly ONE deferred page across the episode (the emit fires on the first defer only).
   @Test
   void heartbeat_smallBookDebounce_carriedAcrossCanTripsOnSecondPostCanTick() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     // Force a continueAsNew after the first (dense) heartbeat tick but before the second: a single
@@ -1208,6 +1277,7 @@ class AccountKillSwitchWorkflowImplTest {
   // carryForwardInput) so a builder regression cannot mask itself through this restore fixture.
   @Test
   void debounceCounterRestoredFromV4CarryInput_tripsOnFirstUnpriceableTick() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
@@ -1246,6 +1316,7 @@ class AccountKillSwitchWorkflowImplTest {
   // tick trips. A v4 carry must never leak a stale mid-outage count into a fresh day.
   @Test
   void heartbeat_smallBookDebounce_newDayResetsCarriedCounterAcrossCan() {
+    liveAccount();
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_INTICK_REFETCHES = 0;
     AccountKillSwitchWorkflowImpl.MTM_UNAVAILABLE_TRIP_TICKS = 2;
     AccountKillSwitchWorkflowImpl.historyLengthWatermark = 30L;
@@ -1418,6 +1489,7 @@ class AccountKillSwitchWorkflowImplTest {
   // 2-tick debounce as a small book; PLAN-2026-10-05).
   @Test
   void heartbeat_unexpiredContractsUnpriceable_stillFailsClosed() {
+    liveAccount();
     when(execPnl.computeRealizedPnl(anyString(), anyString(), any())).thenReturn(BigDecimal.ZERO);
     when(accountPnl.accountOpenBook(anyString()))
         .thenReturn(
@@ -2609,6 +2681,7 @@ class AccountKillSwitchWorkflowImplTest {
 
   @Test
   void heartbeat_dayRollover_mtmUnavailableTripPersists() {
+    liveAccount();
     // THE NON-GOAL GUARD (PLAN-2026-08-12). auto:account_mtm_unavailable is a DATA-QUALITY
     // fail-closed, not a day event — the cap engaged because the book could not be priced, and a
     // new calendar day does not make it priceable. It must stay tripped across the rollover. Guards
@@ -2777,6 +2850,12 @@ class AccountKillSwitchWorkflowImplTest {
     r.setSchemaVersion(1L);
     r.setEquity(equity);
     return r;
+  }
+
+  /** Makes the tenant a real-money account: its one strategy trades on alpaca-live. */
+  private void liveAccount() {
+    when(accountPnl.tenantStrategyBrokerTargets(anyString()))
+        .thenReturn(List.of(new TenantStrategyBrokerTarget("s1", "alpaca-live")));
   }
 
   private AccountKillSwitchWorkflow newStub(String workflowId) {

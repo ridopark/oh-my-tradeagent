@@ -19,6 +19,12 @@ On an **automatic** breach (`auto:account_daily_loss`, or the fail-closed
   still open (`AccountKillSwitchStillHolding`). It stops on reset, market-close, or holding → 0.
 - **Open positions are NOT auto-flattened.**
 
+**Paper accounts are the exception for `auto:account_mtm_unavailable`** (2026-12-28): when every
+strategy on the account trades on a `-paper` broker target, an option-price outage does not halt.
+The first unpriceable tick still pages `AccountKillSwitchMtmDeferred`, an outage of 3+ minutes
+pages `AccountKillSwitchCapInactive` (when the cap is a percent, as on staging_paper), and the
+account keeps trading. The daily-loss trip itself is unchanged.
+
 On a **manual** operator trip (via the kill-switch control): the book **is** flattened — this is the
 deliberate one-click flatten path.
 

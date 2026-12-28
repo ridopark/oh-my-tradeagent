@@ -61,8 +61,9 @@ import java.util.Map;
  * unquotable position is skipped (best-effort, isolated outage). At/above the bound (a correlated
  * Visibility/market-data degradation that would otherwise under-count the loss and fail-OPEN) the
  * heartbeat fails CLOSED by tripping with the distinct reason {@code auto:account_mtm_unavailable}
- * (the cap engages rather than reporting a falsely-small loss). The threshold-unset path is checked
- * FIRST, so an opted-out tenant stays fully inert even during a quote outage.
+ * (the cap engages rather than reporting a falsely-small loss). A paper account pages instead of
+ * tripping ({@link #VERSION_ACCOUNT_PAPER_PRICE_OUTAGE_NO_HALT}). The threshold-unset path is
+ * checked FIRST, so an opted-out tenant stays fully inert even during a quote outage.
  *
  * <p>Opt-in / inert: a null threshold => no trip ever (the heartbeat returns before computing PnL).
  *
@@ -303,6 +304,18 @@ public class AccountKillSwitchWorkflowImpl implements AccountKillSwitchWorkflow 
    * broker-alpaca-live). A history recorded at 3 replays paper-only.
    */
   static final String VERSION_ACCOUNT_CONDOR_MAX_LOSS = "killswitch-condor-max-loss-v1";
+
+  /**
+   * 2026-12-28 operator request: a PAPER account (every strategy this tick resolved trades on a
+   * {@code -paper} broker target) does not halt on a price outage. Where the debounced fail-close
+   * would trip {@code auto:account_mtm_unavailable}, the tick defers instead (cap not armed): the
+   * episode's first tick still pages {@code AccountKillSwitchMtmDeferred}, a longer outage pages
+   * {@code AccountKillSwitchCapInactive}, and the account keeps trading. Any non-paper strategy
+   * keeps the trip. Gated because it changes the trip decision (no {@code doTrip} commands): at
+   * {@link Workflow#DEFAULT_VERSION} the pre-change trip replays byte-identically.
+   */
+  static final String VERSION_ACCOUNT_PAPER_PRICE_OUTAGE_NO_HALT =
+      "account-paper-price-outage-no-halt-v1";
 
   /**
    * Issue #669: the daily still-tripped page, actor-agnostic. Same kind name as the per-strategy
@@ -923,6 +936,10 @@ public class AccountKillSwitchWorkflowImpl implements AccountKillSwitchWorkflow 
     // #899: appended last (see the change-id javadoc).
     this.condorMaxLossVersion =
         Workflow.getVersion(VERSION_ACCOUNT_CONDOR_MAX_LOSS, Workflow.DEFAULT_VERSION, 4);
+    // 2026-12-28: appended last (see the change-id javadoc).
+    int paperNoHaltVersion =
+        Workflow.getVersion(
+            VERSION_ACCOUNT_PAPER_PRICE_OUTAGE_NO_HALT, Workflow.DEFAULT_VERSION, 1);
 
     LocalDate today = calendar.todayEt();
     if (!today.equals(tradingDay)) {
@@ -1164,6 +1181,9 @@ public class AccountKillSwitchWorkflowImpl implements AccountKillSwitchWorkflow 
       // for the page (the number the operator must flatten by hand) but no MTM. listed() is the
       // whole book; positions() drops the ones whose state query failed.
       if (failsClosed(book.listed(), combinedFailures)) {
+        if (paperNoHaltVersion >= 1 && allStrategiesOnPaper()) {
+          return false; // paper: page, don't halt (see the change-id javadoc).
+        }
         doTrip(
             "auto:account_mtm_unavailable",
             "auto:account_mtm_unavailable",
@@ -1624,6 +1644,17 @@ public class AccountKillSwitchWorkflowImpl implements AccountKillSwitchWorkflow 
     boolean exceedsRelative = (long) failures * RELATIVE_FAILURE_THRESHOLD_MULTIPLIER > listed;
     boolean tripsSmallBookFloor = listed <= SMALL_BOOK_MAX_POSITIONS && failures >= 1;
     return exceedsRelative || tripsSmallBookFloor;
+  }
+
+  /**
+   * True when this tick's realized read resolved at least one strategy and every one trades on a
+   * {@code -paper} broker target. Empty (legacy realized path, or an unread list) is not paper, so
+   * an account that cannot be shown to be paper keeps the fail-closed trip.
+   */
+  private boolean allStrategiesOnPaper() {
+    return !realizedStrategies.isEmpty()
+        && realizedStrategies.stream()
+            .allMatch(s -> s.brokerTarget() != null && s.brokerTarget().endsWith("-paper"));
   }
 
   /**
