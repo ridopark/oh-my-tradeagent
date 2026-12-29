@@ -189,6 +189,30 @@ test("decisionReasonText: activity_failed", () => {
   assert.equal(decisionReasonText("activity_failed"), "Couldn't read market data.");
 });
 
+test("decisionReasonText: vix_above_19", () => {
+  assert.equal(decisionReasonText("vix_above_19"), "VIX above 19, no put");
+});
+
+test("decisionReasonText: earnings_tonight", () => {
+  assert.equal(decisionReasonText("earnings_tonight"), "Earnings tonight, no trade");
+});
+
+test("decisionReasonText: earnings_unknown", () => {
+  assert.equal(decisionReasonText("earnings_unknown"), "Earnings date not checked — update the list");
+});
+
+test("decisionReasonText: earnings_calendar_expired", () => {
+  assert.equal(decisionReasonText("earnings_calendar_expired"), "Earnings list has run out — update the list");
+});
+
+test("decisionReasonText: no_ratio", () => {
+  assert.equal(decisionReasonText("no_ratio"), "Couldn't compute the move ratio");
+});
+
+test("decisionReasonText: no_expiry", () => {
+  assert.equal(decisionReasonText("no_expiry"), "No weekly expiry found");
+});
+
 test("decisionReasonText: unknown code falls back to itself", () => {
   assert.equal(decisionReasonText("unknown_xyz"), "unknown_xyz");
 });
@@ -211,6 +235,10 @@ test("sizeReasonText: vix_missing", () => {
 
 test("sizeReasonText: vix_stale", () => {
   assert.equal(sizeReasonText("vix_stale"), "half size: VIX unavailable");
+});
+
+test("sizeReasonText: vix_below_13", () => {
+  assert.equal(sizeReasonText("vix_below_13"), "half size: VIX below 13");
 });
 
 // ---------------------------------------------------------------------------

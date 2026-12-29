@@ -156,6 +156,8 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
   // When there is no decision, only show the fund name and "No trade" with a reason.
   if (!hasDecision) {
     const noTradeReason = reasonNote ?? "No signal today.";
+    const ruleDirection =
+      fund.rule_signal === "C" ? "call" : fund.rule_signal === "P" ? "put" : null;
     return (
       <div>
         <p className="text-slate-300">
@@ -166,7 +168,9 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
           )}
         </p>
         <p className="mt-0.5 text-slate-400">
-          No trade{noTradeReason ? ` — ${noTradeReason}` : ""}
+          {ruleDirection != null
+            ? `Rule said buy a ${ruleDirection}${noTradeReason ? ` — ${noTradeReason}` : ""}`
+            : `No trade${noTradeReason ? ` — ${noTradeReason}` : ""}`}
         </p>
       </div>
     );
@@ -198,6 +202,13 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
             {", VIX "}
             {fund.vix_close.toFixed(1)}
             {sizeNote ? ` → ${sizeNote}` : " → full size"}
+          </>
+        )}
+        {fund.target_premium != null && fund.ratio != null && (
+          <>
+            {", target "}
+            {fmtPrice(fund.target_premium)}
+            {` (ratio ${fund.ratio})`}
           </>
         )}
       </p>
