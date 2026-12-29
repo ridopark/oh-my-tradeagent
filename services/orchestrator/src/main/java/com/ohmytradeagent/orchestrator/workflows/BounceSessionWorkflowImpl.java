@@ -53,6 +53,10 @@ import java.util.Map;
  * {@code bounce_place_orders=true} it starts one {@link BounceEntryWorkflow} per fund that has a
  * signal (PLAN-2026-12-24 Phase 3).
  *
+ * <p>New sessions run the v2 rules on nine symbols from the entry minute on ({@link #runV2}). The
+ * flow below is the v1 one, kept for sessions started before the v2 deploy; both share it up to the
+ * sleep.
+ *
  * <p>Flow: load config → dark/disabled/non-paper → event skip (EventDayActivities) → half-day
  * (CondorDayActivities, skipEventDays=false) → late-start → read VIX → read trading-days window →
  * no_calendar / market_closed guards → sleep to entry → late-start re-check → read BOTH underlying
@@ -510,7 +514,12 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
 
   /** One symbol on its way through the v2 rules. {@code right} is null when nothing is bought. */
   private record V2Decision(
-      String symbol, String right, LocalDate expiry, SizeDecision size, Map<String, Object> row) {}
+      String symbol,
+      String right,
+      LocalDate expiry,
+      SizeDecision size,
+      BigDecimal targetPremium,
+      Map<String, Object> row) {}
 
   /**
    * v2 rules from the entry minute on: nine symbols read in parallel, each gated on its own, so a
@@ -570,11 +579,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         pickReads.put(
             symbol,
             Async.function(
-                bounceMarket::pickContract,
-                symbol,
-                d.right(),
-                d.expiry(),
-                (BigDecimal) d.row().get("target_premium")));
+                bounceMarket::pickContract, symbol, d.right(), d.expiry(), d.targetPremium()));
       }
     }
 
@@ -679,7 +684,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     String problem = snapshotProblem(snap, entryInstant, prevTradingDay);
     if (problem != null) {
       row.put("reason", problem);
-      return new V2Decision(symbol, null, expiry, null, row);
+      return new V2Decision(symbol, null, expiry, null, null, row);
     }
 
     List<DailyClose> closes = snap.closes();
@@ -698,7 +703,7 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     row.put("ratio", ratio);
     row.put("rule_signal", signal);
     if (signal == null) {
-      return new V2Decision(symbol, null, expiry, null, row);
+      return new V2Decision(symbol, null, expiry, null, null, row);
     }
 
     VixGateResult gate = BounceRules.vixGate(signal, vixClose(vix), vixDate(vix), prevTradingDay);
@@ -722,18 +727,23 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     }
     if (skip != null) {
       row.put("reason", skip);
-      return new V2Decision(symbol, null, expiry, null, row);
+      return new V2Decision(symbol, null, expiry, null, null, row);
     }
 
     row.put("decision", signal);
     row.put("size_multiplier", gate.multiplier());
     row.put("size_reason", gate.sizeReason());
-    row.put(
-        "target_premium",
+    BigDecimal targetPremium =
         BigDecimal.valueOf(BounceRules.targetPremium(price, ratio))
-            .setScale(4, RoundingMode.HALF_UP));
+            .setScale(4, RoundingMode.HALF_UP);
+    row.put("target_premium", targetPremium);
     return new V2Decision(
-        symbol, signal, expiry, new SizeDecision(gate.multiplier(), gate.sizeReason()), row);
+        symbol,
+        signal,
+        expiry,
+        new SizeDecision(gate.multiplier(), gate.sizeReason()),
+        targetPremium,
+        row);
   }
 
   /** Why a snapshot cannot be used, or null when it can. Same limits as the v1 checks. */
@@ -783,13 +793,15 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         a.stream().map(DailyClose::close).toList(), b.stream().map(DailyClose::close).toList());
   }
 
-  /** Empty when the list cannot be read, which skips every stock as {@code earnings_unknown}. */
+  /** When the list cannot be read every stock is skipped as {@code earnings_list_unreadable}. */
   private Map<String, String> readEarnings(LocalDate today) {
     try {
       Map<String, String> reasons = earnings.earningsSkipReasons(BounceRules.STOCKS, today);
       return reasons == null ? Map.of() : reasons;
     } catch (ActivityFailure e) {
-      return Map.of();
+      Map<String, String> unreadable = new LinkedHashMap<>();
+      BounceRules.STOCKS.forEach(symbol -> unreadable.put(symbol, "earnings_list_unreadable"));
+      return unreadable;
     }
   }
 

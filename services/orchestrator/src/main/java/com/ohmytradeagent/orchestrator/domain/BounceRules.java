@@ -371,22 +371,18 @@ public final class BounceRules {
 
     // Compute 60 returns from the last 61 closes.
     int from = n - RATIO_WINDOW;
-    double stockVarSum = 0.0;
-    double spyVarSum = 0.0;
-    // Both means are 0 only when each return pair sums to 0 — but we compute the full sample std.
-    // Two-pass variance: first collect returns, then compute variance.
     double[] stockRets = new double[60];
     double[] spyRets = new double[60];
     for (int i = 0; i < 60; i++) {
       stockRets[i] = stockCloses.get(from + i + 1) / stockCloses.get(from + i) - 1.0;
       spyRets[i] = spyCloses.get(from + i + 1) / spyCloses.get(from + i) - 1.0;
     }
-    stockVarSum = sampleVariance(stockRets);
-    spyVarSum = sampleVariance(spyRets);
+    double stockVar = sampleVariance(stockRets);
+    double spyVar = sampleVariance(spyRets);
 
-    if (spyVarSum == 0.0) return null;
+    if (spyVar == 0.0) return null;
 
-    double ratio = Math.sqrt(stockVarSum / spyVarSum);
+    double ratio = Math.sqrt(stockVar / spyVar);
     ratio = Math.max(RATIO_MIN, Math.min(RATIO_MAX, ratio));
     return BigDecimal.valueOf(ratio).setScale(RATIO_SCALE, RoundingMode.HALF_UP).doubleValue();
   }

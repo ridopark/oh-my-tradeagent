@@ -201,14 +201,14 @@ function FundSection({ fund }: { fund: BounceFundRow }) {
           <>
             {", VIX "}
             {fund.vix_close.toFixed(1)}
-            {sizeNote ? ` → ${sizeNote}` : " → full size"}
+            {sizeNote ? ` → ${sizeNote}` : fund.size_multiplier != null && " → full size"}
           </>
         )}
         {fund.target_premium != null && fund.ratio != null && (
           <>
             {", target "}
             {fmtPrice(fund.target_premium)}
-            {` (ratio ${fund.ratio})`}
+            {fund.ratio !== 1 && ` (ratio ${fund.ratio})`}
           </>
         )}
       </p>

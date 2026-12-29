@@ -120,6 +120,8 @@ class EventDayActivitiesImplTest {
     List<String> lines = List.of("AAPL through 2027-01-28 extra-token");
     assertThatThrownBy(() -> EventDayActivitiesImpl.loadEarnings(lines))
         .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> EventDayActivitiesImpl.loadEarnings(List.of("AAPL 2027-13-45")))
+        .isInstanceOf(IllegalStateException.class);
   }
 
   /**

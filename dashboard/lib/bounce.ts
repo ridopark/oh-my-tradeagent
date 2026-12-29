@@ -283,6 +283,8 @@ export function decisionReasonText(reason: string | null): string | null {
       return "Earnings tonight, no trade";
     case "earnings_unknown":
       return "Earnings date not checked — update the list";
+    case "earnings_list_unreadable":
+      return "Earnings list could not be read";
     case "earnings_calendar_expired":
       return "Earnings list has run out — update the list";
     case "no_ratio":

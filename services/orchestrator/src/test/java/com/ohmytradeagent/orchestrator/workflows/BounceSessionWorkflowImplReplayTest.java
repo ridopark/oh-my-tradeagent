@@ -216,9 +216,9 @@ class BounceSessionWorkflowImplReplayTest {
    * bounce-orders-v1} marker is present in the recorded history (version 1), so the orders block
    * ran — but future v2 commands (nine reads, parallel scheduling, earnings call) must not appear.
    *
-   * <p><b>Teeth verified:</b> replacing the marker read with a constant will cause the replay of
-   * the pre-orders fixture to fail (a child-start command appears where none was recorded); on this
-   * fixture it would cause a non-determinism error from the v2 path reading too many symbols.
+   * <p><b>Teeth verified:</b> replacing the {@code bounce-rules-v2} marker read with a constant
+   * makes this test and the pre-orders one fail with a non-determinism error (the v2 path schedules
+   * reads that were never recorded).
    */
   @Test
   void bounceSessionV1OrdersHistoryReplaysClean() throws Exception {

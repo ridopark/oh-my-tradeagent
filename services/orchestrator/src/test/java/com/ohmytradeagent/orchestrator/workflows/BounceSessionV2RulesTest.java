@@ -416,7 +416,7 @@ class BounceSessionV2RulesTest {
 
     run();
 
-    assertGated("AAPL", "C", "earnings_unknown");
+    assertGated("AAPL", "C", "earnings_list_unreadable");
     assertThat(started("SPY")).isNotNull();
   }
 

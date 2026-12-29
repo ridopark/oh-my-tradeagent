@@ -198,6 +198,10 @@ test("decisionReasonText: a put skipped because VIX is missing or old", () => {
   assert.equal(decisionReasonText("vix_stale"), "VIX unavailable, no put");
 });
 
+test("decisionReasonText: earnings_list_unreadable", () => {
+  assert.equal(decisionReasonText("earnings_list_unreadable"), "Earnings list could not be read");
+});
+
 test("decisionReasonText: earnings_tonight", () => {
   assert.equal(decisionReasonText("earnings_tonight"), "Earnings tonight, no trade");
 });
