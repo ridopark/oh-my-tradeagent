@@ -154,13 +154,14 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
   }
 
   /**
-   * Closest-mid selection: filters to {@code rightChar}, requires bid &gt; 0 and ask &gt; 0, picks
-   * the contract whose mid is nearest to {@code targetPremium}; ties go to the lower strike.
+   * Log-distance selection: filters to {@code rightChar}, requires bid &gt; 0 and ask &gt; 0, picks
+   * the contract minimising {@code |ln(mid / targetPremium)|} (pick61.py:12); ties go to the lower
+   * strike compared on the raw 8-digit OCC suffix (not the truncated int).
    */
   static ContractPick pickBest(Map<String, Quote> chain, char rightChar, BigDecimal targetPremium) {
     ContractPick best = null;
-    BigDecimal bestDist = null;
-    int bestStrike = Integer.MAX_VALUE;
+    double bestDist = Double.MAX_VALUE;
+    long bestStrikeRaw = Long.MAX_VALUE;
 
     for (Map.Entry<String, Quote> e : chain.entrySet()) {
       try {
@@ -176,13 +177,12 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
           continue;
         }
         int strike = strikeOf(occ);
-        BigDecimal dist = q.mid().subtract(targetPremium).abs();
-        if (bestDist == null
-            || dist.compareTo(bestDist) < 0
-            || (dist.compareTo(bestDist) == 0 && strike < bestStrike)) {
+        long strikeRaw = Long.parseLong(occ.substring(occ.length() - 8));
+        double dist = Math.abs(Math.log(q.mid().doubleValue() / targetPremium.doubleValue()));
+        if (best == null || dist < bestDist || (dist == bestDist && strikeRaw < bestStrikeRaw)) {
           best = new ContractPick(occ, strike, q.bid(), q.ask(), q.mid(), q.retrievedAt(), null);
           bestDist = dist;
-          bestStrike = strike;
+          bestStrikeRaw = strikeRaw;
         }
       } catch (RuntimeException ex) {
         // Skip malformed chain keys (unexpected format, non-numeric strike, etc.)

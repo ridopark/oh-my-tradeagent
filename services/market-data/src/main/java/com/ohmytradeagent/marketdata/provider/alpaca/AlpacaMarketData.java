@@ -295,8 +295,9 @@ public class AlpacaMarketData implements MarketDataProvider {
 
   @Override
   public List<BounceMarketActivity.DailyClose> dailyCloses(String ticker, int sessions) {
-    // Same endpoint as avgDailyDollarVolume (timeframe=1Day, feed=sip, adjustment=raw); today's
-    // partial bar is excluded so the EMA is not contaminated by an in-progress day.
+    // Split-adjusted (adjustment=split) so the EMA and move-ratio match the page's computation
+    // (grid61.py:4,7-8). Today's partial bar is excluded so the EMA is not contaminated by an
+    // in-progress day.
     LocalDate today = LocalDate.now(ET_ZONE);
     try {
       JsonNode body =
@@ -307,7 +308,7 @@ public class AlpacaMarketData implements MarketDataProvider {
                           .queryParam("timeframe", "1Day")
                           .queryParam("start", today.minusDays(sessions * 2L + 10).toString())
                           .queryParam("feed", "sip")
-                          .queryParam("adjustment", "raw")
+                          .queryParam("adjustment", "split")
                           .queryParam("limit", 1000)
                           .build(ticker))
               .retrieve()
