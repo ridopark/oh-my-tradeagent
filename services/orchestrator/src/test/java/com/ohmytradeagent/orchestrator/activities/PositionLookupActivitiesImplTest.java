@@ -212,6 +212,60 @@ class PositionLookupActivitiesImplTest {
     assertThat(svc.hasRunningOwnerForOcc("dev", OCC)).isTrue();
   }
 
+  // 2026-12-29: the bounce registers its positions under the COMPACT contract name while recon asks
+  // with the PADDED one, so four sibling strategies paged two healthy positions as orphans.
+
+  private static final String COMPACT = "NVDA260706P00190000";
+
+  @Test
+  void sumRunningOwner_ownerCachedUnderCompactName_isCounted() {
+    PositionLookupActivitiesImpl probe = spy(svc);
+    String key = "pos:dev:closing-bell-bounce-v1:" + COMPACT;
+    Cursor<String> none = cursorOf();
+    Cursor<String> hit = cursorOf(key);
+    when(redis.scan(any(ScanOptions.class)))
+        .thenAnswer(
+            inv -> {
+              String pattern = ((ScanOptions) inv.getArgument(0)).getPattern();
+              return pattern.endsWith(":" + COMPACT) ? hit : none;
+            });
+    ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+    when(redis.opsForValue()).thenReturn(valueOps);
+    when(valueOps.get(key)).thenReturn("wf-bounce");
+    doReturn(true).when(probe).isPositionWorkflowRunning("wf-bounce");
+    stubPositionState("wf-bounce", 23L);
+
+    assertThat(probe.sumRunningOwnerRemainingQtyForOcc("dev", OCC)).isEqualTo(23L);
+  }
+
+  @Test
+  void sumRunningOwner_compactOwnerInVisibilityAndCache_isCountedOnce() {
+    PositionLookupActivitiesImpl probe = spy(svc);
+    String key = "pos:dev:copytrade-v1:" + COMPACT;
+    Cursor<String> cursor = cursorOf(key);
+    when(redis.scan(any(ScanOptions.class))).thenReturn(cursor);
+    ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+    when(redis.opsForValue()).thenReturn(valueOps);
+    when(valueOps.get(key)).thenReturn("wf-bounce");
+    io.temporal.client.WorkflowExecutionMetadata meta = metaAt("wf-bounce", "2026-12-29T20:55:00Z");
+    String q = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", COMPACT);
+    when(workflowClient.listExecutions(q)).thenReturn(java.util.stream.Stream.of(meta));
+    doReturn(true).when(probe).isPositionWorkflowRunning("wf-bounce");
+    stubPositionState("wf-bounce", 24L);
+
+    assertThat(probe.sumRunningOwnerRemainingQtyForOcc("dev", OCC)).isEqualTo(24L);
+  }
+
+  @Test
+  void hasRunningOwner_ownerRegisteredUnderCompactName_returnsTrue() {
+    String q = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", COMPACT);
+    when(workflowClient.listExecutions(q))
+        .thenReturn(
+            java.util.stream.Stream.of(mock(io.temporal.client.WorkflowExecutionMetadata.class)));
+
+    assertThat(svc.hasRunningOwnerForOcc("dev", OCC)).isTrue();
+  }
+
   @Test
   void hasRunningOwner_noStrategyHasRunningOwner_returnsFalse() {
     when(workflowClient.listExecutions(anyString())).thenReturn(java.util.stream.Stream.empty());
