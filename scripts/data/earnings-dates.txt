@@ -14,10 +14,10 @@
 # past, earningsSkipReasons returns `earnings_calendar_expired` and the symbol is
 # skipped until the list is updated.
 
-AAPL through 2026-12-29
-MSFT through 2026-12-29
-NVDA through 2026-12-29
-AMZN through 2026-12-29
-GOOGL through 2026-12-29
-META through 2026-12-29
-TSLA through 2026-12-29
+AAPL through 2027-01-15
+MSFT through 2027-01-15
+NVDA through 2027-01-15
+AMZN through 2027-01-15
+GOOGL through 2027-01-15
+META through 2027-01-15
+TSLA through 2027-01-15
