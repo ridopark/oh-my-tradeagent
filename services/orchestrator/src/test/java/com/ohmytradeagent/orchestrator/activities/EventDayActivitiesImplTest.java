@@ -151,4 +151,18 @@ class EventDayActivitiesImplTest {
       }
     }
   }
+
+  /**
+   * The image build copies the calendars one by one, so a forgotten line leaves one out silently.
+   */
+  @Test
+  void everyCalendarIsCopiedIntoTheImageBuild() throws Exception {
+    String dockerfile =
+        java.nio.file.Files.readString(
+            java.nio.file.Path.of("../../infra/docker/java-service.Dockerfile"));
+    assertThat(dockerfile)
+        .contains("\nCOPY scripts/data/fomc-dates.txt ")
+        .contains("\nCOPY scripts/data" + EventDayActivitiesImpl.ECON_RESOURCE + " ")
+        .contains("\nCOPY scripts/data" + EventDayActivitiesImpl.EARNINGS_RESOURCE + " ");
+  }
 }
