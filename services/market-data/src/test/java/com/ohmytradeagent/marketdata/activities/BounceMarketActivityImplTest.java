@@ -393,8 +393,9 @@ class BounceMarketActivityImplTest {
 
   @Test
   void pickContract_picksClosestMid() {
-    // Three calls, mids 1.00, 1.20, 1.50 — target 1.10; closest is 1.00 (dist 0.10 < 0.10 of 1.20).
-    // Actually 1.00 and 1.20 are equidistant from 1.10 → tie → lower strike wins (580 < 582).
+    // Three calls, mids 1.00, 1.20, 1.50 — target 1.10.
+    // Log distances: |ln(1.00/1.10)|=0.0953, |ln(1.20/1.10)|=0.0870, |ln(1.50/1.10)|=0.310 →
+    // log-closest is 1.20 (strike 582); linear would have tied 1.00 and 1.20.
     OffsetDateTime qt = NOW.minusSeconds(1).atOffset(ZoneOffset.UTC);
     Map<String, Quote> chain =
         Map.of(
@@ -421,15 +422,13 @@ class BounceMarketActivityImplTest {
                 qt));
     when(provider.optionChainQuotes("SPY", LocalDate.of(2026, 12, 26))).thenReturn(chain);
 
-    // Target 1.10: dist(1.00)=0.10, dist(1.20)=0.10, dist(1.50)=0.40 → tie at 0.10 → lower strike
-    // 580.
     ContractPick result =
         activity.pickContract("SPY", "C", LocalDate.of(2026, 12, 26), new BigDecimal("1.10"));
 
     assertThat(result.reason()).isNull();
-    assertThat(result.occ()).isEqualTo("SPY261226C00580000");
-    assertThat(result.strike()).isEqualTo(580);
-    assertThat(result.mid()).isEqualByComparingTo("1.00");
+    assertThat(result.occ()).isEqualTo("SPY261226C00582000");
+    assertThat(result.strike()).isEqualTo(582);
+    assertThat(result.mid()).isEqualByComparingTo("1.20");
   }
 
   @Test
@@ -492,9 +491,10 @@ class BounceMarketActivityImplTest {
 
   @Test
   void pickBest_tieGoesToLowerStrike() {
-    // Two calls equidistant from target → lower strike wins.
+    // mid=1.00 and mid=1.20 against target=1.10.
+    // Under log distance: |ln(1.00/1.10)|=0.0953, |ln(1.20/1.10)|=0.0870 → 582 wins outright
+    // (not a tie; linear would have tied at 0.10).
     OffsetDateTime qt = NOW.atOffset(ZoneOffset.UTC);
-    // mid=1.00, target=1.10 → dist=0.10
     Quote q580 =
         new Quote(
             "SPY261226C00580000",
@@ -502,7 +502,6 @@ class BounceMarketActivityImplTest {
             new BigDecimal("1.00"),
             new BigDecimal("1.20"),
             qt);
-    // mid=1.20, target=1.10 → dist=0.10
     Quote q582 =
         new Quote(
             "SPY261226C00582000",
@@ -515,8 +514,8 @@ class BounceMarketActivityImplTest {
     ContractPick pick = BounceMarketActivityImpl.pickBest(chain, 'C', new BigDecimal("1.10"));
 
     assertThat(pick).isNotNull();
-    assertThat(pick.occ()).isEqualTo("SPY261226C00580000");
-    assertThat(pick.strike()).isEqualTo(580);
+    assertThat(pick.occ()).isEqualTo("SPY261226C00582000");
+    assertThat(pick.strike()).isEqualTo(582);
   }
 
   @Test
@@ -544,6 +543,66 @@ class BounceMarketActivityImplTest {
 
     assertThat(pick).isNotNull();
     assertThat(pick.occ()).isEqualTo("SPY261226C00582000");
+  }
+
+  @Test
+  void pickBest_logDistance_prefersLogClosestContract() {
+    // target=1.00, mid=0.70 (580): |ln(0.70/1.00)|=0.357
+    // target=1.00, mid=1.35 (582): |ln(1.35/1.00)|=0.300 → log-closest is 1.35
+    // Linear would pick 0.70 (|0.70-1.00|=0.30 < |1.35-1.00|=0.35)
+    OffsetDateTime qt = NOW.atOffset(ZoneOffset.UTC);
+    Quote q70 =
+        new Quote(
+            "SPY261226C00580000",
+            new BigDecimal("0.60"),
+            new BigDecimal("0.70"),
+            new BigDecimal("0.80"),
+            qt);
+    Quote q135 =
+        new Quote(
+            "SPY261226C00582000",
+            new BigDecimal("1.25"),
+            new BigDecimal("1.35"),
+            new BigDecimal("1.45"),
+            qt);
+    Map<String, Quote> chain = Map.of("SPY261226C00580000", q70, "SPY261226C00582000", q135);
+
+    ContractPick pick = BounceMarketActivityImpl.pickBest(chain, 'C', new BigDecimal("1.00"));
+
+    assertThat(pick).isNotNull();
+    assertThat(pick.occ()).isEqualTo("SPY261226C00582000");
+    assertThat(pick.mid()).isEqualByComparingTo("1.35");
+  }
+
+  @Test
+  void pickBest_logDistance_tieExactStrikeCompare() {
+    // Both mids are 1.00, target is 1.00 → both log-distance = 0.0, exact tie.
+    // Strike 232 (OCC 00232000) vs 232.5 (OCC 00232500): int truncation gives 232 for both,
+    // but raw OCC comparison 00232000 < 00232500 → lower raw wins (AAPL261226C00232000).
+    OffsetDateTime qt = NOW.atOffset(ZoneOffset.UTC);
+    Quote q232 =
+        new Quote(
+            "AAPL261226C00232000",
+            new BigDecimal("0.90"),
+            new BigDecimal("1.00"),
+            new BigDecimal("1.10"),
+            qt);
+    Quote q232_5 =
+        new Quote(
+            "AAPL261226C00232500",
+            new BigDecimal("0.90"),
+            new BigDecimal("1.00"),
+            new BigDecimal("1.10"),
+            qt);
+    Map<String, Quote> chain = new java.util.LinkedHashMap<>();
+    chain.put("AAPL261226C00232500", q232_5);
+    chain.put("AAPL261226C00232000", q232);
+
+    ContractPick pick = BounceMarketActivityImpl.pickBest(chain, 'C', new BigDecimal("1.00"));
+
+    assertThat(pick).isNotNull();
+    assertThat(pick.occ()).isEqualTo("AAPL261226C00232000");
+    assertThat(pick.strike()).isEqualTo(232);
   }
 
   @Test

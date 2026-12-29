@@ -195,12 +195,13 @@ class AlpacaMarketDataTest {
     assertThat(result.get(1).close()).isEqualTo(101.5);
 
     // Query parameters must match the expected Alpaca daily bars endpoint.
+    // dailyCloses uses split-adjusted closes so the EMA and move-ratio are split-adjusted.
     RecordedRequest req = server.takeRequest();
     assertThat(req.getPath())
         .startsWith("/v2/stocks/SPY/bars")
         .contains("timeframe=1Day")
         .contains("feed=sip")
-        .contains("adjustment=raw");
+        .contains("adjustment=split");
   }
 
   @Test

@@ -77,6 +77,9 @@ class BounceControllerWebMvcTest {
             new BigDecimal("1.25"),
             "2026-12-31",
             null,
+            "C",
+            null,
+            null,
             entryState);
     BounceReader.OpenLot open =
         new BounceReader.OpenLot(
@@ -127,6 +130,56 @@ class BounceControllerWebMvcTest {
         .andExpect(
             jsonPath("$.strategies[0].open[0].scheduled_exit_at").value("2026-12-24T14:45:00Z"))
         .andExpect(jsonPath("$.strategies[0].history[0].et_date").value("2026-12-23"))
-        .andExpect(jsonPath("$.strategies[0].history[0].quote_pct").value(0.125));
+        .andExpect(jsonPath("$.strategies[0].history[0].quote_pct").value(0.125))
+        .andExpect(jsonPath("$.strategies[0].funds[0].rule_signal").value("C"))
+        .andExpect(jsonPath("$.strategies[0].funds[0].ratio").isEmpty())
+        .andExpect(jsonPath("$.strategies[0].funds[0].target_premium").isEmpty());
+  }
+
+  @Test
+  void fundRow_v2Fields_serialisedToJson() throws Exception {
+    // A fund row with all three v2 fields set (stock with ratio and target_premium)
+    BounceReader.EntryState entryState =
+        new BounceReader.EntryState("recording_only", null, null, null, null, null, null, null);
+    BounceReader.FundRow fund =
+        new BounceReader.FundRow(
+            "AAPL",
+            null,
+            "vix_above_19",
+            new BigDecimal("250.0"),
+            new BigDecimal("248.0"),
+            new BigDecimal("-0.80"),
+            new BigDecimal("252.0"),
+            new BigDecimal("20.0"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "2026-12-31",
+            null,
+            "P",
+            new BigDecimal("1.800"),
+            new BigDecimal("0.90"),
+            entryState);
+    BounceReader.StrategyEntry entry =
+        new BounceReader.StrategyEntry(
+            "closing-bell-bounce-v1",
+            "2026-12-24",
+            "ok",
+            null,
+            List.of(fund),
+            List.of(),
+            "ok",
+            List.of());
+
+    when(bounceService.bounce(eq("staging_paper"), any()))
+        .thenReturn(new BounceReader.StrategyResult("ok", List.of(entry)));
+
+    mvc.perform(get("/api/bounce").header("X-Tenant-Id", "staging_paper"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.strategies[0].funds[0].rule_signal").value("P"))
+        .andExpect(jsonPath("$.strategies[0].funds[0].ratio").value(1.800))
+        .andExpect(jsonPath("$.strategies[0].funds[0].target_premium").value(0.90));
   }
 }

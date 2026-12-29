@@ -1322,6 +1322,76 @@ class BounceReaderTest {
   }
 
   // -----------------------------------------------------------------------
+  // v2 fields: rule_signal, ratio, target_premium derived from BounceDecision
+  // -----------------------------------------------------------------------
+
+  @Test
+  void fundRow_v2Fields_ruleSignalDerived() {
+    // BounceDecision with decision=null, rule_signal="P", reason="vix_above_19"
+    // Old rows without these keys must still render (all three are null).
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_24,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_24,
+                "{\"et_date\":\"2026-12-24\",\"symbol\":\"SPY\","
+                    + "\"decision\":null,\"rule_signal\":\"P\",\"reason\":\"vix_above_19\","
+                    + "\"expiry\":\"2026-12-31\",\"max_contracts\":100}"));
+
+    StrategyResult result = BounceReader.derive(STRATEGY, rows, DEC_24);
+    BounceReader.FundRow fund = result.strategies().get(0).funds().get(0);
+    assertThat(fund.ruleSignal()).isEqualTo("P");
+    assertThat(fund.ratio()).isNull();
+    assertThat(fund.targetPremium()).isNull();
+  }
+
+  @Test
+  void fundRow_v2StockFields_ratioAndTargetPremiumDerived() {
+    // BounceDecision for a stock with ratio and target_premium set
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_24,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_24,
+                "{\"et_date\":\"2026-12-24\",\"symbol\":\"AAPL\","
+                    + "\"decision\":\"C\",\"rule_signal\":\"C\","
+                    + "\"reason\":null,\"ratio\":1.800,\"target_premium\":0.90,"
+                    + "\"expiry\":\"2026-12-31\",\"max_contracts\":25}"));
+
+    StrategyResult result = BounceReader.derive(STRATEGY, rows, DEC_24);
+    BounceReader.FundRow fund = result.strategies().get(0).funds().get(0);
+    assertThat(fund.ruleSignal()).isEqualTo("C");
+    assertThat(fund.ratio()).isEqualByComparingTo("1.800");
+    assertThat(fund.targetPremium()).isEqualByComparingTo("0.90");
+  }
+
+  @Test
+  void fundRow_oldRowWithoutV2Fields_allNull() {
+    // A BounceDecision row without rule_signal/ratio/target_premium (pre-v2):
+    // all three derived fields must be null — old rows still render.
+    List<BounceRow> rows =
+        List.of(
+            row(
+                DEC_24,
+                "15:55:00",
+                "BounceDecision",
+                SESSION_24,
+                "{\"et_date\":\"2026-12-24\",\"symbol\":\"SPY\",\"price\":581.0,"
+                    + "\"decision\":\"C\",\"reason\":null,\"expiry\":\"2026-12-31\","
+                    + "\"max_contracts\":100}"));
+
+    StrategyResult result = BounceReader.derive(STRATEGY, rows, DEC_24);
+    BounceReader.FundRow fund = result.strategies().get(0).funds().get(0);
+    assertThat(fund.ruleSignal()).isNull();
+    assertThat(fund.ratio()).isNull();
+    assertThat(fund.targetPremium()).isNull();
+  }
+
+  // -----------------------------------------------------------------------
   // prices stored as strings (not numbers) — handled
   // -----------------------------------------------------------------------
 

@@ -2,23 +2,40 @@ package com.ohmytradeagent.orchestrator.domain;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
- * Pure rules for the Closing Bell Bounce paper strategy (Phase 1). All rule constants are frozen in
- * code and cannot drift via /config; a rule change requires a {@code -v2} strategy id.
+ * Pure rules for the Closing Bell Bounce paper strategy. All rule constants are frozen in code and
+ * cannot drift via /config; a rule change needs a new PREREG, tag, and start date under the same
+ * strategy id.
  *
- * <p>Rules (all times CT; constants here are ET equivalents):
+ * <p>v1 rules (kept for replay of sessions started before the v2 deploy; delete in the follow-up PR
+ * after all v1 sessions have completed):
  *
  * <ul>
- *   <li>Check time: 2:55 PM CT (15:55 ET).
- *   <li>Calls (SPY and QQQ): price above yesterday's close AND below the 10-day EMA.
- *   <li>Puts (SPY only): price down at least 0.575% (5-decimal percent rounded) AND above the
- *       10-day EMA.
+ *   <li>Calls (SPY and QQQ): price above yesterday's close AND strictly below the 10-day EMA.
+ *   <li>Puts (SPY only): price down at least 0.575% (5-decimal) AND strictly above the 10-day EMA.
  *   <li>Expiry: first trading day at least 4 calendar days after the signal date.
- *   <li>Size: 1.0×; 0.5× when yesterday's VIX close is above 22, missing, or stale.
+ *   <li>Size: 1.0×; 0.5× when yesterday's VIX close is strictly above 22, missing, or stale.
+ * </ul>
+ *
+ * <p>v2 rules (behind the {@code bounce-rules-v2} Temporal version marker):
+ *
+ * <ul>
+ *   <li>Symbols: {@link #SYMBOLS} (9 total); puts only on {@link #PUT_SYMBOLS} (SPY, QQQ).
+ *   <li>Calls: up ≥ 0.15% and price at or below 10-day EMA. Puts: down ≥ 0.25% and price strictly
+ *       above EMA.
+ *   <li>VIX: calls halved when VIX strictly below 13; puts skipped when VIX strictly above 19;
+ *       missing/stale VIX halves calls and skips puts.
+ *   <li>Stocks: target premium = price × 0.20% × move-ratio-to-SPY (clipped [1,6], 3 dp).
+ *   <li>Stock expiry: weekly expiry closest in calendar days to QQQ's expiry, at least 3 days out.
  * </ul>
  *
  * <p>Contract selection ({@code pickContract}) lives in market-data only; there is no copy of that
@@ -62,6 +79,52 @@ public final class BounceRules {
 
   /** Maximum contracts per signal for QQQ (half of SPY per plan). */
   public static final int MAX_QQQ_CONTRACTS = 50;
+
+  // --- v2 constants ---
+
+  /** Maximum contracts per signal for a single stock. */
+  public static final int MAX_STOCK_CONTRACTS = 25;
+
+  /**
+   * All nine v2 symbols in session order: two index funds then the Magnificent 7. Calls on all;
+   * puts only on {@link #PUT_SYMBOLS}.
+   */
+  public static final List<String> SYMBOLS =
+      List.of("SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA");
+
+  /** The seven stocks (Magnificent 7). */
+  public static final List<String> STOCKS =
+      List.of("AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA");
+
+  /** Symbols eligible for puts (index funds only). */
+  public static final Set<String> PUT_SYMBOLS = Set.of("SPY", "QQQ");
+
+  /** v2 call threshold: price must be up at least this percent (5-decimal). */
+  private static final double V2_MIN_CALL_UP_PCT = 0.15;
+
+  /** v2 put threshold: price must be down at least this percent (5-decimal absolute value). */
+  private static final double V2_MIN_PUT_DOWN_PCT = 0.25;
+
+  /** v2 VIX lower threshold: calls are halved when VIX is strictly below this. */
+  private static final double V2_VIX_LO = 13.0;
+
+  /** v2 VIX upper threshold: puts are skipped when VIX is strictly above this. */
+  private static final double V2_VIX_HI = 19.0;
+
+  /** Move ratio clip: lower bound. */
+  private static final double RATIO_MIN = 1.0;
+
+  /** Move ratio clip: upper bound. */
+  private static final double RATIO_MAX = 6.0;
+
+  /** Move ratio decimal scale (HALF_UP). */
+  private static final int RATIO_SCALE = 3;
+
+  /** Number of closes required to compute one move ratio (61 → 60 returns). */
+  public static final int RATIO_WINDOW = 61;
+
+  /** Minimum calendar days from today to a stock weekly expiry. */
+  private static final int STOCK_MIN_EXPIRY_DAYS = 3;
 
   /** EMA period (10-day). Multiplier = 2 / (period + 1). */
   private static final int EMA_PERIOD = 10;
@@ -189,10 +252,12 @@ public final class BounceRules {
 
   /**
    * Maximum contracts for the given symbol: {@value #MAX_SPY_CONTRACTS} for SPY, {@value
-   * #MAX_QQQ_CONTRACTS} for QQQ.
+   * #MAX_QQQ_CONTRACTS} for QQQ, {@value #MAX_STOCK_CONTRACTS} for every other symbol (v2 stocks).
    */
   public static int maxContracts(String symbol) {
-    return "QQQ".equals(symbol) ? MAX_QQQ_CONTRACTS : MAX_SPY_CONTRACTS;
+    if ("QQQ".equals(symbol)) return MAX_QQQ_CONTRACTS;
+    if (STOCKS.contains(symbol)) return MAX_STOCK_CONTRACTS;
+    return MAX_SPY_CONTRACTS;
   }
 
   /**
@@ -200,4 +265,217 @@ public final class BounceRules {
    * ({@code null} when full size).
    */
   public record SizeDecision(double multiplier, String reason) {}
+
+  // ── v2 rules ──────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * v2 signal decision for one symbol.
+   *
+   * <ul>
+   *   <li>Returns {@code "C"} when the fund is up at least {@value #V2_MIN_CALL_UP_PCT}% (5
+   *       decimal) AND price is at or below the 10-day EMA.
+   *   <li>Returns {@code "P"} when {@code symbol} is in {@link #PUT_SYMBOLS}, the fund is down at
+   *       least {@value #V2_MIN_PUT_DOWN_PCT}% (5 decimal absolute), AND price is strictly above
+   *       the 10-day EMA.
+   *   <li>Returns {@code null} otherwise.
+   * </ul>
+   *
+   * <p>Boundaries: call uses {@code chg >= 0.15} (page {@code |chg| >= move - 1e-9}); equality on
+   * the EMA is "below" (page {@code isAbove} is strict greater-than); put needs strict {@code now >
+   * ema10} (page {@code isAbove == true}). Page source: app_ui.js {@code fits} and {@code isAbove}.
+   *
+   * @param symbol the ticker symbol
+   * @param now the 2:55 PM price
+   * @param prevClose yesterday's split-adjusted closing price
+   * @param ema10 the 10-day EMA through yesterday's split-adjusted close
+   */
+  public static String decideV2(String symbol, double now, double prevClose, double ema10) {
+    double chg = changePct(now, prevClose);
+    // Call: up at least 0.15% AND at or below the 10-day average.
+    if (chg > 0 && chg >= V2_MIN_CALL_UP_PCT && now <= ema10) {
+      return "C";
+    }
+    // Put: PUT_SYMBOLS only, down at least 0.25% AND strictly above the 10-day average.
+    if (PUT_SYMBOLS.contains(symbol)
+        && chg < 0
+        && Math.abs(chg) >= V2_MIN_PUT_DOWN_PCT
+        && now > ema10) {
+      return "P";
+    }
+    return null;
+  }
+
+  /**
+   * v2 VIX gate: decides whether to skip the trade or halve the size, based on yesterday's VIX
+   * close and the trade direction.
+   *
+   * <ul>
+   *   <li>VIX missing (null close) or stale (date ≠ prevTradingDay): calls halved with reason
+   *       {@code vix_missing}/{@code vix_stale}; puts skipped with the same reason.
+   *   <li>VIX strictly below {@value #V2_VIX_LO} and direction {@code "C"}: halved with reason
+   *       {@code vix_below_13}.
+   *   <li>VIX strictly above {@value #V2_VIX_HI} and direction {@code "P"}: skipped with reason
+   *       {@code vix_above_19}.
+   *   <li>Otherwise: full size, no skip.
+   * </ul>
+   *
+   * <p>Boundaries are strict (page {@code x < lo} / {@code x > hi}, app_ui.js {@code vixDo}).
+   *
+   * @param right {@code "C"} for a call, {@code "P"} for a put
+   * @param vixClose yesterday's VIX close, or {@code null} when unavailable
+   * @param vixDate the date the VIX close is for, or {@code null}
+   * @param prevTradingDay the trading day immediately before the signal date
+   */
+  public static VixGateResult vixGate(
+      String right, Double vixClose, LocalDate vixDate, LocalDate prevTradingDay) {
+    // Missing or stale: calls halved, puts skipped.
+    if (vixClose == null) {
+      return "P".equals(right)
+          ? new VixGateResult(0.0, "vix_missing", null)
+          : new VixGateResult(0.5, null, "vix_missing");
+    }
+    if (vixDate == null || !vixDate.equals(prevTradingDay)) {
+      return "P".equals(right)
+          ? new VixGateResult(0.0, "vix_stale", null)
+          : new VixGateResult(0.5, null, "vix_stale");
+    }
+    // Fresh VIX boundaries (strictly less-than / strictly greater-than).
+    if ("C".equals(right) && vixClose < V2_VIX_LO) {
+      return new VixGateResult(0.5, null, "vix_below_13");
+    }
+    if ("P".equals(right) && vixClose > V2_VIX_HI) {
+      return new VixGateResult(0.0, "vix_above_19", null);
+    }
+    return new VixGateResult(1.0, null, null);
+  }
+
+  /**
+   * v2 move ratio of {@code stockCloses} to {@code spyCloses}: the sample standard deviation of the
+   * stock's last 60 daily returns divided by SPY's, clipped to [{@value #RATIO_MIN}, {@value
+   * #RATIO_MAX}] and rounded to {@value #RATIO_SCALE} decimal places (HALF_UP).
+   *
+   * <p>Both lists must be oldest-first through yesterday, with the same size and at least {@value
+   * #RATIO_WINDOW} entries; otherwise returns {@code null}. Matches grid61.py line 8: {@code
+   * r.rolling(60).std().shift()} with pandas default {@code ddof=1}.
+   *
+   * <p>SPY and QQQ have a fixed ratio of 1.0; callers must not invoke this method for them.
+   *
+   * @param stockCloses split-adjusted closes for the stock, oldest-first
+   * @param spyCloses split-adjusted closes for SPY, oldest-first (same date range)
+   * @return the clipped ratio rounded to 3 dp, or {@code null} if the lists are too short or
+   *     misaligned
+   */
+  public static Double moveRatio(List<Double> stockCloses, List<Double> spyCloses) {
+    int n = stockCloses.size();
+    if (n < RATIO_WINDOW || spyCloses.size() != n) return null;
+
+    // Compute 60 returns from the last 61 closes.
+    int from = n - RATIO_WINDOW;
+    double[] stockRets = new double[60];
+    double[] spyRets = new double[60];
+    for (int i = 0; i < 60; i++) {
+      stockRets[i] = stockCloses.get(from + i + 1) / stockCloses.get(from + i) - 1.0;
+      spyRets[i] = spyCloses.get(from + i + 1) / spyCloses.get(from + i) - 1.0;
+    }
+    double stockVar = sampleVariance(stockRets);
+    double spyVar = sampleVariance(spyRets);
+
+    if (spyVar == 0.0) return null;
+
+    double ratio = Math.sqrt(stockVar / spyVar);
+    ratio = Math.max(RATIO_MIN, Math.min(RATIO_MAX, ratio));
+    return BigDecimal.valueOf(ratio).setScale(RATIO_SCALE, RoundingMode.HALF_UP).doubleValue();
+  }
+
+  /** Sample variance (ddof=1) of {@code data}. */
+  private static double sampleVariance(double[] data) {
+    int n = data.length;
+    if (n < 2) return 0.0;
+    double sum = 0.0;
+    for (double v : data) sum += v;
+    double mean = sum / n;
+    double varSum = 0.0;
+    for (double v : data) varSum += (v - mean) * (v - mean);
+    return varSum / (n - 1);
+  }
+
+  /**
+   * v2 target premium for a contract: {@code price × 0.20% × ratio}. For SPY and QQQ use {@code
+   * ratio = 1.0}.
+   *
+   * @param price the split-adjusted 2:55 PM price
+   * @param ratio the move ratio from {@link #moveRatio}, or 1.0 for index funds
+   */
+  public static double targetPremium(double price, double ratio) {
+    return price * TARGET_PREMIUM_RATIO * ratio;
+  }
+
+  /**
+   * All weekly expiries within the trading-days window whose containing Mon–Sun week ends (Sunday)
+   * on or before {@code windowEnd}. Each entry is the last trading day in its week. Partial weeks —
+   * those whose Sunday falls after {@code windowEnd} — are excluded.
+   *
+   * <p>Matches grid61.py line 10: {@code wk = ds.groupby(...to_period('W')).max()}.
+   *
+   * @param tradingDays ascending list of trading days covering at least the window
+   * @param windowEnd last date to include (inclusive, as a week-Sunday boundary)
+   */
+  public static List<LocalDate> weeklyExpiries(List<LocalDate> tradingDays, LocalDate windowEnd) {
+    List<LocalDate> result = new ArrayList<>();
+    for (int i = 0; i < tradingDays.size(); i++) {
+      LocalDate d = tradingDays.get(i);
+      LocalDate sunday = d.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+      if (sunday.isAfter(windowEnd)) continue; // partial last week excluded
+      // Last day of its week if the next trading day is in a different Mon-Sun week.
+      boolean isLastInWeek;
+      if (i + 1 >= tradingDays.size()) {
+        isLastInWeek = true;
+      } else {
+        LocalDate nextSunday =
+            tradingDays.get(i + 1).with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+        isLastInWeek = !nextSunday.equals(sunday);
+      }
+      if (isLastInWeek) {
+        result.add(d);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * v2 stock expiry: among the weekly expiries (from {@link #weeklyExpiries}) that are at least
+   * {@value #STOCK_MIN_EXPIRY_DAYS} calendar days after {@code today}, the one whose calendar
+   * distance to {@code today} is closest to {@code qqqExpiry}'s distance to {@code today}. Ties go
+   * to the earlier weekly expiry (matches grid61.py line 15 tuple key {@code (abs_diff, date)}).
+   *
+   * @param today the signal date
+   * @param qqqExpiry the QQQ expiry computed by {@link #expiry}
+   * @param tradingDays ascending list of trading days for the window
+   * @param windowEnd passed to {@link #weeklyExpiries}
+   * @return the chosen expiry, or {@code null} when no eligible weekly expiry exists
+   */
+  public static LocalDate stockExpiry(
+      LocalDate today, LocalDate qqqExpiry, List<LocalDate> tradingDays, LocalDate windowEnd) {
+    int qDays = (int) ChronoUnit.DAYS.between(today, qqqExpiry);
+    List<LocalDate> weeklies = weeklyExpiries(tradingDays, windowEnd);
+    LocalDate best = null;
+    int bestDist = Integer.MAX_VALUE;
+    for (LocalDate w : weeklies) {
+      int wDays = (int) ChronoUnit.DAYS.between(today, w);
+      if (wDays < STOCK_MIN_EXPIRY_DAYS) continue;
+      int dist = Math.abs(wDays - qDays);
+      if (best == null || dist < bestDist || (dist == bestDist && w.isBefore(best))) {
+        best = w;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Result of {@link #vixGate}: the size multiplier, an optional skip reason (non-null means the
+   * trade is gated out entirely), and an optional size reason (non-null means the size is halved).
+   * When {@code skipReason} is non-null, {@code multiplier} is 0.0 and {@code sizeReason} is null.
+   */
+  public record VixGateResult(double multiplier, String skipReason, String sizeReason) {}
 }

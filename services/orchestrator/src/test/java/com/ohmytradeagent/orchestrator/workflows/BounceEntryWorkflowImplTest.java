@@ -956,6 +956,39 @@ class BounceEntryWorkflowImplTest {
     assertThat(intentCap.getValue().getQty()).isEqualTo(50L);
   }
 
+  /** Sizing stock cap: very large equity would yield >25 contracts, but a stock is capped at 25. */
+  @Test
+  void sizing_stockCap25_capped() {
+    BounceEntryWorkflowInput input = new BounceEntryWorkflowInput();
+    input.setTenantId(TENANT);
+    input.setStrategyId(STRATEGY);
+    input.setEtDate(ET_DATE);
+    input.setSymbol("AAPL");
+    input.setRight("C");
+    input.setOcc("AAPL261231C00250000");
+    input.setDecisionTimeBid(new BigDecimal("0.95"));
+    input.setDecisionTimeAsk(new BigDecimal("1.00"));
+    input.setSizeMultiplier(BigDecimal.ONE);
+    input.setScheduledExitAt(SCHEDULED_EXIT);
+    input.setCancelAt(CANCEL_AT);
+    input.setBrokerTarget(BROKER);
+    // Large enough equity that raw contracts exceed 25.
+    when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("1000000")));
+    when(exec.getOrderStatus(anyString()))
+        .thenReturn(filled("key1", "brokerOrd1", 25L, new BigDecimal("1.00")));
+    // Allow risk for AAPL
+    when(risk.checkBounceEntry(anyString(), anyString(), anyString(), any(), any(), any()))
+        .thenReturn(RiskDecision.approved());
+    // Not already held
+    when(recon.brokerGetPositionByOcc(TENANT, STRATEGY, "AAPL261231C00250000")).thenReturn(null);
+
+    run(input);
+
+    ArgumentCaptor<OrderIntent> intentCap = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec).placeOrder(intentCap.capture());
+    assertThat(intentCap.getValue().getQty()).isEqualTo(25L);
+  }
+
   // ==================== B8 — settle() safety at re-price ====================
 
   /**

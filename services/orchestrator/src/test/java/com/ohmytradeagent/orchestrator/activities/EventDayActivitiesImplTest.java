@@ -3,8 +3,10 @@ package com.ohmytradeagent.orchestrator.activities;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.ohmytradeagent.orchestrator.domain.BounceRules;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -69,5 +71,84 @@ class EventDayActivitiesImplTest {
   void missingThroughLine_isAnError() {
     assertThatThrownBy(() -> EventDayActivitiesImpl.load(Set.of(), List.of("2027-01-08 jobs")))
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  // ── step-3: earningsSkipReasons ───────────────────────────────────────────────────────────────
+
+  /**
+   * earningsSkipReasons happy-path: AAPL has a date listed for the query date → earnings_tonight;
+   * NVDA has a through that has expired → earnings_calendar_expired; a symbol with no through line
+   * → earnings_unknown; a date in coverage and not listed → clear.
+   */
+  @Test
+  void earningsSkipReasons_happyPath() {
+    // AAPL: through 2027-02-15, date 2027-01-28 listed
+    // NVDA: through 2027-01-15 (expired for 2027-01-28)
+    // GOOGL: no through line (unknown)
+    // MSFT: through 2027-02-15, no date on 2027-01-28 → clear
+    List<String> lines =
+        List.of(
+            "# earnings dates",
+            "AAPL through 2027-02-15",
+            "AAPL 2027-01-28",
+            "NVDA through 2027-01-15",
+            "MSFT through 2027-02-15");
+    LocalDate etDate = LocalDate.parse("2027-01-28");
+    Map<String, String> result =
+        EventDayActivitiesImpl.loadEarnings(lines)
+            .earningsSkipReasons(List.of("AAPL", "NVDA", "GOOGL", "MSFT"), etDate);
+    assertThat(result.get("AAPL")).isEqualTo("earnings_tonight");
+    assertThat(result.get("NVDA")).isEqualTo("earnings_calendar_expired");
+    assertThat(result.get("GOOGL")).isEqualTo("earnings_unknown");
+    assertThat(result.get("MSFT")).isEqualTo(EventDayActivities.EARNINGS_CLEAR);
+  }
+
+  /** A date that falls on the last day of the through range (≤ through) → not expired. */
+  @Test
+  void earningsSkipReasons_dateAtThrough_notExpired() {
+    List<String> lines = List.of("AAPL through 2027-01-28");
+    LocalDate etDate = LocalDate.parse("2027-01-28");
+    Map<String, String> result =
+        EventDayActivitiesImpl.loadEarnings(lines).earningsSkipReasons(List.of("AAPL"), etDate);
+    // On the through date itself: covered (≤ through), no date listed → clear
+    assertThat(result.get("AAPL")).isEqualTo(EventDayActivities.EARNINGS_CLEAR);
+  }
+
+  /** A line with more than two tokens is a malformed line and must throw. */
+  @Test
+  void earningsSkipReasons_badLine_throws() {
+    List<String> lines = List.of("AAPL through 2027-01-28 extra-token");
+    assertThatThrownBy(() -> EventDayActivitiesImpl.loadEarnings(lines))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> EventDayActivitiesImpl.loadEarnings(List.of("AAPL 2027-13-45")))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  /**
+   * The packaged earnings-dates.txt must contain a {@code through} line for every symbol in
+   * BounceRules.STOCKS, and no date after its symbol's through.
+   */
+  @Test
+  void packagedEarningsCalendar_hasAllStocksAndNoDatesAfterThrough() throws Exception {
+    List<String> lines;
+    try (var in = getClass().getResourceAsStream(EventDayActivitiesImpl.EARNINGS_RESOURCE)) {
+      assertThat(in).as("earnings-dates.txt must be on the classpath").isNotNull();
+      lines =
+          new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+    }
+    EventDayActivitiesImpl.EarningsCalendar ec = EventDayActivitiesImpl.loadEarnings(lines);
+    // Every STOCKS symbol must have a through line.
+    for (String sym : BounceRules.STOCKS) {
+      assertThat(ec.through(sym)).as("through line for %s", sym).isNotNull();
+    }
+    // No date in the file should fall after its symbol's through.
+    for (String sym : BounceRules.STOCKS) {
+      LocalDate through = ec.through(sym);
+      for (LocalDate d : ec.dates(sym)) {
+        assertThat(d)
+            .as("date %s for %s is after through %s", d, sym, through)
+            .isBeforeOrEqualTo(through);
+      }
+    }
   }
 }

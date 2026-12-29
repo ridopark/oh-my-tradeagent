@@ -1,5 +1,7 @@
 # PREREG — 2026-12-24 closing-bell-bounce-paper-v1
 
+**Superseded 2026-12-29 by `PREREG-2026-12-29-closing-bell-bounce-paper-v2.md`: 0 counted trades, no verdict.**
+
 Locked by the tag `closing-bell-bounce-paper-v1`, made before the first paper order. After that nothing here and no number in `BounceRules` changes; a fix that
 changes which trades are taken, their size or their price is a `-v2` with its own start date. The same goes for these settings of the
 strategy: `bounce_entry_et` 15:55, `next_session_exit_et` 09:45, `exit_market_fallback_secs` 60, `capital_weight` 0.08,

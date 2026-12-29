@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -408,5 +409,280 @@ class BounceRulesTest {
   void decide_put_boundary_minus0_57499pct_noPut() {
     // prevClose=100.0, now=99.42501 → change = -0.57499%; ema10=99.0
     assertThat(BounceRules.decide("SPY", 99.42501, 100.0, 99.0)).isNull();
+  }
+
+  // ── v2: decideV2 ─────────────────────────────────────────────────────────────────────────────
+
+  /** SPY +0.15000% and price exactly equal to EMA → C (call). */
+  @Test
+  void decideV2_callAtThreshold_priceAtEma_isCall() {
+    // changePct = (100.15 - 100.0) / 100.0 * 100 = 0.15000 exactly
+    // now == ema10 (equality is "below" per isAbove strict-greater check in page)
+    assertThat(BounceRules.decideV2("SPY", 100.15, 100.0, 100.15)).isEqualTo("C");
+  }
+
+  /** SPY +0.14999% — just below the 0.15 threshold → no signal. */
+  @Test
+  void decideV2_callJustBelowThreshold_noSignal() {
+    // changePct = (100.14999 - 100.0) / 100.0 * 100 ≈ 0.14999 < 0.15
+    assertThat(BounceRules.decideV2("SPY", 100.14999, 100.0, 101.0)).isNull();
+  }
+
+  /** SPY +0.15% but price strictly above EMA → no call (not "below" the average). */
+  @Test
+  void decideV2_callAboveEma_noSignal() {
+    // changePct = 0.15%, now = 100.15 > ema10 = 100.0
+    assertThat(BounceRules.decideV2("SPY", 100.15, 100.0, 100.0)).isNull();
+  }
+
+  /** SPY −0.25000% and price above EMA → P (put). */
+  @Test
+  void decideV2_putAtThreshold_aboveEma_isPut() {
+    // changePct = (99.75 - 100.0) / 100.0 * 100 = -0.25000 exactly
+    // now = 99.75 > ema10 = 99.0 (above average → put condition met)
+    assertThat(BounceRules.decideV2("SPY", 99.75, 100.0, 99.0)).isEqualTo("P");
+  }
+
+  /** SPY −0.24999% — just above the -0.25 threshold → no signal. */
+  @Test
+  void decideV2_putJustBelowThreshold_noSignal() {
+    // Math.abs(-0.24999) = 0.24999 < 0.25
+    assertThat(BounceRules.decideV2("SPY", 99.75001, 100.0, 99.0)).isNull();
+  }
+
+  /** AAPL −0.30% above EMA → no signal (stocks have no puts in v2). */
+  @Test
+  void decideV2_putForStock_noSignal() {
+    assertThat(BounceRules.decideV2("AAPL", 199.4, 200.0, 198.0)).isNull();
+  }
+
+  /** SPY −0.25% with price exactly at the EMA → no put (put needs price strictly above EMA). */
+  @Test
+  void decideV2_putAtEma_noSignal() {
+    // now == ema10, but put requires now > ema10 strictly
+    assertThat(BounceRules.decideV2("SPY", 99.75, 100.0, 99.75)).isNull();
+  }
+
+  // ── v2: vixGate ──────────────────────────────────────────────────────────────────────────────
+
+  /** Call with VIX 12.99 (< 13) → half size, reason vix_below_13. */
+  @Test
+  void vixGate_callBelowLo_halfSize() {
+    var r = BounceRules.vixGate("C", 12.99, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isNull();
+    assertThat(r.sizeReason()).isEqualTo("vix_below_13");
+    assertThat(r.multiplier()).isEqualTo(0.5);
+  }
+
+  /** Call with VIX exactly 13.0 → full size, no reason (boundary is strictly less-than). */
+  @Test
+  void vixGate_callAtLo_fullSize() {
+    var r = BounceRules.vixGate("C", 13.0, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isNull();
+    assertThat(r.sizeReason()).isNull();
+    assertThat(r.multiplier()).isEqualTo(1.0);
+  }
+
+  /** Put with VIX 19.01 (> 19) → skipped, reason vix_above_19. */
+  @Test
+  void vixGate_putAboveHi_skip() {
+    var r = BounceRules.vixGate("P", 19.01, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isEqualTo("vix_above_19");
+    assertThat(r.sizeReason()).isNull();
+  }
+
+  /** Put with VIX exactly 19.0 → not skipped (boundary is strictly greater-than). */
+  @Test
+  void vixGate_putAtHi_noSkip() {
+    var r = BounceRules.vixGate("P", 19.0, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isNull();
+    assertThat(r.multiplier()).isEqualTo(1.0);
+  }
+
+  /** Call with null VIX → half size, reason vix_missing (don't skip calls on missing VIX). */
+  @Test
+  void vixGate_callMissingVix_halfSize() {
+    var r = BounceRules.vixGate("C", null, null, LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isNull();
+    assertThat(r.sizeReason()).isEqualTo("vix_missing");
+    assertThat(r.multiplier()).isEqualTo(0.5);
+  }
+
+  /** Put with stale VIX date → skipped, reason vix_stale. */
+  @Test
+  void vixGate_putStaleVix_skip() {
+    var r = BounceRules.vixGate("P", 15.0, LocalDate.of(2026, 12, 26), LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isEqualTo("vix_stale");
+  }
+
+  /** Call with VIX 25.0 → full size (the old above-22 half-size rule is gone in v2). */
+  @Test
+  void vixGate_callHighVix25_fullSize() {
+    var r = BounceRules.vixGate("C", 25.0, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    assertThat(r.skipReason()).isNull();
+    assertThat(r.sizeReason()).isNull();
+    assertThat(r.multiplier()).isEqualTo(1.0);
+  }
+
+  // ── v2: moveRatio ────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Builds a 61-close sequence given a starting price and 60 returns. Close[0]=start, then each
+   * subsequent close multiplies by (1 + return).
+   */
+  private static List<Double> buildCloses(double start, double[] returns) {
+    List<Double> closes = new ArrayList<>(returns.length + 1);
+    closes.add(start);
+    double c = start;
+    for (double r : returns) {
+      c = c * (1.0 + r);
+      closes.add(c);
+    }
+    return closes;
+  }
+
+  /** Builds 60 alternating +r/-r returns (60 values, 30 pairs). */
+  private static double[] alternatingReturns(double r) {
+    double[] ret = new double[60];
+    for (int i = 0; i < 60; i++) ret[i] = (i % 2 == 0) ? r : -r;
+    return ret;
+  }
+
+  /** Stock returns exactly 2× SPY returns → ratio rounds to 2.000. */
+  @Test
+  void moveRatio_twoXReturns_gives2() {
+    // SPY and stock each have 61 closes (60 alternating returns of ±1% and ±2% respectively).
+    // std(stock) / std(SPY) = 2.0 exactly.
+    List<Double> spy = buildCloses(100.0, alternatingReturns(0.01));
+    List<Double> stock = buildCloses(100.0, alternatingReturns(0.02));
+    Double ratio = BounceRules.moveRatio(stock, spy);
+    assertThat(ratio).isNotNull();
+    assertThat(ratio).isEqualTo(2.000);
+  }
+
+  /** Stock returns 0.5× SPY → raw ratio 0.5, clipped to lower bound → 1.000. */
+  @Test
+  void moveRatio_halfXReturns_clippedTo1() {
+    List<Double> spy = buildCloses(100.0, alternatingReturns(0.01));
+    List<Double> stock = buildCloses(100.0, alternatingReturns(0.005));
+    Double ratio = BounceRules.moveRatio(stock, spy);
+    assertThat(ratio).isNotNull();
+    assertThat(ratio).isEqualTo(1.000);
+  }
+
+  /** Stock returns 8× SPY → raw ratio 8.0, clipped to upper bound → 6.000. */
+  @Test
+  void moveRatio_eightXReturns_clippedTo6() {
+    List<Double> spy = buildCloses(100.0, alternatingReturns(0.01));
+    List<Double> stock = buildCloses(100.0, alternatingReturns(0.08));
+    Double ratio = BounceRules.moveRatio(stock, spy);
+    assertThat(ratio).isNotNull();
+    assertThat(ratio).isEqualTo(6.000);
+  }
+
+  /** Fewer than 61 closes in either list → null. */
+  @Test
+  void moveRatio_tooFewCloses_returnsNull() {
+    // 60 closes each — one short of the required 61
+    List<Double> spy = IntStream.range(0, 60).mapToObj(i -> 100.0 + i).toList();
+    List<Double> stock = IntStream.range(0, 60).mapToObj(i -> 100.0 + i * 1.5).toList();
+    assertThat(BounceRules.moveRatio(stock, spy)).isNull();
+  }
+
+  /** Lists of different sizes (last dates would differ) → null. */
+  @Test
+  void moveRatio_differentListSizes_returnsNull() {
+    // stock has 61 entries, SPY has 62 — they represent different date ranges
+    List<Double> spy = IntStream.range(0, 62).mapToObj(i -> 100.0 + i * 0.1).toList();
+    List<Double> stock = IntStream.range(0, 61).mapToObj(i -> 100.0 + i * 0.15).toList();
+    assertThat(BounceRules.moveRatio(stock, spy)).isNull();
+  }
+
+  // ── v2: weeklyExpiries / stockExpiry ─────────────────────────────────────────────────────────
+
+  /**
+   * Mon 2026-12-28, QQQ expiry 2027-01-04 (q=7 days): weekly candidates are Thu 12-31 (3 d,
+   * |3-7|=4) and Fri 01-08 (11 d, |11-7|=4). Tie → earlier → 12-31.
+   */
+  @Test
+  void stockExpiry_tie_picksEarlier() {
+    // 2026-12-28 is Monday. Trading days in the window:
+    // Week 12-28..01-03: 12-28 Mon,12-29 Tue,12-30 Wed,12-31 Thu (01-01 holiday,01-02 Sat,01-03
+    // Sun)
+    // Week 01-04..01-10: 01-04 Mon,01-05 Tue,01-06 Wed,01-07 Thu,01-08 Fri (01-09 Sat,01-10 Sun)
+    LocalDate today = LocalDate.of(2026, 12, 28);
+    LocalDate windowEnd = today.plusDays(14); // 2027-01-11
+    List<LocalDate> tradingDays =
+        List.of(
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29),
+            LocalDate.of(2026, 12, 30),
+            LocalDate.of(2026, 12, 31),
+            // 2027-01-01 is New Year's Day (holiday)
+            LocalDate.of(2027, 1, 4),
+            LocalDate.of(2027, 1, 5),
+            LocalDate.of(2027, 1, 6),
+            LocalDate.of(2027, 1, 7),
+            LocalDate.of(2027, 1, 8));
+    LocalDate qqqExpiry =
+        BounceRules.expiry(today, tradingDays); // first day >= 12-28+4=01-01 → 01-04
+    assertThat(qqqExpiry).isEqualTo(LocalDate.of(2027, 1, 4));
+    LocalDate result = BounceRules.stockExpiry(today, qqqExpiry, tradingDays, windowEnd);
+    assertThat(result).isEqualTo(LocalDate.of(2026, 12, 31));
+  }
+
+  /**
+   * Tue 2027-01-05, QQQ expiry Mon 01-11 (q=6 days): weekly candidates Fri 01-08 (3 d, |3-6|=3) and
+   * Fri 01-15 (10 d, |10-6|=4). Clear winner → 01-08.
+   */
+  @Test
+  void stockExpiry_clear_win() {
+    LocalDate today = LocalDate.of(2027, 1, 5);
+    LocalDate windowEnd = today.plusDays(14); // 01-19
+    List<LocalDate> tradingDays =
+        List.of(
+            LocalDate.of(2027, 1, 4),
+            LocalDate.of(2027, 1, 5),
+            LocalDate.of(2027, 1, 6),
+            LocalDate.of(2027, 1, 7),
+            LocalDate.of(2027, 1, 8),
+            // 01-09 Sat, 01-10 Sun
+            LocalDate.of(2027, 1, 11),
+            LocalDate.of(2027, 1, 12),
+            LocalDate.of(2027, 1, 13),
+            LocalDate.of(2027, 1, 14),
+            LocalDate.of(2027, 1, 15),
+            // 01-16 Sat, 01-17 Sun
+            LocalDate.of(2027, 1, 18));
+    LocalDate qqqExpiry =
+        BounceRules.expiry(today, tradingDays); // first day >= 01-05+4=01-09 → 01-11
+    assertThat(qqqExpiry).isEqualTo(LocalDate.of(2027, 1, 11));
+    LocalDate result = BounceRules.stockExpiry(today, qqqExpiry, tradingDays, windowEnd);
+    assertThat(result).isEqualTo(LocalDate.of(2027, 1, 8));
+  }
+
+  /**
+   * A window whose last week is partial (its Sunday falls after windowEnd) never contributes a
+   * weekly expiry.
+   */
+  @Test
+  void weeklyExpiries_partialWeek_notIncluded() {
+    // Window ends 2026-12-30 (Wednesday). Week Mon 12-28..Sun 01-03 has Sunday 01-03 > 12-30 →
+    // partial, not included. No complete weeks exist in the window.
+    LocalDate windowEnd = LocalDate.of(2026, 12, 30);
+    List<LocalDate> tradingDays =
+        List.of(LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 29), LocalDate.of(2026, 12, 30));
+    assertThat(BounceRules.weeklyExpiries(tradingDays, windowEnd)).isEmpty();
+  }
+
+  // ── v2: maxContracts ─────────────────────────────────────────────────────────────────────────
+
+  /** SPY → 100, QQQ → 50, any stock → 25. */
+  @Test
+  void maxContracts_spyQqqStock() {
+    assertThat(BounceRules.maxContracts("SPY")).isEqualTo(100);
+    assertThat(BounceRules.maxContracts("QQQ")).isEqualTo(50);
+    assertThat(BounceRules.maxContracts("AAPL")).isEqualTo(25);
+    assertThat(BounceRules.maxContracts("TSLA")).isEqualTo(25);
   }
 }

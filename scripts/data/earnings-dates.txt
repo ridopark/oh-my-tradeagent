@@ -1,0 +1,23 @@
+# Earnings skip dates for the Closing Bell Bounce v2 paper strategy.
+#
+# Meaning of each line:
+#   SYMBOL YYYY-MM-DD       — the trading day whose close precedes the earnings reaction:
+#                             an after-close report on D → D;
+#                             a before-open report on D → the trading day before D.
+#                             Do not buy this symbol on this date.
+#   SYMBOL through YYYY-MM-DD — the last date the operator has checked for this symbol.
+#
+# Source: company investor-relations pages (ir.<company>.com). Do NOT guess dates;
+# only add a date after verifying on the company's official calendar.
+#
+# Move `through` forward whenever you check a new period. When `through` is in the
+# past, earningsSkipReasons returns `earnings_calendar_expired` and the symbol is
+# skipped until the list is updated.
+
+AAPL through 2027-01-15
+MSFT through 2027-01-15
+NVDA through 2027-01-15
+AMZN through 2027-01-15
+GOOGL through 2027-01-15
+META through 2027-01-15
+TSLA through 2027-01-15

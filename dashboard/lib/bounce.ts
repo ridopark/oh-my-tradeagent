@@ -34,6 +34,9 @@ export interface BounceFundRow {
   ask: number | null;
   expiry: string | null;
   pick_reason: string | null;
+  rule_signal: "C" | "P" | null;
+  ratio: number | null;
+  target_premium: number | null;
   entry: BounceEntryState;
 }
 
@@ -271,6 +274,23 @@ export function decisionReasonText(reason: string | null): string | null {
       return "Price arrived too late.";
     case "activity_failed":
       return "Couldn't read market data.";
+    case "vix_above_19":
+      return "VIX above 19, no put";
+    case "vix_missing":
+    case "vix_stale":
+      return "VIX unavailable, no put";
+    case "earnings_tonight":
+      return "Earnings tonight, no trade";
+    case "earnings_unknown":
+      return "Earnings date not checked — update the list";
+    case "earnings_list_unreadable":
+      return "Earnings list could not be read";
+    case "earnings_calendar_expired":
+      return "Earnings list has run out — update the list";
+    case "no_ratio":
+      return "Couldn't compute the move ratio";
+    case "no_expiry":
+      return "No weekly expiry found";
     default:
       return reason;
   }
@@ -285,6 +305,8 @@ export function sizeReasonText(sizeReason: string | null): string | null {
   switch (sizeReason) {
     case "vix_above_22":
       return "half size: VIX above 22";
+    case "vix_below_13":
+      return "half size: VIX below 13";
     case "vix_missing":
       return "half size: VIX unavailable";
     case "vix_stale":

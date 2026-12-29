@@ -89,6 +89,9 @@ public final class BounceReader {
    *
    * <p>{@code pickReason} is non-null when the entry {@link BounceQuote} had no {@code occ}
    * (contract pick failed); it carries the {@code reason} field from that quote.
+   *
+   * <p>{@code ruleSignal}, {@code ratio}, {@code targetPremium} are v2 fields; they are null on
+   * rows written before the v2 deploy.
    */
   public record FundRow(
       String symbol,
@@ -106,6 +109,9 @@ public final class BounceReader {
       BigDecimal ask,
       String expiry,
       String pickReason,
+      String ruleSignal,
+      BigDecimal ratio,
+      BigDecimal targetPremium,
       EntryState entry) {}
 
   /** An open bounce lot from an open {@code PositionWorkflow}, with its planned sale time. */
@@ -386,6 +392,9 @@ public final class BounceReader {
               ask,
               text(ds, "expiry"),
               pickReason,
+              text(ds, "rule_signal"),
+              decimal(ds, "ratio"),
+              decimal(ds, "target_premium"),
               entryState));
     }
 

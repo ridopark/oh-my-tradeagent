@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
  *       "open_status": "ok" | "unknown",
  *       "funds": [
  *         {
- *           "symbol": "<SPY|QQQ>",
+ *           "symbol": "<SPY|QQQ|AAPL|MSFT|NVDA|AMZN|GOOGL|META|TSLA>",
  *           "decision": "<C|P|null>",
  *           "reason": "<skip reason or null>",
  *           "price": <number>,
@@ -45,6 +45,9 @@ import org.springframework.web.bind.annotation.RestController;
  *           "ask": <number>,
  *           "expiry": "<YYYY-MM-DD>",
  *           "pick_reason": "<reason code or null>",
+ *           "rule_signal": "<C|P|null>",
+ *           "ratio": "<number or null>",
+ *           "target_premium": "<number or null>",
  *           "entry": {
  *             "state": "recording_only|skipped|ordered|filled|unfilled",
  *             "reason": "<reason code or null>",
@@ -161,6 +164,9 @@ public class BounceController {
     m.put("ask", fund.ask());
     m.put("expiry", fund.expiry());
     m.put("pick_reason", fund.pickReason());
+    m.put("rule_signal", fund.ruleSignal());
+    m.put("ratio", fund.ratio());
+    m.put("target_premium", fund.targetPremium());
     m.put("entry", serializeEntryState(fund.entry()));
     return m;
   }

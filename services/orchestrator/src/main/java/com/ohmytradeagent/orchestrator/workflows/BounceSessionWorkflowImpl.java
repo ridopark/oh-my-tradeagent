@@ -19,6 +19,7 @@ import com.ohmytradeagent.orchestrator.activities.MarketCalendarActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
 import com.ohmytradeagent.orchestrator.domain.BounceRules;
 import com.ohmytradeagent.orchestrator.domain.BounceRules.SizeDecision;
+import com.ohmytradeagent.orchestrator.domain.BounceRules.VixGateResult;
 import com.ohmytradeagent.orchestrator.domain.NextSessionExit;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.api.enums.v1.ParentClosePolicy;
@@ -29,8 +30,10 @@ import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.ChildWorkflowFailure;
 import io.temporal.workflow.Async;
 import io.temporal.workflow.ChildWorkflowOptions;
+import io.temporal.workflow.Promise;
 import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -49,6 +52,10 @@ import java.util.Map;
  * helpers and Activity results; no signal handlers. This session never places an order itself: with
  * {@code bounce_place_orders=true} it starts one {@link BounceEntryWorkflow} per fund that has a
  * signal (PLAN-2026-12-24 Phase 3).
+ *
+ * <p>New sessions run the v2 rules on nine symbols from the entry minute on ({@link #runV2}). The
+ * flow below is the v1 one, kept for sessions started before the v2 deploy; both share it up to the
+ * sleep.
  *
  * <p>Flow: load config → dark/disabled/non-paper → event skip (EventDayActivities) → half-day
  * (CondorDayActivities, skipEventDays=false) → late-start → read VIX → read trading-days window →
@@ -122,7 +129,22 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
   private final GetOptionQuoteActivity optionQuote =
       Workflow.newActivityStub(GetOptionQuoteActivity.class, MARKET_DATA_OPTIONS);
 
+  // Bounded, unlike eventDay: an unreadable list must skip the stocks, not hold up SPY and QQQ.
+  private final EventDayActivities earnings =
+      Workflow.newActivityStub(
+          EventDayActivities.class,
+          ActivityOptions.newBuilder(DEFAULT_OPTIONS)
+              .setScheduleToCloseTimeout(Duration.ofSeconds(30))
+              .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
+              .build());
+
   private BounceSessionWorkflowInput input;
+
+  /**
+   * What the follow-up quote loop needs: occ for the quote request, symbol for the audit row.
+   * bid/ask/mid/quoteAt from the pick are not read later.
+   */
+  private record FundSignal(String symbol, String occ) {}
 
   @Override
   public String run(BounceSessionWorkflowInput in) {
@@ -200,16 +222,21 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     LocalDate nextTradingDay = nextTradingDay(tradingDays, today);
     LocalDate expiry = BounceRules.expiry(today, tradingDays);
 
+    // Read before the entry sleep: a session already asleep when v2 is deployed keeps the v1 rules.
+    int rules = rulesVersion();
+
     // If the calendar can't answer the previous day or the next trading day, we cannot run the
     // stale-closes check or the next-open mark: emit no_calendar decision rows and exit cleanly.
     if (prevTradingDay == null || nextTradingDay == null) {
-      for (String symbol : FUNDS) {
+      for (String symbol : rules >= 1 ? BounceRules.SYMBOLS : FUNDS) {
         logAudit(
             KIND_DECISION,
             subject("et_date", today.toString(), "symbol", symbol, "reason", "no_calendar"));
       }
       return "decided";
     }
+
+    Map<String, String> earningsReasons = rules >= 1 ? readEarnings(today) : Map.of();
 
     // Sleep to entry.
     Duration untilEntry = calendar.durationUntilEodCloseEt(entryTime);
@@ -223,6 +250,21 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     if (untilLateCutoff2 == null || untilLateCutoff2.compareTo(Duration.ZERO) <= 0) {
       return skip("late_start");
     }
+
+    if (rules >= 1) {
+      return runV2(
+          config,
+          brokerTarget,
+          today,
+          today.atTime(entryTime).atZone(ET_ZONE).toInstant(),
+          tradingDays,
+          prevTradingDay,
+          nextTradingDay,
+          vix,
+          earningsReasons);
+    }
+
+    // --- v1 rules, kept for sessions started before the v2 deploy ---
 
     // --- Read BOTH fund prices at the entry minute before deciding ---
     // Reading both before the decision loop ensures QQQ's read is not delayed by SPY's
@@ -253,9 +295,6 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
 
     // --- Per-fund decision loop ---
 
-    // FundSignal carries only what the follow-up quote loop needs (occ for the quote
-    // request, symbol for the audit row). bid/ask/mid/quoteAt from the pick are not read later.
-    record FundSignal(String symbol, String occ) {}
     List<FundSignal> signals = new ArrayList<>();
 
     for (String symbol : FUNDS) {
@@ -444,21 +483,17 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
             auditNoEntry(today, symbol, noEntryReason, null);
             continue;
           }
-          BounceEntryWorkflowInput entry = new BounceEntryWorkflowInput();
-          entry.setTenantId(in.getTenantId());
-          entry.setStrategyId(in.getStrategyId());
-          entry.setEtDate(today.toString());
-          entry.setSymbol(symbol);
-          entry.setRight(decision);
-          entry.setOcc(pick.occ());
-          entry.setExpiry(expiry.toString());
-          entry.setDecisionTimeBid(pick.bid());
-          entry.setDecisionTimeAsk(pick.ask());
-          entry.setSizeMultiplier(BigDecimal.valueOf(size.multiplier()));
-          entry.setSizeReason(size.reason());
-          entry.setScheduledExitAt(scheduledExit.toString());
-          entry.setCancelAt(entryInstant.plus(BounceRules.ENTRY_WINDOW).toString());
-          entry.setBrokerTarget(brokerTarget);
+          BounceEntryWorkflowInput entry =
+              entryInput(
+                  today,
+                  symbol,
+                  decision,
+                  pick,
+                  expiry,
+                  size,
+                  scheduledExit,
+                  entryInstant,
+                  brokerTarget);
           entries.put(symbol, startEntry(entry));
         }
       }
@@ -467,8 +502,363 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
     // Checked only after every fund's entry was started, so one fund never waits for the other.
     entries.forEach((symbol, entry) -> auditFailedStart(today, symbol, entry));
 
-    // --- Follow-up marks (only for funds that have a signal and a valid contract) ---
+    followUpMarks(signals, nextTradingDay);
 
+    return "decided";
+  }
+
+  /** 1 = the v2 rules. Overridden only by the test of the v1 path, which no new session takes. */
+  int rulesVersion() {
+    return Workflow.getVersion("bounce-rules-v2", Workflow.DEFAULT_VERSION, 1);
+  }
+
+  /** One symbol on its way through the v2 rules. {@code right} is null when nothing is bought. */
+  private record V2Decision(
+      String symbol,
+      String right,
+      LocalDate expiry,
+      SizeDecision size,
+      BigDecimal targetPremium,
+      Map<String, Object> row) {}
+
+  /**
+   * v2 rules from the entry minute on: nine symbols read in parallel, each gated on its own, so a
+   * failed or skipped symbol never affects another. Contracts are picked in parallel and the
+   * entries started before anything is audited, so a slow audit write cannot delay an order.
+   */
+  private String runV2(
+      StrategyConfig config,
+      String brokerTarget,
+      LocalDate today,
+      Instant entryInstant,
+      List<LocalDate> tradingDays,
+      LocalDate prevTradingDay,
+      LocalDate nextTradingDay,
+      VixClose vix,
+      Map<String, String> earningsReasons) {
+    Map<String, Promise<UnderlyingSnapshot>> reads = new LinkedHashMap<>();
+    for (String symbol : BounceRules.SYMBOLS) {
+      reads.put(symbol, Async.function(bounceMarket::underlying, symbol, CLOSES));
+    }
+    Map<String, UnderlyingSnapshot> snapshots = new LinkedHashMap<>();
+    reads.forEach((symbol, read) -> snapshots.put(symbol, orNull(read)));
+
+    boolean ordersOn =
+        Workflow.getVersion("bounce-orders-v1", Workflow.DEFAULT_VERSION, 1) >= 1
+            && Boolean.TRUE.equals(config.getBouncePlaceOrders());
+    // Resolved before any order: a lot must never be bought without a sale time.
+    Instant scheduledExit =
+        ordersOn && config.getNextSessionExitEt() != null
+            ? NextSessionExit.forFreshEntry(
+                today, LocalTime.parse(config.getNextSessionExitEt()), tradingDays)
+            : null;
+
+    LocalDate fundExpiry = BounceRules.expiry(today, tradingDays);
+    LocalDate stockExpiry =
+        fundExpiry == null
+            ? null
+            : BounceRules.stockExpiry(today, fundExpiry, tradingDays, today.plusDays(14));
+
+    List<V2Decision> decisions = new ArrayList<>();
+    Map<String, Promise<ContractPick>> pickReads = new LinkedHashMap<>();
+    for (String symbol : BounceRules.SYMBOLS) {
+      LocalDate expiry = BounceRules.STOCKS.contains(symbol) ? stockExpiry : fundExpiry;
+      V2Decision d =
+          decideV2(
+              today,
+              symbol,
+              snapshots.get(symbol),
+              snapshots.get("SPY"),
+              entryInstant,
+              prevTradingDay,
+              vix,
+              earningsReasons,
+              expiry);
+      decisions.add(d);
+      if (d.right() != null) {
+        pickReads.put(
+            symbol,
+            Async.function(
+                bounceMarket::pickContract, symbol, d.right(), d.expiry(), d.targetPremium()));
+      }
+    }
+
+    Map<String, ContractPick> picks = new LinkedHashMap<>();
+    Map<String, BounceEntryWorkflow> entries = new LinkedHashMap<>();
+    Map<String, String> noEntryReasons = new LinkedHashMap<>();
+    for (V2Decision d : decisions) {
+      if (d.right() == null) {
+        continue;
+      }
+      ContractPick pick = orNull(pickReads.get(d.symbol()));
+      picks.put(d.symbol(), pick);
+      if (!ordersOn) {
+        continue;
+      }
+      String noEntryReason =
+          pick == null
+              ? "activity_failed"
+              : pick.reason() != null
+                  ? pick.reason()
+                  : scheduledExit == null ? "no_exit_time_configured" : null;
+      if (noEntryReason != null) {
+        noEntryReasons.put(d.symbol(), noEntryReason);
+        continue;
+      }
+      entries.put(
+          d.symbol(),
+          startEntry(
+              entryInput(
+                  today,
+                  d.symbol(),
+                  d.right(),
+                  pick,
+                  d.expiry(),
+                  d.size(),
+                  scheduledExit,
+                  entryInstant,
+                  brokerTarget)));
+    }
+
+    decisions.forEach(d -> logAudit(KIND_DECISION, d.row()));
+    List<FundSignal> signals = new ArrayList<>();
+    picks.forEach(
+        (symbol, pick) -> {
+          logAudit(KIND_QUOTE, entryMark(symbol, pick));
+          // A stale quote still names a contract, so its later marks are useful.
+          if (pick != null && pick.occ() != null) {
+            signals.add(new FundSignal(symbol, pick.occ()));
+          }
+        });
+    noEntryReasons.forEach((symbol, reason) -> auditNoEntry(today, symbol, reason, null));
+    entries.forEach((symbol, entry) -> auditFailedStart(today, symbol, entry));
+
+    followUpMarks(signals, nextTradingDay);
+    return "decided";
+  }
+
+  /** The v2 rule and its gates for one symbol, with the {@code BounceDecision} row it produces. */
+  private static V2Decision decideV2(
+      LocalDate today,
+      String symbol,
+      UnderlyingSnapshot snap,
+      UnderlyingSnapshot spy,
+      Instant entryInstant,
+      LocalDate prevTradingDay,
+      VixClose vix,
+      Map<String, String> earningsReasons,
+      LocalDate expiry) {
+    Map<String, Object> row =
+        subject(
+            "et_date",
+            today.toString(),
+            "symbol",
+            symbol,
+            "rules_version",
+            2,
+            "price",
+            snap == null ? null : snap.price(),
+            "bid",
+            snap == null ? null : snap.bid(),
+            "ask",
+            snap == null ? null : snap.ask(),
+            "price_at",
+            snap == null ? null : snap.priceAt(),
+            "price_basis",
+            snap == null || snap.price() == null ? null : "nbbo_mid",
+            "vix_close",
+            vixClose(vix),
+            "vix_date",
+            vixDateStr(vix),
+            "expiry",
+            expiry == null ? null : expiry.toString(),
+            "max_contracts",
+            (long) BounceRules.maxContracts(symbol),
+            "decision",
+            null,
+            "rule_signal",
+            null,
+            "reason",
+            null);
+
+    String problem = snapshotProblem(snap, entryInstant, prevTradingDay);
+    if (problem != null) {
+      row.put("reason", problem);
+      return new V2Decision(symbol, null, expiry, null, null, row);
+    }
+
+    List<DailyClose> closes = snap.closes();
+    DailyClose last = closes.get(closes.size() - 1);
+    double price = snap.price().doubleValue();
+    double ema10 = BounceRules.ema10(closes.stream().map(DailyClose::close).toList());
+    String signal = BounceRules.decideV2(symbol, price, last.close(), ema10);
+    boolean stock = BounceRules.STOCKS.contains(symbol);
+    Double ratio =
+        stock ? alignedRatio(closes, spy == null ? null : spy.closes()) : Double.valueOf(1.0);
+    row.put("prev_close", last.close());
+    row.put("prev_close_date", last.date().toString());
+    row.put("change_pct", BounceRules.changePct(price, last.close()));
+    row.put("ema10", ema10);
+    row.put("closes_used", closes.size());
+    row.put("ratio", ratio);
+    row.put("rule_signal", signal);
+    if (signal == null) {
+      return new V2Decision(symbol, null, expiry, null, null, row);
+    }
+
+    VixGateResult gate = BounceRules.vixGate(signal, vixClose(vix), vixDate(vix), prevTradingDay);
+    String skip = null;
+    if (stock) {
+      // Only the explicit "clear" passes; a missing or empty answer is unknown.
+      String answer = earningsReasons.get(symbol);
+      skip =
+          answer == null
+              ? "earnings_unknown"
+              : EventDayActivities.EARNINGS_CLEAR.equals(answer) ? null : answer;
+    }
+    if (skip == null) {
+      skip = gate.skipReason();
+    }
+    if (skip == null && ratio == null) {
+      skip = "no_ratio";
+    }
+    if (skip == null && expiry == null) {
+      skip = "no_expiry";
+    }
+    if (skip != null) {
+      row.put("reason", skip);
+      return new V2Decision(symbol, null, expiry, null, null, row);
+    }
+
+    row.put("decision", signal);
+    row.put("size_multiplier", gate.multiplier());
+    row.put("size_reason", gate.sizeReason());
+    BigDecimal targetPremium =
+        BigDecimal.valueOf(BounceRules.targetPremium(price, ratio))
+            .setScale(4, RoundingMode.HALF_UP);
+    row.put("target_premium", targetPremium);
+    return new V2Decision(
+        symbol,
+        signal,
+        expiry,
+        new SizeDecision(gate.multiplier(), gate.sizeReason()),
+        targetPremium,
+        row);
+  }
+
+  /** Why a snapshot cannot be used, or null when it can. Same limits as the v1 checks. */
+  private static String snapshotProblem(
+      UnderlyingSnapshot snap, Instant entryInstant, LocalDate prevTradingDay) {
+    if (snap == null) {
+      return "activity_failed";
+    }
+    if (snap.reason() != null) {
+      return snap.reason();
+    }
+    if (snap.price() == null) {
+      return "no_price";
+    }
+    if (snap.priceAt() == null
+        || snap.priceAt().toInstant().isBefore(entryInstant.minus(Duration.ofSeconds(60)))) {
+      return "stale_price";
+    }
+    if (snap.priceAt().toInstant().isAfter(entryInstant.plus(MAX_LATE_START))) {
+      return "late_price";
+    }
+    List<DailyClose> closes = snap.closes();
+    if (closes == null || closes.isEmpty()) {
+      return "no_closes";
+    }
+    return prevTradingDay.equals(closes.get(closes.size() - 1).date()) ? null : "stale_closes";
+  }
+
+  /**
+   * {@link BounceRules#moveRatio} over the last 61 closes, or null unless the stock and SPY have
+   * those closes on exactly the same days.
+   */
+  static Double alignedRatio(List<DailyClose> stock, List<DailyClose> spy) {
+    int n = BounceRules.RATIO_WINDOW;
+    if (stock == null || spy == null || stock.size() < n || spy.size() < n) {
+      return null;
+    }
+    List<DailyClose> a = stock.subList(stock.size() - n, stock.size());
+    List<DailyClose> b = spy.subList(spy.size() - n, spy.size());
+    if (!a.stream()
+        .map(DailyClose::date)
+        .toList()
+        .equals(b.stream().map(DailyClose::date).toList())) {
+      return null;
+    }
+    return BounceRules.moveRatio(
+        a.stream().map(DailyClose::close).toList(), b.stream().map(DailyClose::close).toList());
+  }
+
+  /** When the list cannot be read every stock is skipped as {@code earnings_list_unreadable}. */
+  private Map<String, String> readEarnings(LocalDate today) {
+    try {
+      Map<String, String> reasons = earnings.earningsSkipReasons(BounceRules.STOCKS, today);
+      return reasons == null ? Map.of() : reasons;
+    } catch (ActivityFailure e) {
+      Map<String, String> unreadable = new LinkedHashMap<>();
+      BounceRules.STOCKS.forEach(symbol -> unreadable.put(symbol, "earnings_list_unreadable"));
+      return unreadable;
+    }
+  }
+
+  private static <T> T orNull(Promise<T> read) {
+    try {
+      return read.get();
+    } catch (ActivityFailure e) {
+      return null;
+    }
+  }
+
+  private static Map<String, Object> entryMark(String symbol, ContractPick pick) {
+    if (pick == null) {
+      return subject("symbol", symbol, "mark", "entry", "occ", null, "reason", "activity_failed");
+    }
+    return subject(
+        "symbol", symbol,
+        "mark", "entry",
+        "occ", pick.occ(),
+        "bid", pick.bid(),
+        "ask", pick.ask(),
+        "mid", pick.mid(),
+        "quote_at", pick.quoteAt(),
+        "pick_basis", pick.reason() == null ? "quote_mid" : null,
+        "reason", pick.reason());
+  }
+
+  private BounceEntryWorkflowInput entryInput(
+      LocalDate today,
+      String symbol,
+      String right,
+      ContractPick pick,
+      LocalDate expiry,
+      SizeDecision size,
+      Instant scheduledExit,
+      Instant entryInstant,
+      String brokerTarget) {
+    BounceEntryWorkflowInput entry = new BounceEntryWorkflowInput();
+    entry.setTenantId(input.getTenantId());
+    entry.setStrategyId(input.getStrategyId());
+    entry.setEtDate(today.toString());
+    entry.setSymbol(symbol);
+    entry.setRight(right);
+    entry.setOcc(pick.occ());
+    entry.setExpiry(expiry.toString());
+    entry.setDecisionTimeBid(pick.bid());
+    entry.setDecisionTimeAsk(pick.ask());
+    entry.setSizeMultiplier(BigDecimal.valueOf(size.multiplier()));
+    entry.setSizeReason(size.reason());
+    entry.setScheduledExitAt(scheduledExit.toString());
+    entry.setCancelAt(entryInstant.plus(BounceRules.ENTRY_WINDOW).toString());
+    entry.setBrokerTarget(brokerTarget);
+    return entry;
+  }
+
+  /** The +2m, +4m and next-open quotes, only for symbols with a signal and a valid contract. */
+  private void followUpMarks(List<FundSignal> signals, LocalDate nextTradingDay) {
     if (!signals.isEmpty()) {
       // +2m mark
       Workflow.sleep(MARK_INTERVAL);
@@ -500,8 +890,6 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
         logAudit(KIND_QUOTE, quoteFromResult(sig.symbol(), "next_open", sig.occ(), qn));
       }
     }
-
-    return "decided";
   }
 
   /** Starts the fund's entry without waiting for it. It outlives this session. */

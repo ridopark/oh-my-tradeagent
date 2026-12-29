@@ -18,7 +18,7 @@ public final class BounceEntryWorkflowInput {
   /** ISO trading date in ET (e.g. "2026-12-24"). */
   private String etDate;
 
-  /** Fund ticker: "SPY" or "QQQ". */
+  /** Ticker, one of {@code BounceRules.SYMBOLS}. */
   private String symbol;
 
   /** Option right: "C" or "P". */

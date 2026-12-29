@@ -51,7 +51,7 @@ import org.mockito.Mockito;
 
 /**
  * BounceSessionWorkflow: skip filters, decision rows per fund, signal-day marks, and error
- * handling.
+ * handling. Covers the v1 rules; v2 is in {@link BounceSessionV2RulesTest}.
  */
 class BounceSessionWorkflowImplTest {
 
@@ -109,7 +109,7 @@ class BounceSessionWorkflowImplTest {
 
     Worker core = env.newWorker(CORE_QUEUE);
     core.registerWorkflowImplementationTypes(
-        BounceSessionWorkflowImpl.class, RecordingBounceEntryWorkflowImpl.class);
+        V1RulesSession.class, RecordingBounceEntryWorkflowImpl.class);
     RecordingBounceEntryWorkflowImpl.STARTED.clear();
     core.registerActivitiesImplementations(audit, strategy, calendar, eventDay, condorDay);
     env.newWorker(MD_QUEUE).registerActivitiesImplementations(bounceMarket, optionQuote);
@@ -975,7 +975,7 @@ class BounceSessionWorkflowImplTest {
     when(pinnedOptionQuote.getOptionQuote(any())).thenReturn(okQuote());
 
     Worker pinnedCore = pinnedEnv.newWorker(CORE_QUEUE);
-    pinnedCore.registerWorkflowImplementationTypes(BounceSessionWorkflowImpl.class);
+    pinnedCore.registerWorkflowImplementationTypes(V1RulesSession.class);
     pinnedCore.registerActivitiesImplementations(
         pinnedAudit, pinnedStrategy, pinnedCalendar, pinnedEventDay, pinnedCondorDay);
     pinnedEnv
@@ -1053,6 +1053,14 @@ class BounceSessionWorkflowImplTest {
   // --- Paper orders (PLAN-2026-12-24 Phase 3) ---
 
   /** Records what the session handed over instead of buying. */
+  /** Takes the path of a session started before the v2 rules were deployed. */
+  public static class V1RulesSession extends BounceSessionWorkflowImpl {
+    @Override
+    int rulesVersion() {
+      return Workflow.DEFAULT_VERSION;
+    }
+  }
+
   public static class RecordingBounceEntryWorkflowImpl implements BounceEntryWorkflow {
     static final Map<String, BounceEntryWorkflowInput> STARTED =
         Collections.synchronizedMap(new LinkedHashMap<>());
