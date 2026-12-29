@@ -669,7 +669,7 @@ State on 2026-12-19:
 | Event-day skip | Done: built (#1113, #1115) and set on `staging_paper`. |
 | Size and volume filters | Done: built (#1117) and set on `staging_paper` (settings version 10). |
 | First live session with the new volume reads | Open. Check the audit log after the open on 2026-12-21 for `_unavailable` details. |
-| Extend `econ-release-dates.txt` before 2027-10-31, and check its 2027 dates against the published calendars | Open. |
+| Extend `econ-release-dates.txt` before 2027-12-31, and check its 2027 dates against the published calendars | Open. |
 | Keep `large-cap-tickers.txt` current | Open, by hand. |
 | Forward test `watchlist-forward-v1` | Ended by the operator on 2026-12-19. |
 | A cap on trades per day or total open exposure | Open. Today only the general caps apply. |
