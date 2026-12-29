@@ -110,3 +110,14 @@ likely answer even for a good strategy; it means "not known", not "nearly passed
 ---- Locked at tag `closing-bell-bounce-paper-v2` = `________` ----
 
 Fill at tag time: merge SHA, deploy digest, date of the config CAS (version 3 → 4), FIRST_COUNTED_DAY.
+
+## Amendment 1, 2026-12-29 (operator decision, after the lock)
+
+The lock says a missing earnings date is "never replaced by an estimate". The operator changed that for 2027: each stock's 2026 dates are
+moved forward 364 days, and that week plus the week before and after is blocked for the stock until the company announces its date. The
+block is then replaced by the one confirmed day. Days outside the blocks are open for that stock through 2027-12-31.
+
+- Basis: of 50 reports in 2025-2026, 33 fell exactly 364 days after the year before; all 50 fell inside such a three-week block.
+- Remaining risk: a report outside its block would be bought blind. If that happens, the trade still counts and is noted in the result.
+- Decided before any stock trade had filled (only SPY and QQQ puts on 2026-12-29), so no result could have influenced it.
+- The entry, exit, size and symbol rules, the counting and the verdict are unchanged. The tag still marks the original text.
