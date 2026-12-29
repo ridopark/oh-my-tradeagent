@@ -27,6 +27,8 @@ public class EventDayActivitiesImpl implements EventDayActivities {
 
   private volatile Calendar calendar;
 
+  private volatile EarningsCalendar earningsCalendar;
+
   @Override
   public String scheduledEventReason(LocalDate etDate) {
     Calendar c = calendar;
@@ -96,7 +98,7 @@ public class EventDayActivitiesImpl implements EventDayActivities {
      *   <li>{@code earnings_unknown} — no {@code through} line for this symbol.
      *   <li>{@code earnings_calendar_expired} — {@code etDate} is strictly after the symbol's
      *       {@code through}.
-     *   <li>{@code null} — the date is within the covered range and no entry matches.
+     *   <li>{@link #EARNINGS_CLEAR} — the date is within the covered range and no entry matches.
      * </ul>
      */
     Map<String, String> earningsSkipReasons(List<String> symbols, LocalDate etDate) {
@@ -110,7 +112,7 @@ public class EventDayActivitiesImpl implements EventDayActivities {
         } else if (dates.getOrDefault(sym, List.of()).contains(etDate)) {
           result.put(sym, "earnings_tonight");
         } else {
-          result.put(sym, null);
+          result.put(sym, EARNINGS_CLEAR);
         }
       }
       return Collections.unmodifiableMap(result);
@@ -156,6 +158,16 @@ public class EventDayActivitiesImpl implements EventDayActivities {
     Map<String, List<LocalDate>> immutableDates = new HashMap<>();
     dates.forEach((k, v) -> immutableDates.put(k, List.copyOf(v)));
     return new EarningsCalendar(Map.copyOf(throughs), Map.copyOf(immutableDates));
+  }
+
+  @Override
+  public Map<String, String> earningsSkipReasons(List<String> symbols, LocalDate etDate) {
+    EarningsCalendar ec = earningsCalendar;
+    if (ec == null) {
+      ec = loadEarnings(readLines(EARNINGS_RESOURCE));
+      earningsCalendar = ec;
+    }
+    return ec.earningsSkipReasons(symbols, etDate);
   }
 
   private static Iterable<String> readLines(String resource) {

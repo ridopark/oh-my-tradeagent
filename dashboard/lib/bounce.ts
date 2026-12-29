@@ -276,6 +276,9 @@ export function decisionReasonText(reason: string | null): string | null {
       return "Couldn't read market data.";
     case "vix_above_19":
       return "VIX above 19, no put";
+    case "vix_missing":
+    case "vix_stale":
+      return "VIX unavailable, no put";
     case "earnings_tonight":
       return "Earnings tonight, no trade";
     case "earnings_unknown":

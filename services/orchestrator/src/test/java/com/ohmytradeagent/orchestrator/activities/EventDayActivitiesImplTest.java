@@ -78,14 +78,14 @@ class EventDayActivitiesImplTest {
   /**
    * earningsSkipReasons happy-path: AAPL has a date listed for the query date → earnings_tonight;
    * NVDA has a through that has expired → earnings_calendar_expired; a symbol with no through line
-   * → earnings_unknown; a date in coverage and not listed → null.
+   * → earnings_unknown; a date in coverage and not listed → clear.
    */
   @Test
   void earningsSkipReasons_happyPath() {
     // AAPL: through 2027-02-15, date 2027-01-28 listed
     // NVDA: through 2027-01-15 (expired for 2027-01-28)
     // GOOGL: no through line (unknown)
-    // MSFT: through 2027-02-15, no date on 2027-01-28 → null (clear)
+    // MSFT: through 2027-02-15, no date on 2027-01-28 → clear
     List<String> lines =
         List.of(
             "# earnings dates",
@@ -100,7 +100,7 @@ class EventDayActivitiesImplTest {
     assertThat(result.get("AAPL")).isEqualTo("earnings_tonight");
     assertThat(result.get("NVDA")).isEqualTo("earnings_calendar_expired");
     assertThat(result.get("GOOGL")).isEqualTo("earnings_unknown");
-    assertThat(result.get("MSFT")).isNull();
+    assertThat(result.get("MSFT")).isEqualTo(EventDayActivities.EARNINGS_CLEAR);
   }
 
   /** A date that falls on the last day of the through range (≤ through) → not expired. */
@@ -110,8 +110,8 @@ class EventDayActivitiesImplTest {
     LocalDate etDate = LocalDate.parse("2027-01-28");
     Map<String, String> result =
         EventDayActivitiesImpl.loadEarnings(lines).earningsSkipReasons(List.of("AAPL"), etDate);
-    // On the through date itself: covered (≤ through), no date listed → null
-    assertThat(result.get("AAPL")).isNull();
+    // On the through date itself: covered (≤ through), no date listed → clear
+    assertThat(result.get("AAPL")).isEqualTo(EventDayActivities.EARNINGS_CLEAR);
   }
 
   /** A line with more than two tokens is a malformed line and must throw. */

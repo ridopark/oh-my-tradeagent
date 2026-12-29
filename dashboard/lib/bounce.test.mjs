@@ -193,6 +193,11 @@ test("decisionReasonText: vix_above_19", () => {
   assert.equal(decisionReasonText("vix_above_19"), "VIX above 19, no put");
 });
 
+test("decisionReasonText: a put skipped because VIX is missing or old", () => {
+  assert.equal(decisionReasonText("vix_missing"), "VIX unavailable, no put");
+  assert.equal(decisionReasonText("vix_stale"), "VIX unavailable, no put");
+});
+
 test("decisionReasonText: earnings_tonight", () => {
   assert.equal(decisionReasonText("earnings_tonight"), "Earnings tonight, no trade");
 });

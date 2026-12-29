@@ -121,7 +121,7 @@ public final class BounceRules {
   private static final int RATIO_SCALE = 3;
 
   /** Number of closes required to compute one move ratio (61 → 60 returns). */
-  private static final int RATIO_WINDOW = 61;
+  public static final int RATIO_WINDOW = 61;
 
   /** Minimum calendar days from today to a stock weekly expiry. */
   private static final int STOCK_MIN_EXPIRY_DAYS = 3;
