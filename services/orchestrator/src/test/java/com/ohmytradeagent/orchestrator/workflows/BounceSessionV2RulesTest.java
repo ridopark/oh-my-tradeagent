@@ -31,8 +31,11 @@ import com.ohmytradeagent.orchestrator.workflows.BounceSessionWorkflowImplTest.R
 import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
+import io.temporal.testing.WorkflowReplayer;
 import io.temporal.worker.Worker;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -46,6 +49,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -222,6 +226,35 @@ class BounceSessionV2RulesTest {
         .containsEntry("reason", reason);
     verify(market, never()).pickContract(eq(symbol), anyString(), any(), any());
     assertThat(started(symbol)).isNull();
+  }
+
+  // --- sessions started before a deploy ---
+
+  private static final String V2_FIXTURE = "temporal/replay/bounce-session-v2-history.json";
+
+  /**
+   * A v2 session recorded before the closes were read ahead of the entry minute replays unchanged:
+   * nine closes+price reads at the entry, two signals, two entries.
+   */
+  @Test
+  void sessionRecordedBeforeThePrefetchReplaysClean() throws Exception {
+    WorkflowReplayer.replayWorkflowExecutionFromResource(
+        V2_FIXTURE, BounceSessionWorkflowImpl.class);
+  }
+
+  /** One-shot generator; only meaningful on code without the change it guards. */
+  @Test
+  @EnabledIfSystemProperty(named = "generate.bounce.v2.fixture", matches = "true")
+  void regenerateV2Fixture() throws Exception {
+    snapshot("SPY", call(1.0));
+    snapshot("AAPL", call(2.0));
+    run();
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED).hasSize(2);
+    Files.writeString(
+        Path.of("src/test/resources", V2_FIXTURE),
+        env.getWorkflowClient()
+            .fetchHistory("t-staging_paper/s-bounce_v1/bounce-session/x")
+            .toJson(true));
   }
 
   // --- nine symbols ---
