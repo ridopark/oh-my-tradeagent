@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.ohmytradeagent.contract.AuditEvent;
 import com.ohmytradeagent.contract.OptionQuoteResult;
+import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.contract.activities.BounceMarketActivity;
 import com.ohmytradeagent.contract.activities.BounceMarketActivity.ContractPick;
 import com.ohmytradeagent.contract.activities.BounceMarketActivity.DailyClose;
@@ -31,8 +32,11 @@ import com.ohmytradeagent.orchestrator.workflows.BounceSessionWorkflowImplTest.R
 import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
+import io.temporal.testing.WorkflowReplayer;
 import io.temporal.worker.Worker;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -46,6 +50,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -154,8 +159,25 @@ class BounceSessionV2RulesTest {
     return at("99.70", closes(-2.0));
   }
 
+  /** The same data whichever way it is read: closes ahead plus price, or both at the entry. */
   private void snapshot(String symbol, UnderlyingSnapshot s) {
+    lenient()
+        .when(market.dailyCloses(symbol, BounceSessionWorkflowImpl.CLOSES))
+        .thenReturn(s.closes());
     lenient().when(market.underlying(symbol, BounceSessionWorkflowImpl.CLOSES)).thenReturn(s);
+    lenient()
+        .when(market.underlying(symbol, 0))
+        .thenReturn(
+            new UnderlyingSnapshot(
+                s.price(), s.bid(), s.ask(), s.priceAt(), List.of(), s.reason()));
+  }
+
+  /** Every read of this symbol fails. */
+  private void down(String symbol) {
+    lenient()
+        .when(market.dailyCloses(eq(symbol), anyInt()))
+        .thenThrow(new RuntimeException("down"));
+    lenient().when(market.underlying(eq(symbol), anyInt())).thenThrow(new RuntimeException("down"));
   }
 
   private void vix(double close) {
@@ -182,6 +204,10 @@ class BounceSessionV2RulesTest {
   }
 
   private void run() {
+    assertThat(runForResult()).isEqualTo("decided");
+  }
+
+  private String runForResult() {
     BounceSessionWorkflow wf =
         env.getWorkflowClient()
             .newWorkflowStub(
@@ -190,8 +216,7 @@ class BounceSessionV2RulesTest {
                     .setTaskQueue(CORE_QUEUE)
                     .setWorkflowId("t-staging_paper/s-bounce_v1/bounce-session/x")
                     .build());
-    assertThat(wf.run(new BounceSessionWorkflowInput("staging_paper", "bounce_v1")))
-        .isEqualTo("decided");
+    return wf.run(new BounceSessionWorkflowInput("staging_paper", "bounce_v1"));
   }
 
   private List<Map<String, Object>> rows(String kind) {
@@ -222,6 +247,35 @@ class BounceSessionV2RulesTest {
         .containsEntry("reason", reason);
     verify(market, never()).pickContract(eq(symbol), anyString(), any(), any());
     assertThat(started(symbol)).isNull();
+  }
+
+  // --- sessions started before a deploy ---
+
+  private static final String V2_FIXTURE = "temporal/replay/bounce-session-v2-history.json";
+
+  /**
+   * A v2 session recorded before the closes were read ahead of the entry minute replays unchanged:
+   * nine closes+price reads at the entry, two signals, two entries.
+   */
+  @Test
+  void sessionRecordedBeforeThePrefetchReplaysClean() throws Exception {
+    WorkflowReplayer.replayWorkflowExecutionFromResource(
+        V2_FIXTURE, BounceSessionWorkflowImpl.class);
+  }
+
+  /** One-shot generator; only meaningful on code without the change it guards. */
+  @Test
+  @EnabledIfSystemProperty(named = "generate.bounce.v2.fixture", matches = "true")
+  void regenerateV2Fixture() throws Exception {
+    snapshot("SPY", call(1.0));
+    snapshot("AAPL", call(2.0));
+    run();
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED).hasSize(2);
+    Files.writeString(
+        Path.of("src/test/resources", V2_FIXTURE),
+        env.getWorkflowClient()
+            .fetchHistory("t-staging_paper/s-bounce_v1/bounce-session/x")
+            .toJson(true));
   }
 
   // --- nine symbols ---
@@ -259,8 +313,7 @@ class BounceSessionV2RulesTest {
 
   @Test
   void aFailedOrUnusableSymbolDoesNotStopTheOthers() {
-    when(market.underlying("MSFT", BounceSessionWorkflowImpl.CLOSES))
-        .thenThrow(new RuntimeException("down"));
+    down("MSFT");
     snapshot("NVDA", new UnderlyingSnapshot(null, null, null, AT_ENTRY, closes(1.0), null));
     snapshot("AMZN", at("100.20", List.of()));
     snapshot("AAPL", call(2.0));
@@ -272,6 +325,59 @@ class BounceSessionV2RulesTest {
     assertThat(decision("NVDA")).containsEntry("reason", "no_price");
     assertThat(decision("AMZN")).containsEntry("reason", "no_closes");
     assertThat(started("AAPL")).isNotNull();
+  }
+
+  // --- closes read ahead of the entry minute ---
+
+  @Test
+  void closesAreReadAhead_soTheEntryReadsOnlyPrices() {
+    snapshot("SPY", call(1.0));
+
+    run();
+
+    verify(market, times(9)).dailyCloses(anyString(), eq(BounceSessionWorkflowImpl.CLOSES));
+    verify(market, times(9)).underlying(anyString(), eq(0));
+    verify(market, never()).underlying(anyString(), eq(BounceSessionWorkflowImpl.CLOSES));
+    org.mockito.InOrder order = Mockito.inOrder(market);
+    order.verify(market, times(9)).dailyCloses(anyString(), anyInt());
+    order.verify(market, times(9)).underlying(anyString(), anyInt());
+    assertThat(started("SPY")).isNotNull();
+    assertThat(decision("SPY")).containsEntry("closes_used", 120);
+  }
+
+  @Test
+  void aSymbolWithoutUsableClosesAhead_isReadInFullAtTheEntry() {
+    snapshot("SPY", call(1.0));
+    snapshot("QQQ", call(1.0));
+    snapshot("AAPL", call(2.0));
+    when(market.dailyCloses(eq("SPY"), anyInt())).thenThrow(new RuntimeException("down"));
+    when(market.dailyCloses(eq("QQQ"), anyInt())).thenReturn(List.of());
+    // Ends a day early: yesterday's bar was not there yet.
+    when(market.dailyCloses(eq("AAPL"), anyInt())).thenReturn(closes(2.0).subList(0, 119));
+
+    run();
+
+    for (String s : List.of("SPY", "QQQ", "AAPL")) {
+      verify(market).underlying(s, BounceSessionWorkflowImpl.CLOSES);
+      assertThat(started(s)).as(s).isNotNull();
+    }
+    verify(market).underlying("MSFT", 0);
+  }
+
+  @Test
+  void switchedOffBetweenTheEarlyStartAndTheEntry_buysNothing() {
+    StrategyConfig on =
+        BounceSessionWorkflowImplTest.bounceConfig()
+            .withBouncePlaceOrders(true)
+            .withNextSessionExitEt("09:45");
+    StrategyConfig off = BounceSessionWorkflowImplTest.bounceConfig().withEnabled(false);
+    when(strategy.get("staging_paper", "bounce_v1")).thenReturn(on, off);
+    snapshot("SPY", call(1.0));
+
+    assertThat(runForResult()).isEqualTo("skip:strategy_disabled");
+
+    assertThat(RecordingBounceEntryWorkflowImpl.STARTED).isEmpty();
+    verify(market, never()).underlying(anyString(), anyInt());
   }
 
   // --- targets, expiries, children ---
@@ -424,8 +530,7 @@ class BounceSessionV2RulesTest {
 
   @Test
   void noSpyCloses_meansNoRatio_andNoStockTrade() {
-    when(market.underlying("SPY", BounceSessionWorkflowImpl.CLOSES))
-        .thenThrow(new RuntimeException("down"));
+    down("SPY");
     snapshot("TSLA", call(2.0));
 
     run();

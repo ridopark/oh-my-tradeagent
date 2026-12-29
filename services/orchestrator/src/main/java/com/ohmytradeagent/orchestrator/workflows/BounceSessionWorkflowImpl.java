@@ -238,6 +238,13 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
 
     Map<String, String> earningsReasons = rules >= 1 ? readEarnings(today) : Map.of();
 
+    // Closes are final since yesterday, so they are read well before the entry minute. A symbol
+    // missing here gets its second chance with the price read.
+    boolean prefetch =
+        rules >= 1 && Workflow.getVersion("bounce-prefetch-v1", Workflow.DEFAULT_VERSION, 1) >= 1;
+    Map<String, List<DailyClose>> closesAhead =
+        prefetch ? readClosesAhead(prevTradingDay) : Map.of();
+
     // Sleep to entry.
     Duration untilEntry = calendar.durationUntilEodCloseEt(entryTime);
     if (untilEntry != null && untilEntry.compareTo(Duration.ZERO) > 0) {
@@ -251,6 +258,14 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       return skip("late_start");
     }
 
+    if (prefetch) {
+      // The session starts minutes early, so a switch turned off in between must still count.
+      config = strategy.get(in.getTenantId(), in.getStrategyId());
+      if (Boolean.FALSE.equals(config.getEnabled())) {
+        return skip("strategy_disabled");
+      }
+    }
+
     if (rules >= 1) {
       return runV2(
           config,
@@ -261,7 +276,8 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
           prevTradingDay,
           nextTradingDay,
           vix,
-          earningsReasons);
+          earningsReasons,
+          closesAhead);
     }
 
     // --- v1 rules, kept for sessions started before the v2 deploy ---
@@ -535,13 +551,16 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       LocalDate prevTradingDay,
       LocalDate nextTradingDay,
       VixClose vix,
-      Map<String, String> earningsReasons) {
+      Map<String, String> earningsReasons,
+      Map<String, List<DailyClose>> closesAhead) {
     Map<String, Promise<UnderlyingSnapshot>> reads = new LinkedHashMap<>();
     for (String symbol : BounceRules.SYMBOLS) {
-      reads.put(symbol, Async.function(bounceMarket::underlying, symbol, CLOSES));
+      int closes = closesAhead.containsKey(symbol) ? 0 : CLOSES;
+      reads.put(symbol, Async.function(bounceMarket::underlying, symbol, closes));
     }
     Map<String, UnderlyingSnapshot> snapshots = new LinkedHashMap<>();
-    reads.forEach((symbol, read) -> snapshots.put(symbol, orNull(read)));
+    reads.forEach(
+        (symbol, read) -> snapshots.put(symbol, withCloses(orNull(read), closesAhead.get(symbol))));
 
     boolean ordersOn =
         Workflow.getVersion("bounce-orders-v1", Workflow.DEFAULT_VERSION, 1) >= 1
@@ -803,6 +822,33 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       BounceRules.STOCKS.forEach(symbol -> unreadable.put(symbol, "earnings_list_unreadable"));
       return unreadable;
     }
+  }
+
+  /** Closes per symbol, only where they reach through the previous trading day. */
+  private Map<String, List<DailyClose>> readClosesAhead(LocalDate prevTradingDay) {
+    Map<String, Promise<List<DailyClose>>> reads = new LinkedHashMap<>();
+    for (String symbol : BounceRules.SYMBOLS) {
+      reads.put(symbol, Async.function(bounceMarket::dailyCloses, symbol, CLOSES));
+    }
+    Map<String, List<DailyClose>> out = new LinkedHashMap<>();
+    reads.forEach(
+        (symbol, read) -> {
+          List<DailyClose> closes = orNull(read);
+          if (closes != null
+              && !closes.isEmpty()
+              && prevTradingDay.equals(closes.get(closes.size() - 1).date())) {
+            out.put(symbol, closes);
+          }
+        });
+    return out;
+  }
+
+  /** The price read with the closes read ahead of it, or the snapshot as it is without them. */
+  private static UnderlyingSnapshot withCloses(UnderlyingSnapshot snap, List<DailyClose> closes) {
+    return snap == null || closes == null
+        ? snap
+        : new UnderlyingSnapshot(
+            snap.price(), snap.bid(), snap.ask(), snap.priceAt(), closes, snap.reason());
   }
 
   private static <T> T orNull(Promise<T> read) {

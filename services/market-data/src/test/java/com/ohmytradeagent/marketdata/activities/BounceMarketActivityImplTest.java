@@ -114,6 +114,36 @@ class BounceMarketActivityImplTest {
   }
 
   @Test
+  void underlying_zeroCloses_readsOnlyThePrice() {
+    when(provider.latestEquityQuote("SPY"))
+        .thenReturn(
+            new Quote(
+                "SPY",
+                new BigDecimal("580.00"),
+                new BigDecimal("580.50"),
+                new BigDecimal("581.00"),
+                NOW.minusSeconds(5).atOffset(ZoneOffset.UTC)));
+
+    UnderlyingSnapshot result = activity.underlying("SPY", 0);
+
+    assertThat(result.reason()).isNull();
+    assertThat(result.price()).isNotNull();
+    assertThat(result.closes()).isEmpty();
+    org.mockito.Mockito.verify(provider, org.mockito.Mockito.never())
+        .dailyCloses(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt());
+  }
+
+  @Test
+  void dailyCloses_keepsTheMostRecent() {
+    DailyClose older = new DailyClose(LocalDate.of(2026, 12, 20), 578.0);
+    DailyClose newer = new DailyClose(LocalDate.of(2026, 12, 21), 581.0);
+    when(provider.dailyCloses("SPY", 1)).thenReturn(List.of(older, newer));
+
+    assertThat(activity.dailyCloses("SPY", 1)).containsExactly(newer);
+  }
+
+  @Test
   void underlying_success_returnsPriceAndCloses() {
     OffsetDateTime freshAt = NOW.minusSeconds(5).atOffset(ZoneOffset.UTC);
     when(provider.latestEquityQuote("SPY"))
