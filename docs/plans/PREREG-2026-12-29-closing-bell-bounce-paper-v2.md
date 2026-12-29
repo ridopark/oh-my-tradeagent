@@ -1,4 +1,4 @@
-# PREREG — Closing Bell Bounce, paper forward test v2 (DRAFT)
+# PREREG — Closing Bell Bounce, paper forward test v2
 
 Written 2026-12-29 before the first v2 order. Locked by the git tag `closing-bell-bounce-paper-v2` (to be placed on the merge commit of
 the v2 rules PR). Anything below the "Locked" line changes only by a new PREREG with its own tag and start date.
@@ -49,7 +49,7 @@ rules as the operator set them on 2026-12-29 11:40 CT. The question: does buying
 | Expiry, SPY/QQQ | first trading day at least 4 calendar days out (unchanged from v1) |
 | Expiry, stocks | the weekly expiry (last trading day of its week) at least 3 calendar days out whose distance is closest to QQQ's; tie → earlier |
 | Skip days | Fed decision, CPI, jobs report, early-close days (packaged calendars; past their `through` date → skip, recorded) |
-| Earnings | a stock is not bought on the trading day before its own earnings reaction (`scripts/data/earnings-dates.txt`, operator-checked from investor-relations pages). A stock whose next date is not covered by the list is SKIPPED and recorded, never traded blind |
+| Earnings | a stock is not bought on the trading day before its own earnings reaction (`scripts/data/earnings-dates.txt`, operator-checked from investor-relations pages). A stock whose next date is not covered by the list is SKIPPED and recorded, never traded blind. At the start all seven are marked clear through 2027-01-15; none had announced a report before that |
 | Size | 4 % of account equity a trade (`capital_weight` 0.04), no daily limit (`max_positions` 9, a soft cap under concurrency) |
 | Contract limits (paper) | SPY 100, QQQ 50, each stock 25 contracts. The page figure above has no such limits |
 | Order | limit at the ask, one re-peg to the live ask after 60 s (≤ +10 %), cancel at 15:59 ET; sale at 09:45 ET by limit then market after 60 s |
