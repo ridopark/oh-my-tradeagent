@@ -66,6 +66,17 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
     return "pos:" + tenantId + ":" + strategyId + ":" + occ;
   }
 
+  /**
+   * Both spellings a position may be registered under: the padded 21-char form most strategies use,
+   * and the compact broker form the bounce uses. The two are identical for a 6-letter root.
+   */
+  private static Set<String> spellings(String occ) {
+    Set<String> both = new LinkedHashSet<>();
+    both.add(occ);
+    both.add(OccSymbol.compact(occ));
+    return both;
+  }
+
   static String visibilityQuery(String tenantId, String strategyId, String occ) {
     return String.format(
         "TenantStrategy = '%s' AND ContractSymbol = '%s' AND ExecutionStatus = '%s' AND WorkflowType = '%s'",
@@ -206,13 +217,15 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
     // masked genuine orphan). A per-owner query failure is contained below (skip that owner).
     try {
       Set<String> ownerWfIds = new LinkedHashSet<>();
-      ScanOptions opts =
-          ScanOptions.scanOptions().match("pos:" + tenantId + ":*:" + occPadded).count(256).build();
-      try (Cursor<String> cursor = redis.scan(opts)) {
-        while (cursor.hasNext()) {
-          String wfId = redis.opsForValue().get(cursor.next());
-          if (wfId != null) {
-            ownerWfIds.add(wfId);
+      for (String occ : spellings(occPadded)) {
+        ScanOptions opts =
+            ScanOptions.scanOptions().match("pos:" + tenantId + ":*:" + occ).count(256).build();
+        try (Cursor<String> cursor = redis.scan(opts)) {
+          while (cursor.hasNext()) {
+            String wfId = redis.opsForValue().get(cursor.next());
+            if (wfId != null) {
+              ownerWfIds.add(wfId);
+            }
           }
         }
       }
@@ -227,17 +240,19 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
         if (sid == null || sid.isBlank()) {
           continue;
         }
-        try (Stream<WorkflowExecutionMetadata> stream =
-            workflowClient.listExecutions(visibilityQuery(tenantId, sid, occPadded))) {
-          stream.forEach(meta -> ownerWfIds.add(meta.getExecution().getWorkflowId()));
-        } catch (RuntimeException e) {
-          log.warn(
-              "sumRunningOwnerRemainingQtyForOcc visibility union failed tenant={} sid={} occ={}"
-                  + " err={}",
-              tenantId,
-              sid,
-              occPadded,
-              e.getMessage());
+        for (String occ : spellings(occPadded)) {
+          try (Stream<WorkflowExecutionMetadata> stream =
+              workflowClient.listExecutions(visibilityQuery(tenantId, sid, occ))) {
+            stream.forEach(meta -> ownerWfIds.add(meta.getExecution().getWorkflowId()));
+          } catch (RuntimeException e) {
+            log.warn(
+                "sumRunningOwnerRemainingQtyForOcc visibility union failed tenant={} sid={} occ={}"
+                    + " err={}",
+                tenantId,
+                sid,
+                occ,
+                e.getMessage());
+          }
         }
       }
       long sum = 0L;
@@ -341,18 +356,23 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
 
   /**
    * The proven #323 Visibility-equality probe: is any RUNNING PositionWorkflow on {@code (tenantId,
-   * strategyId)} managing {@code occPadded}? Runs ONE {@code TenantStrategy='...' AND
-   * ContractSymbol = occPadded} equality query and closes the gRPC paging stream
-   * (try-with-resources) per the idiom in {@link AccountKillSwitchCascadeActivitiesImpl} / {@link
-   * AccountPnlActivitiesImpl}. Shared by the tenant-scoped {@link #hasRunningOwnerForOcc} and the
-   * account-scoped {@link #hasRunningOwnerForOccOnAccount} so the two never drift. Exceptions
-   * propagate to the caller's best-effort catch.
+   * strategyId)} managing {@code occPadded}? Runs one {@code TenantStrategy='...' AND
+   * ContractSymbol = ...} equality query per {@link #spellings spelling} and closes the gRPC paging
+   * stream (try-with-resources) per the idiom in {@link AccountKillSwitchCascadeActivitiesImpl} /
+   * {@link AccountPnlActivitiesImpl}. Shared by the tenant-scoped {@link #hasRunningOwnerForOcc}
+   * and the account-scoped {@link #hasRunningOwnerForOccOnAccount} so the two never drift.
+   * Exceptions propagate to the caller's best-effort catch.
    */
   private boolean anyRunningOwner(String tenantId, String strategyId, String occPadded) {
-    try (Stream<WorkflowExecutionMetadata> stream =
-        workflowClient.listExecutions(visibilityQuery(tenantId, strategyId, occPadded))) {
-      return stream.findAny().isPresent();
+    for (String occ : spellings(occPadded)) {
+      try (Stream<WorkflowExecutionMetadata> stream =
+          workflowClient.listExecutions(visibilityQuery(tenantId, strategyId, occ))) {
+        if (stream.findAny().isPresent()) {
+          return true;
+        }
+      }
     }
+    return false;
   }
 
   @Override
