@@ -33,7 +33,8 @@ public interface BounceMarketActivity {
    * trade/bar price; the audit row records this difference as {@code price_basis=nbbo_mid}.
    *
    * @param symbol underlying ticker (e.g. {@code SPY}, {@code QQQ})
-   * @param closes number of daily closes to return (result capped to this count)
+   * @param closes number of daily closes to return (result capped to this count); 0 reads the price
+   *     only, with an empty {@code closes} and no {@code no_closes} reason
    * @return snapshot with {@code reason=null} on success; {@code no_price} when the quote is
    *     unavailable, bid &lt;= 0, ask &lt;= 0, or ask &lt; bid; {@code stale_price} when the quote
    *     time is missing or older than 60 seconds (priceAt is still populated for the stale case so
@@ -41,6 +42,15 @@ public interface BounceMarketActivity {
    *     unavailable (price and priceAt are still populated)
    */
   UnderlyingSnapshot underlying(String symbol, int closes);
+
+  /**
+   * The closes half of {@link #underlying}, for reading ahead of the entry minute. They are final
+   * by then: today's partial bar is excluded.
+   *
+   * @return at most {@code closes} split-adjusted daily closes, oldest first; empty when
+   *     unavailable
+   */
+  List<DailyClose> dailyCloses(String symbol, int closes);
 
   /**
    * Picks the contract on {@code symbol}/{@code right}/{@code expiry} whose quote mid is closest to

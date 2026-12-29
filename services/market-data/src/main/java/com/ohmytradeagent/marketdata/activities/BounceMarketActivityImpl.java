@@ -111,15 +111,23 @@ public class BounceMarketActivityImpl implements BounceMarketActivity {
     BigDecimal bid = quote.bid();
     BigDecimal ask = quote.ask();
 
-    List<DailyClose> dailyCloses = provider.dailyCloses(symbol, closes);
-    // Cap to the requested count in case the provider returns more.
-    if (dailyCloses.size() > closes) {
-      dailyCloses = dailyCloses.subList(dailyCloses.size() - closes, dailyCloses.size());
+    if (closes == 0) {
+      return new UnderlyingSnapshot(price, bid, ask, priceAt, List.of(), null);
     }
+    List<DailyClose> dailyCloses = dailyCloses(symbol, closes);
     if (dailyCloses.isEmpty()) {
       return new UnderlyingSnapshot(price, bid, ask, priceAt, List.of(), "no_closes");
     }
     return new UnderlyingSnapshot(price, bid, ask, priceAt, dailyCloses, null);
+  }
+
+  @Override
+  public List<DailyClose> dailyCloses(String symbol, int closes) {
+    List<DailyClose> dailyCloses = provider.dailyCloses(symbol, closes);
+    // Cap to the requested count in case the provider returns more.
+    return dailyCloses.size() > closes
+        ? dailyCloses.subList(dailyCloses.size() - closes, dailyCloses.size())
+        : dailyCloses;
   }
 
   @Override

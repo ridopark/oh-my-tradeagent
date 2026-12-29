@@ -41,8 +41,8 @@ class BounceScheduleBootstrapperTest {
   }
 
   @Test
-  void fireTime_isEntryMinusOneMinute() {
-    assertThat(BounceScheduleBootstrapper.fireTime(bounce())).isEqualTo(LocalTime.of(15, 54));
+  void fireTime_isEntryMinusTenMinutes() {
+    assertThat(BounceScheduleBootstrapper.fireTime(bounce())).isEqualTo(LocalTime.of(15, 45));
   }
 
   @Test
@@ -68,7 +68,7 @@ class BounceScheduleBootstrapperTest {
     bootstrapper.runWith(client);
 
     verify(handle).delete();
-    verify(client).createSchedule(eq("bounce-v1-t-staging_paper-s-bounce_v1-1554"), any(), any());
+    verify(client).createSchedule(eq("bounce-v1-t-staging_paper-s-bounce_v1-1545"), any(), any());
   }
 
   @Test
@@ -93,10 +93,10 @@ class BounceScheduleBootstrapperTest {
     when(registry.list()).thenReturn(List.of(TS));
     when(registry.get("staging_paper", "bounce_v1")).thenReturn(bounce().withEnabled(false));
     ScheduleListDescription live = mock(ScheduleListDescription.class);
-    when(live.getScheduleId()).thenReturn("bounce-v1-t-staging_paper-s-bounce_v1-1554");
+    when(live.getScheduleId()).thenReturn("bounce-v1-t-staging_paper-s-bounce_v1-1545");
     when(client.listSchedules()).thenReturn(Stream.of(live));
     ScheduleHandle handle = mock(ScheduleHandle.class);
-    when(client.getHandle("bounce-v1-t-staging_paper-s-bounce_v1-1554")).thenReturn(handle);
+    when(client.getHandle("bounce-v1-t-staging_paper-s-bounce_v1-1545")).thenReturn(handle);
 
     bootstrapper.runWith(client);
 

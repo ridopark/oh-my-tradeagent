@@ -53,7 +53,9 @@ public class BounceScheduleBootstrapper implements ApplicationRunner {
 
   private static final Logger log = LoggerFactory.getLogger(BounceScheduleBootstrapper.class);
 
-  static final int LEAD_MINUTES = 1;
+  /** Room to read everything that does not need a live price, and to retry it, before the entry. */
+  static final int LEAD_MINUTES = 10;
+
   static final String TIME_ZONE = "America/New_York";
 
   private final WorkflowClient workflowClient;
