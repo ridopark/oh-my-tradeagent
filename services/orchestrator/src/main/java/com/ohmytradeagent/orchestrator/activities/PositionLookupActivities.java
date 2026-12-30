@@ -77,11 +77,10 @@ public interface PositionLookupActivities {
    * key is SINGLE-SLOT per (tenant, strategy, occ), so a sibling position on the same key evicts
    * the prior mapping and the cache alone under-counts (live: covered=5 while owners held 21+5).
    * Each union member is confirmed RUNNING via {@link #isPositionWorkflowRunning}, with remaining
-   * qty read from each owner's {@code positionState} query. A per-strategy Visibility failure
-   * degrades to the cache-derived set (an under-count pages — the safe direction). BEST-EFFORT /
-   * read-only: any error returns {@code 0L} (zero coverage → recon pages → safe degrade to today's
-   * behavior). {@code occPadded} must already be in the padded canonical form (see {@code
-   * OccSymbol.padded}).
+   * qty read from each owner's {@code positionState} query. A Visibility failure degrades to the
+   * cache-derived set (an under-count pages — the safe direction). BEST-EFFORT / read-only: any
+   * error returns {@code 0L} (zero coverage → recon pages → safe degrade to today's behavior).
+   * {@code occPadded} must already be in the padded canonical form (see {@code OccSymbol.padded}).
    */
   long sumRunningOwnerRemainingQtyForOcc(String tenantId, String occPadded);
 
@@ -125,11 +124,8 @@ public interface PositionLookupActivities {
    * at one live Alpaca account) finds no owner under the reconciling tenant and false-pages a
    * {@code PositionOrphan}. This probe spans ALL tenants on the given {@code brokerAccountId}: it
    * enumerates every {@code (tenant, strategy)} the registry knows, keeps only those whose resolved
-   * {@code StrategyConfig.broker_account_id} equals {@code brokerAccountId}, and runs the proven
-   * per-strategy {@code ContractSymbol = occPadded} equality Visibility query (Temporal SQL
-   * Visibility supports neither {@code STARTS_WITH} nor {@code IN}, so a per-(tenant,strategy)
-   * equality loop is the only correct cross-account span). Short-circuits on the first running
-   * owner found.
+   * {@code StrategyConfig.broker_account_id} equals {@code brokerAccountId}, and looks for a
+   * running owner among them in one Visibility query.
    *
    * <p>Returns {@code true} iff at least one RUNNING PositionWorkflow on {@code brokerAccountId}
    * manages {@code occPadded}. BEST-EFFORT / read-only: any error (or a blank {@code

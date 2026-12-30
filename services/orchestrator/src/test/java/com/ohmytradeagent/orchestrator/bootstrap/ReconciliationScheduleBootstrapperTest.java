@@ -21,10 +21,17 @@ import io.temporal.client.schedules.Schedule;
 import io.temporal.client.schedules.ScheduleActionStartWorkflow;
 import io.temporal.client.schedules.ScheduleAlreadyRunningException;
 import io.temporal.client.schedules.ScheduleClient;
+import io.temporal.client.schedules.ScheduleDescription;
 import io.temporal.client.schedules.ScheduleHandle;
+import io.temporal.client.schedules.ScheduleIntervalSpec;
 import io.temporal.client.schedules.ScheduleListDescription;
 import io.temporal.client.schedules.ScheduleOptions;
+import io.temporal.client.schedules.ScheduleSpec;
+import io.temporal.client.schedules.ScheduleState;
+import io.temporal.client.schedules.ScheduleUpdate;
+import io.temporal.client.schedules.ScheduleUpdateInput;
 import io.temporal.serviceclient.WorkflowServiceStubs;
+import io.temporal.workflow.Functions.Func1;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -205,6 +212,8 @@ class ReconciliationScheduleBootstrapperTest {
     when(scheduleClient.createSchedule(
             eq(desiredId), any(Schedule.class), any(ScheduleOptions.class)))
         .thenThrow(new ScheduleAlreadyRunningException(new RuntimeException("already running")));
+    ScheduleHandle handle = mock(ScheduleHandle.class);
+    when(scheduleClient.getHandle(desiredId)).thenReturn(handle);
 
     WorkflowClient workflowClient = mock(WorkflowClient.class);
     WorkflowServiceStubs stubs = mock(WorkflowServiceStubs.class);
@@ -214,9 +223,57 @@ class ReconciliationScheduleBootstrapperTest {
             workflowClient, stubs, registry, tenantsDir.toString());
     bootstrapper.runWith(scheduleClient);
 
-    verify(scheduleClient, times(0)).getHandle(any());
+    verify(handle, times(0)).delete();
+    // An existing schedule is moved to its own start time, stays paused, and gets OUR action, never
+    // the read-back one (the SDK adds an unlimited retry policy to that).
+    ArgumentCaptor<Func1<ScheduleUpdateInput, ScheduleUpdate>> updater =
+        ArgumentCaptor.forClass(Func1.class);
+    verify(handle, times(1)).update(updater.capture());
+    ArgumentCaptor<Schedule> created = ArgumentCaptor.forClass(Schedule.class);
+    verify(scheduleClient)
+        .createSchedule(eq(desiredId), created.capture(), any(ScheduleOptions.class));
+    ScheduleState paused = ScheduleState.newBuilder().setPaused(true).build();
+    Schedule old =
+        Schedule.newBuilder()
+            .setAction(mock(ScheduleActionStartWorkflow.class))
+            .setSpec(
+                ScheduleSpec.newBuilder()
+                    .setIntervals(
+                        java.util.List.of(
+                            new ScheduleIntervalSpec(ReconciliationScheduleBootstrapper.INTERVAL)))
+                    .build())
+            .setState(paused)
+            .build();
+    Schedule moved = updater.getValue().apply(updateInput(old)).getSchedule();
+    assertThat(moved.getSpec()).isEqualTo(created.getValue().getSpec());
+    assertThat(moved.getAction()).isSameAs(created.getValue().getAction());
+    assertThat(moved.getState()).isEqualTo(paused);
+    // Already in place: nothing is written.
+    assertThat(updater.getValue().apply(updateInput(moved))).isNull();
     verify(scheduleClient, times(1))
         .createSchedule(eq(desiredId), any(Schedule.class), any(ScheduleOptions.class));
+  }
+
+  private static ScheduleUpdateInput updateInput(Schedule current) {
+    ScheduleDescription description = mock(ScheduleDescription.class);
+    when(description.getSchedule()).thenReturn(current);
+    return new ScheduleUpdateInput(description);
+  }
+
+  /** 14 sweeps used to start in the same second and overran Temporal's lookup limit. */
+  @Test
+  void startOffset_isFixedPerScheduleAndSpreadOverTheInterval() {
+    java.util.Set<java.time.Duration> offsets = new java.util.HashSet<>();
+    for (int i = 0; i < 100; i++) {
+      String id = ReconciliationScheduleBootstrapper.reconScheduleId("t" + i, "copytrade-v1", "x");
+      java.time.Duration offset = ReconciliationScheduleBootstrapper.startOffset(id);
+      assertThat(offset).isEqualTo(ReconciliationScheduleBootstrapper.startOffset(id));
+      assertThat(offset)
+          .isGreaterThanOrEqualTo(java.time.Duration.ZERO)
+          .isLessThan(ReconciliationScheduleBootstrapper.INTERVAL);
+      offsets.add(offset);
+    }
+    assertThat(offsets).hasSizeGreaterThan(60);
   }
 
   @Test
