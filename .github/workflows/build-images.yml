@@ -23,6 +23,11 @@ on:
       - "contract/**"
       - "pom.xml"
       - "infra/docker/**"
+      # Lists packed into the orchestrator jar.
+      - "scripts/data/earnings-dates.txt"
+      - "scripts/data/econ-release-dates.txt"
+      - "scripts/data/fomc-dates.txt"
+      - "scripts/data/large-cap-tickers.txt"
       - "dashboard/**"
       - "demo/**"
       - ".dockerignore"
@@ -33,6 +38,11 @@ on:
       - "contract/**"
       - "pom.xml"
       - "infra/docker/**"
+      # Lists packed into the orchestrator jar.
+      - "scripts/data/earnings-dates.txt"
+      - "scripts/data/econ-release-dates.txt"
+      - "scripts/data/fomc-dates.txt"
+      - "scripts/data/large-cap-tickers.txt"
       - "dashboard/**"
       - "demo/**"
       - ".dockerignore"
