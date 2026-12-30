@@ -283,6 +283,43 @@ class BounceEntryWorkflowImplTest {
   }
 
   /**
+   * 2026-12-30 SPY: the open-position count was refused ("namespace rate limit exceeded") on all
+   * three attempts, 3 s in total, and the buy was lost with four minutes of window left.
+   */
+  @Test
+  void riskCheckRefusedForSeveralSeconds_isRetried_andTheBuyIsPlaced() {
+    when(risk.checkBounceEntry(anyString(), anyString(), anyString(), any(), any(), any()))
+        .thenThrow(
+            new RuntimeException("rate limit 1"),
+            new RuntimeException("rate limit 2"),
+            new RuntimeException("rate limit 3"),
+            new RuntimeException("rate limit 4"),
+            new RuntimeException("rate limit 5"))
+        .thenReturn(RiskDecision.approved());
+
+    run(defaultInput());
+
+    verify(risk, times(6))
+        .checkBounceEntry(anyString(), anyString(), anyString(), any(), any(), any());
+    verify(exec, atLeastOnce()).placeOrder(any());
+  }
+
+  /** No answer by the end of the window means no order: the check still fails closed. */
+  @Test
+  void riskCheckNeverAnswers_noOrder_auditsSkipped() {
+    when(risk.checkBounceEntry(anyString(), anyString(), anyString(), any(), any(), any()))
+        .thenThrow(new RuntimeException("rate limit"));
+
+    run(defaultInput());
+
+    ArgumentCaptor<AuditEvent> cap = ArgumentCaptor.forClass(AuditEvent.class);
+    verify(audit, atLeastOnce()).log(cap.capture());
+    AuditEvent event = lastEvent(cap, BounceEntryWorkflowImpl.KIND_SKIPPED);
+    assertThat((String) event.getSubject().get("reason")).isEqualTo("activity_failed");
+    verify(exec, never()).placeOrder(any());
+  }
+
+  /**
    * nextSessionExitEt is null — the workflow does not know when to exit, so it must skip rather
    * than place a position it cannot manage.
    */

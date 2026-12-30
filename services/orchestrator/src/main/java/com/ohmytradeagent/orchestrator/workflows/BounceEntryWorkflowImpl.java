@@ -180,9 +180,6 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
   private final StrategyActivities strategy =
       Workflow.newActivityStub(StrategyActivities.class, PRE_ORDER_OPTIONS);
 
-  private final RiskActivities risk =
-      Workflow.newActivityStub(RiskActivities.class, PRE_ORDER_OPTIONS);
-
   private final PositionLookupActivities positionLookup =
       Workflow.newActivityStub(PositionLookupActivities.class, PRE_ORDER_OPTIONS);
 
@@ -235,6 +232,23 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
               "reason", "activity_failed",
               "detail", e.getMessage()));
     }
+  }
+
+  /**
+   * The risk check, retried until the buy window ends. It counts open positions through Temporal's
+   * rate-limited search, and three attempts in 3 s lost the 2026-12-30 SPY buy to "namespace rate
+   * limit exceeded". Still fails closed: no answer by {@code cancelAt} means no order.
+   */
+  private static RiskActivities riskUntil(long cancelAtMs) {
+    long leftMs = Math.max(1_000L, cancelAtMs - Workflow.currentTimeMillis());
+    return Workflow.newActivityStub(
+        RiskActivities.class,
+        ActivityOptions.newBuilder()
+            .setStartToCloseTimeout(Duration.ofSeconds(10))
+            .setScheduleToCloseTimeout(Duration.ofMillis(leftMs))
+            .setRetryOptions(
+                RetryOptions.newBuilder().setMaximumInterval(Duration.ofSeconds(5)).build())
+            .build());
   }
 
   private void doRun(BounceEntryWorkflowInput input) {
@@ -324,7 +338,8 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     // ---- 4. Risk ----
     BigDecimal askForRisk = OptionTick.round(input.getDecisionTimeAsk());
     RiskDecision riskDecision =
-        risk.checkBounceEntry(tenantId, strategyId, symbol, config, askForRisk, equity);
+        riskUntil(cancelAtMs)
+            .checkBounceEntry(tenantId, strategyId, symbol, config, askForRisk, equity);
     if (!riskDecision.allowed()) {
       auditSkipped(
           input,

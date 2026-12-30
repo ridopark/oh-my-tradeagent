@@ -174,3 +174,20 @@ The kill-switch-by-design fail-closed posture (`risk.check_entry` rejects on
 `kill_switch_unavailable`) means a Temporal outage is not catastrophic for capital — but
 recovery requires a documented sequence to bring the worker fleet back without firing
 queued duplicates.
+
+## Visibility lookups refused ("namespace rate limit exceeded")
+
+Listing or counting workflows is limited per namespace, 10 per second by default. The 5-minute
+reconciliation runs start together and burst past that. On 2026-12-30 a paper buy was lost to it, and
+the homelab limit was raised to 200 in ConfigMap `temporal/temporal-dynamic-config`:
+
+```yaml
+frontend.namespaceRPS.visibility:
+  - value: 200
+```
+
+Temporal re-reads the file every 10 s, so no restart is needed. The ConfigMap comes from the Helm
+chart and this edit was made in place: check it after any `helm upgrade` of the `temporal` release.
+
+To see refusals, read `service_errors_resource_exhausted` (cause `RpsLimit`) on the frontend pod's
+`:9090/metrics`.
