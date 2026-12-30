@@ -75,7 +75,8 @@ run-name: >-
 # A THIRD silent case (also #723, confirmed live: PR #758 added
 # infra/k8s/64-copytrade-servicemonitor.yaml and it never reached the
 # cluster): `build-images.yml` only watches services/**, contract/**,
-# pom.xml, infra/docker/**, dashboard/**, .dockerignore — NOT infra/k8s/**.
+# pom.xml, infra/docker/**, dashboard/**, .dockerignore and the packed lists in
+# scripts/data — NOT infra/k8s/**.
 # A commit that touches ONLY infra/k8s/ manifests never makes build-images.yml
 # run at all, so the `workflow_run` trigger never fires either — no run, no
 # skip, nothing. The diff-based matrix below also only knows how to apply the
@@ -286,6 +287,10 @@ jobs:
             [ -z "$f" ] && continue
             case "$f" in
               services/orchestrator/*)                 want[orchestrator]=1 ;;
+              # Lists packed into the orchestrator jar (also in build-images.yml's paths).
+              scripts/data/earnings-dates.txt|scripts/data/econ-release-dates.txt|\
+              scripts/data/fomc-dates.txt|scripts/data/large-cap-tickers.txt)
+                                                        want[orchestrator]=1 ;;
               services/exec/*)                          want[exec-alpaca-paper]=1 ;;
               services/market-data/*)                   want[market-data]=1 ;;
               services/api-gateway/*)                   want[api-gateway]=1 ;;

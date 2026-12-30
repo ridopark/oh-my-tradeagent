@@ -165,4 +165,30 @@ class EventDayActivitiesImplTest {
         .contains("\nCOPY scripts/data" + EventDayActivitiesImpl.ECON_RESOURCE + " ")
         .contains("\nCOPY scripts/data" + EventDayActivitiesImpl.EARNINGS_RESOURCE + " ");
   }
+
+  /**
+   * A list that does not trigger both workflows is merged but never reaches the running service,
+   * and nothing says so (2026-12-29, PR #1143).
+   */
+  @Test
+  void everyPackagedListTriggersABuildAndAnOrchestratorRoll() throws Exception {
+    java.nio.file.Path root = java.nio.file.Path.of("../..");
+    String pom = java.nio.file.Files.readString(root.resolve("services/orchestrator/pom.xml"));
+    String build =
+        java.nio.file.Files.readString(root.resolve(".github/workflows/build-images.yml"));
+    String deploy = java.nio.file.Files.readString(root.resolve(".github/workflows/deploy.yml"));
+    List<String> lists =
+        java.util.regex.Pattern.compile("<include>(.+\\.txt)</include>")
+            .matcher(pom)
+            .results()
+            .map(m -> "scripts/data/" + m.group(1))
+            .toList();
+    assertThat(lists).contains("scripts/data/earnings-dates.txt");
+    for (String list : lists) {
+      assertThat(build.split(java.util.regex.Pattern.quote("- \"" + list + "\""), -1))
+          .as("%s in the push and pull_request paths of build-images.yml", list)
+          .hasSize(3);
+      assertThat(deploy).as("%s in deploy.yml's service mapping", list).contains(list);
+    }
+  }
 }
