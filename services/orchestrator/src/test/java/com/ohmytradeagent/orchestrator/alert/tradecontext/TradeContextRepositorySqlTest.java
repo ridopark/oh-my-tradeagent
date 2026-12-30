@@ -26,8 +26,9 @@ import org.mockito.ArgumentCaptor;
  * the BFF module, RUN_DB_ITS-gated):
  *
  * <ul>
- *   <li>the entry INSERT must be {@code ON CONFLICT (signal_id, tenant_id) DO NOTHING} — a poller
- *       restart re-observing an open position cannot duplicate the row or overwrite the snapshot;
+ *   <li>the entry INSERT must be {@code ON CONFLICT (signal, tenant, contract) DO NOTHING} — a
+ *       poller restart re-observing an open position cannot duplicate the row or overwrite the
+ *       snapshot;
  *   <li>the MFE/MAE ratchet must be {@code GREATEST}/{@code LEAST} against the stored value — a
  *       replayed older bid cannot reset the excursion;
  *   <li>the close must be guarded on {@code status = 'open'} — re-closing is a no-op, and closed
@@ -71,7 +72,7 @@ class TradeContextRepositorySqlTest {
   }
 
   @Test
-  void entryInsertIsAnOnConflictDoNothingUpsertOnTheSignalTenantKey() {
+  void entryInsertIsAnOnConflictDoNothingUpsertOnTheSignalTenantContractKey() {
     repo.upsertEntry(entry());
 
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
@@ -81,7 +82,9 @@ class TradeContextRepositorySqlTest {
     // MUST carry an explicit ::timestamptz cast or Postgres rejects every entry row (and the
     // fail-soft wrapper hides it). This token is the only guard a non-Postgres test can hold.
     assertThat(sql.getValue()).contains("?::timestamptz");
-    assertThat(sql.getValue()).contains("ON CONFLICT (signal_id, tenant_id) DO NOTHING");
+    assertThat(sql.getValue())
+        .contains(
+            "ON CONFLICT (signal_id, tenant_id, (replace(contract_symbol, ' ', ''))) DO NOTHING");
   }
 
   @Test
@@ -101,12 +104,16 @@ class TradeContextRepositorySqlTest {
 
   @Test
   void closeIsGuardedOnOpenStatus_andNeverTouchesRealizedOutcomeColumns() {
-    repo.close("sig-1", "acme", new BigDecimal("0.90"), new BigDecimal("0.71"));
+    repo.close(
+        "sig-1", "acme", "NVDA  270115C00140000", new BigDecimal("0.90"), new BigDecimal("0.71"));
 
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     verify(dsl).execute(sql.capture(), any(Object[].class));
     assertThat(sql.getValue()).contains("status = 'closed'");
     assertThat(sql.getValue()).contains("AND status = 'open'");
+    // Closing one leg of a post must leave its siblings open.
+    assertThat(sql.getValue())
+        .contains("AND replace(contract_symbol, ' ', '') = replace(?, ' ', '')");
     assertThat(sql.getValue()).contains("hold_minutes");
     // Realized outcome is joined at query time (docs/ops/trade-outcome-join.md), never written
     // here — the recorder has no source it is allowed to read them from.

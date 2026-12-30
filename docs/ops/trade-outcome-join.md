@@ -46,12 +46,13 @@ ALWAYS group by `tenant_id` — prod-kipark and prod_real share one journal DB.
 -- psql -d exec_alpaca_live   (or exec_alpaca_paper)
 SELECT tenant_id,
        signal_id                                   AS entry_signal_id,
+       option_symbol,
        min(filled_at) FILTER (WHERE side = 'BUY')  AS entry_filled_at,
        sum(filled_qty * avg_fill_price) FILTER (WHERE side = 'BUY')  AS entry_cost,
        sum(filled_qty) FILTER (WHERE side = 'BUY') AS entry_filled_qty
 FROM order_intent_journal
 WHERE state = 'FILLED' AND side = 'BUY'
-GROUP BY tenant_id, signal_id;
+GROUP BY tenant_id, signal_id, option_symbol;
 
 -- Exit legs for one trade_context row (parameterize :workflow_id from Query A):
 SELECT tenant_id, intent_key, filled_at, filled_qty, avg_fill_price
@@ -103,6 +104,7 @@ Derived at analysis time from A+B+D:
 
 ## Client-side join
 
-One line per `signal_id, tenant_id`: A LEFT JOIN B on `(entry_signal_id, tenant_id)` LEFT JOIN C
+One line per `signal_id, tenant_id, contract_symbol` (since V19; a watchlist's legs share one
+`signal_id`): A LEFT JOIN B on `(entry_signal_id, tenant_id, contract_symbol = option_symbol)` LEFT JOIN C
 on `workflow_id` LEFT JOIN D by the time window. Rows with `entry_quote_state = 'unknown'` have
 a recorded-but-unquoted entry (market-data was down at first observation) — keep them, flag them.

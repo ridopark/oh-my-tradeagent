@@ -45,8 +45,8 @@ import org.springframework.stereotype.Component;
  * <p><b>Fail-soft everywhere:</b> both public methods catch-all and never throw — a recorder
  * failure must NEVER break the floor-breach alert path that hosts it (the loop belt-and-suspenders
  * wraps the calls too). Positions whose workflow id carries no entry signal id (malformed/legacy)
- * are skipped: the row key is {@code (signal_id, tenant_id)} and a row we cannot key we must not
- * write.
+ * are skipped: the row key starts with {@code (signal_id, tenant_id)} and a row we cannot key we
+ * must not write.
  */
 @Component
 public class TradeContextRecorder {
@@ -62,9 +62,10 @@ public class TradeContextRecorder {
   private final DSLContext dsl;
 
   /**
-   * Keys ({@code tenant|signal}) already known to have an entry row, so steady-state polls skip the
-   * entry path (and its extra market-data calls) without a DB read. After a restart the set is cold
-   * and the entry INSERT runs once more — the SQL's ON CONFLICT makes that a silent no-op.
+   * Keys ({@code tenant|signal|contract}) already known to have an entry row, so steady-state polls
+   * skip the entry path (and its extra market-data calls) without a DB read. After a restart the
+   * set is cold and the entry INSERT runs once more — the SQL's ON CONFLICT makes that a silent
+   * no-op.
    */
   private final Set<String> knownKeys = ConcurrentHashMap.newKeySet();
 
@@ -89,7 +90,7 @@ public class TradeContextRecorder {
         log.debug("trade-context: no entry signal id in wf={}; skipping", wfId);
         return;
       }
-      String key = key(ts.tenantId(), signalId);
+      String key = key(ts.tenantId(), signalId, state.contractSymbol());
       if (!knownKeys.contains(key)) {
         repo.upsertEntry(entrySnapshot(ts, wfId, signalId, state, quote));
         knownKeys.add(key);
@@ -123,9 +124,10 @@ public class TradeContextRecorder {
           repo.close(
               row.signalId(),
               row.tenantId(),
+              row.contractSymbol(),
               quote == null ? null : quote.bid(),
               greeks == null ? null : greeks.iv());
-          knownKeys.remove(key(row.tenantId(), row.signalId()));
+          knownKeys.remove(key(row.tenantId(), row.signalId(), row.contractSymbol()));
         } catch (RuntimeException e) {
           // Per-row fail-soft: one bad close must not starve the rest of the pass.
           log.warn(
@@ -214,7 +216,7 @@ public class TradeContextRecorder {
     }
   }
 
-  private static String key(String tenantId, String signalId) {
-    return tenantId + "|" + signalId;
+  private static String key(String tenantId, String signalId, String occ) {
+    return tenantId + "|" + signalId + "|" + OccSymbol.compact(occ);
   }
 }

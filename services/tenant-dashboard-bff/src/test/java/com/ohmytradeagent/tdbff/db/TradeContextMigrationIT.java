@@ -17,16 +17,16 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Real-Postgres coverage for V13 (#783 {@code trade_context}). The structural lock in {@link
- * DashboardMigrationSqlStructureTest} asserts the SQL we WILL apply; this asserts what Postgres
- * actually permits AS the least-privilege {@code trade_context_writer} role the orchestrator's
- * recorder connects with — and it proves the two idempotency invariants the issue demands with the
- * SAME SQL shapes the recorder issues (pinned from the producing side by the orchestrator's {@code
- * TradeContextRepositorySqlTest}):
+ * Real-Postgres coverage for V13 and V19 (#783 {@code trade_context}). The structural lock in
+ * {@link DashboardMigrationSqlStructureTest} asserts the SQL we WILL apply; this asserts what
+ * Postgres actually permits AS the least-privilege {@code trade_context_writer} role the
+ * orchestrator's recorder connects with — and it proves the two idempotency invariants the issue
+ * demands with the SAME SQL shapes the recorder issues (pinned from the producing side by the
+ * orchestrator's {@code TradeContextRepositorySqlTest}):
  *
  * <ul>
  *   <li><b>A poller restart must not duplicate entry rows</b> — the entry INSERT is {@code ON
- *       CONFLICT (signal_id, tenant_id) DO NOTHING}, whose arbiter probe needs the SELECT grant
+ *       CONFLICT (signal, tenant, contract) DO NOTHING}, whose arbiter probe needs the SELECT grant
  *       (42501 without it — the V9 lesson).
  *   <li><b>A poller restart must not reset MFE/MAE</b> — the per-poll ratchet is {@code
  *       GREATEST/LEAST} against the stored value, so replaying an older bid is a no-op.
@@ -65,13 +65,21 @@ class TradeContextMigrationIT {
 
   /** The recorder's entry upsert shape (same as the orchestrator repository issues). */
   private static int insertEntry(Statement st, String signalId, String bid) throws SQLException {
+    return insertEntry(st, signalId, "NVDA  270115C00140000", bid);
+  }
+
+  private static int insertEntry(Statement st, String signalId, String occ, String bid)
+      throws SQLException {
     return st.executeUpdate(
         "INSERT INTO trade_context (signal_id, tenant_id, strategy_id, workflow_id, "
             + "contract_symbol, entry_premium, entry_qty, entry_bid, entry_quote_state) VALUES ('"
             + signalId
-            + "', 'acme', 'copytrade-v1', 'wf-1', 'NVDA  270115C00140000', 2.00, 3, "
+            + "', 'acme', 'copytrade-v1', 'wf-1', '"
+            + occ
+            + "', 2.00, 3, "
             + bid
-            + ", 'ok') ON CONFLICT (signal_id, tenant_id) DO NOTHING");
+            + ", 'ok') ON CONFLICT (signal_id, tenant_id, "
+            + "(replace(contract_symbol, ' ', ''))) DO NOTHING");
   }
 
   /** The recorder's per-poll ratchet shape: monotonic MFE/MAE, current workflow id, open status. */
@@ -110,6 +118,26 @@ class TradeContextMigrationIT {
             .as("original entry snapshot kept")
             .isEqualByComparingTo("2.10");
       }
+    }
+  }
+
+  @Test
+  void eachContractOfOneSignalHasItsOwnRow_whateverItsSpacing() throws SQLException {
+    try (Connection w = asWriter();
+        var st = w.createStatement()) {
+      assertThat(insertEntry(st, "sig-legs", "SPY   261231P00733000", "1.94")).isEqualTo(1);
+      assertThat(insertEntry(st, "sig-legs", "QQQ   261231P00673000", "2.60")).isEqualTo(1);
+      assertThat(insertEntry(st, "sig-legs", "SPY261231P00733000", "9.99"))
+          .as("the same contract without padding is the same leg")
+          .isZero();
+
+      // The recorder's update filter: one leg's bid moves only its own row.
+      assertThat(
+              st.executeUpdate(
+                  "UPDATE trade_context SET mfe_premium = 3.08 WHERE signal_id = 'sig-legs' "
+                      + "AND tenant_id = 'acme' AND replace(contract_symbol, ' ', '') = "
+                      + "replace('SPY   261231P00733000', ' ', '')"))
+          .isEqualTo(1);
     }
   }
 

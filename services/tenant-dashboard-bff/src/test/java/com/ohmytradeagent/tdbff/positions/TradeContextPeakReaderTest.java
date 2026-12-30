@@ -58,7 +58,9 @@ class TradeContextPeakReaderTest {
           assertThat(ctx.sql()).contains("tenant_id = ?").contains("signal_id = ?");
           assertThat(ctx.bindings()).containsExactly("acme", "sig1", "AAPL260727C00330000");
           // Another leg of the same post must not lend its peak to this position's stop.
-          assertThat(ctx.sql()).contains("replace(contract_symbol, ' ', '') = ?");
+          assertThat(ctx.sql())
+              .contains("replace(contract_symbol, ' ', '') = ?")
+              .contains("first_observed_at < entry_at + interval '5 minutes'");
           return oneRow(new BigDecimal("3.40"));
         };
     assertThat(reader(provider).mfePremium("acme", WF_ID))
