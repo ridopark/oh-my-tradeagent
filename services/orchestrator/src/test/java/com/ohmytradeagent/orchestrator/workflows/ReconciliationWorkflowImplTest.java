@@ -107,6 +107,14 @@ class ReconciliationWorkflowImplTest {
     audit = Mockito.mock(AuditActivities.class);
     auditQuery = Mockito.mock(AuditQueryActivities.class);
     exec = Mockito.mock(ReconciliationExecActivity.class);
+    // By default the broker still holds whatever it listed.
+    when(exec.brokerGetPositionByOcc(anyString(), anyString(), anyString()))
+        .thenAnswer(
+            inv ->
+                exec.brokerListOpenPositions(inv.getArgument(0), inv.getArgument(1)).stream()
+                    .filter(p -> inv.getArgument(2).equals(p.getOptionSymbol()))
+                    .findFirst()
+                    .orElse(null));
     metrics = Mockito.mock(ReconciliationMetricsActivities.class);
     positionLookup = Mockito.mock(PositionLookupActivities.class);
     strategy = Mockito.mock(StrategyActivities.class);
@@ -351,6 +359,30 @@ class ReconciliationWorkflowImplTest {
 
     AuditEvent completed = captureKind("ReconciliationCompleted");
     assertThat(((Number) completed.getSubject().get("position_orphans")).longValue()).isEqualTo(1L);
+  }
+
+  @Test
+  void positionSoldDuringTheSweep_isNeitherReportedNorAdopted() {
+    // 2026-12-30: the sweep listed the bounce puts, then their 09:45 ET sale filled and the owner
+    // completed, so the sweep saw a listed lot with a FILLED anchor and no running owner.
+    when(exec.journalDumpOpen(anyString(), anyString())).thenReturn(List.of());
+    when(exec.brokerListOpenOrders(anyString(), anyString())).thenReturn(List.of());
+    when(exec.brokerListOpenPositions(anyString(), anyString()))
+        .thenReturn(List.of(brokerPosition(PADDED_OCC, 23L, new BigDecimal("1.46"))));
+    when(exec.journalListFilledByOcc(anyString(), anyString(), eq(PADDED_OCC)))
+        .thenReturn(List.of(filledJournal("intent-1", "flatten-next_session", PADDED_OCC)));
+    when(exec.brokerGetPositionByOcc(anyString(), anyString(), eq(PADDED_OCC))).thenReturn(null);
+
+    ReconciliationSummary summary = runWorkflow();
+
+    assertThat(summary.getPositionOrphans()).isZero();
+    ArgumentCaptor<AuditEvent> events = ArgumentCaptor.forClass(AuditEvent.class);
+    verify(audit, Mockito.atLeastOnce()).log(events.capture());
+    assertThat(events.getAllValues())
+        .extracting(AuditEvent::getKind)
+        .contains("ReconciliationCompleted")
+        .doesNotContain("PositionOrphan", "ReconAutoAdoptionInitiated");
+    assertThat(ADOPT_STARTED).isEmpty();
   }
 
   @Test

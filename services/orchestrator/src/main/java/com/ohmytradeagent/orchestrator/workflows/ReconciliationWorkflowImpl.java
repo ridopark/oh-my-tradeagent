@@ -172,6 +172,14 @@ public class ReconciliationWorkflowImpl implements ReconciliationWorkflow {
    */
   static final String VERSION_FRESH_ACCOUNT_ID = "recon-fresh-account-id-v1";
 
+  /**
+   * Gates the second broker read before a filled-anchor orphan is reported. The position list is
+   * read once at the start of a sweep, so a sale that fills during the sweep leaves a lot that is
+   * listed but has no running owner (2026-12-30: the 09:45 ET bounce sale and the 5-minute sweep
+   * started in the same second, giving two false PositionOrphan pages). Read once outside the loop.
+   */
+  static final String VERSION_RECHECK_HELD = "recon-recheck-held-v1";
+
   /** Hard expiry-session close in America/New_York (16:00 ET); past this a 0DTE OCC is done. */
   private static final LocalTime ET_MARKET_CLOSE = LocalTime.of(16, 0);
 
@@ -404,6 +412,7 @@ public class ReconciliationWorkflowImpl implements ReconciliationWorkflow {
         Workflow.getVersion(VERSION_EXPIRY_PINGPONG, Workflow.DEFAULT_VERSION, 1);
     int freshAccountVersion =
         Workflow.getVersion(VERSION_FRESH_ACCOUNT_ID, Workflow.DEFAULT_VERSION, 1);
+    int recheckHeldVersion = Workflow.getVersion(VERSION_RECHECK_HELD, Workflow.DEFAULT_VERSION, 1);
     long positionOrphans = 0;
     for (BrokerPosition p : brokerPositions) {
       List<JournalEntry> filled =
@@ -558,6 +567,13 @@ public class ReconciliationWorkflowImpl implements ReconciliationWorkflow {
         }
       }
       if (!ownerRunning) {
+        if (recheckHeldVersion >= 1
+            && exec.brokerGetPositionByOcc(
+                    in.getTenantId(), in.getStrategyId(), p.getOptionSymbol())
+                == null) {
+          // Sold since the list was read: nothing is held, so there is nothing to report or adopt.
+          continue;
+        }
         // Genuine orphan: a FILLED journal anchor exists but no running PositionWorkflow manages
         // the
         // OCC (e.g. crash after place / before startPositionWorkflow → never cached, Visibility
