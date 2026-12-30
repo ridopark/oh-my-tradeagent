@@ -86,7 +86,7 @@ class TradeContextRepositorySqlTest {
 
   @Test
   void ratchetIsMonotonic_greatestForMfe_leastForMae_andReopensTheRow() {
-    repo.ratchet("sig-1", "acme", "wf-1", new BigDecimal("1.50"));
+    repo.ratchet("sig-1", "acme", "wf-1", "NVDA  270115C00140000", new BigDecimal("1.50"));
 
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     verify(dsl).execute(sql.capture(), any(Object[].class));
@@ -94,6 +94,9 @@ class TradeContextRepositorySqlTest {
     assertThat(sql.getValue()).contains("mae_premium = LEAST(COALESCE(mae_premium,");
     assertThat(sql.getValue()).contains("status = 'open'");
     assertThat(sql.getValue()).contains("WHERE signal_id = ? AND tenant_id = ?");
+    // A watchlist's legs share one signal id: another leg's bid must not move this row's peak.
+    assertThat(sql.getValue())
+        .contains("AND replace(contract_symbol, ' ', '') = replace(?, ' ', '')");
   }
 
   @Test

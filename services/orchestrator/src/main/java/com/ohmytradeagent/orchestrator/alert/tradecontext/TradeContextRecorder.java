@@ -95,7 +95,7 @@ public class TradeContextRecorder {
         knownKeys.add(key);
       }
       if (quote != null && quote.bid() != null) {
-        repo.ratchet(signalId, ts.tenantId(), wfId, quote.bid());
+        repo.ratchet(signalId, ts.tenantId(), wfId, state.contractSymbol(), quote.bid());
       }
     } catch (RuntimeException e) {
       log.warn("trade-context: observe failed wf={}: {}", wfId, e.getMessage());

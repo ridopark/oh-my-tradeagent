@@ -56,7 +56,9 @@ class TradeContextPeakReaderTest {
           // The row key is (tenant_id, signal_id) — the same key the #783 recorder writes, with
           // the signal id parsed from the workflow id, NOT the raw workflow id.
           assertThat(ctx.sql()).contains("tenant_id = ?").contains("signal_id = ?");
-          assertThat(ctx.bindings()).containsExactly("acme", "sig1");
+          assertThat(ctx.bindings()).containsExactly("acme", "sig1", "AAPL260727C00330000");
+          // Another leg of the same post must not lend its peak to this position's stop.
+          assertThat(ctx.sql()).contains("replace(contract_symbol, ' ', '') = ?");
           return oneRow(new BigDecimal("3.40"));
         };
     assertThat(reader(provider).mfePremium("acme", WF_ID))

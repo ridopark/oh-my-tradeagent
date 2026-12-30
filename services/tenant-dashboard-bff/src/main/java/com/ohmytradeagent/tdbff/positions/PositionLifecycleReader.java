@@ -1,6 +1,7 @@
 package com.ohmytradeagent.tdbff.positions;
 
 import com.ohmytradeagent.contract.identity.WorkflowIds;
+import com.ohmytradeagent.tdbff.portfolio.BrokerPositionsClient;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -38,8 +39,10 @@ import org.springframework.stereotype.Component;
  * </ul>
  *
  * So entered = sum(EntryFilled.filled_qty) + sum(PositionEntryIncreased.qty_added), per entry
- * signal. Keyed on {@code correlation_id}, which both kinds carry as the entry signal id — the same
- * key {@link TradeContextSpotReader} uses, parsed from the position workflow id.
+ * signal AND contract. Keyed on {@code correlation_id}, which both kinds carry as the entry signal
+ * id, plus {@code option_symbol}: every leg of a watchlist shares one signal id, so the signal
+ * alone added a post's legs together (2026-12-30: 25 MSFT + 14 QQQ + 18 SPY shown as "57" on each
+ * row).
  *
  * <p>FAIL-SOFT: any failure yields an empty map and the column falls back to showing the remaining
  * qty alone. A missing number must never cost the operator their Holdings table.
@@ -76,28 +79,33 @@ public class PositionLifecycleReader {
     }
   }
 
+  /** One contract bought off one post. {@code occ} is space-free. */
+  private record Leg(String signalId, String occ) {}
+
   /** One pass over the audit trail for every open position in the list. */
   public Map<String, Lifecycle> lifecycleByWorkflowId(
       String tenantId, Collection<String> positionWorkflowIds) {
     if (positionWorkflowIds.isEmpty()) {
       return Map.of();
     }
-    // A LIST per signal: two open positions can parse to the same entry signal id, and both should
+    // A LIST per leg: two open positions can parse to the same signal id and contract, and both
+    // should
     // report the same entered quantity rather than one silently losing it.
-    Map<String, List<String>> workflowsBySignal = new LinkedHashMap<>();
+    Map<Leg, List<String>> workflowsByLeg = new LinkedHashMap<>();
     for (String wf : positionWorkflowIds) {
       String signalId = WorkflowIds.entrySignalIdFromPosition(wf);
       if (signalId != null) {
-        workflowsBySignal.computeIfAbsent(signalId, k -> new ArrayList<>()).add(wf);
+        String occ = BrokerPositionsClient.compactOcc(WorkflowIds.occFromPosition(wf));
+        workflowsByLeg.computeIfAbsent(new Leg(signalId, occ), k -> new ArrayList<>()).add(wf);
       }
     }
-    if (workflowsBySignal.isEmpty()) {
+    if (workflowsByLeg.isEmpty()) {
       return Map.of();
     }
     try {
       Result<Record> rows =
           orchestratorDsl.fetch(
-              "SELECT correlation_id,"
+              "SELECT correlation_id, replace(subject->>'option_symbol', ' ', '') AS occ,"
                   + " COALESCE(SUM((subject->>'filled_qty')::bigint)"
                   + "   FILTER (WHERE kind = 'EntryFilled'), 0)"
                   + " + COALESCE(SUM((subject->>'qty_added')::bigint)"
@@ -113,15 +121,18 @@ public class PositionLifecycleReader {
                   + " FROM audit_log"
                   + " WHERE tenant_id = ? AND correlation_id = ANY(?)"
                   + "   AND kind IN ('EntryFilled', 'PositionEntryIncreased', 'PartialExitFilled')"
-                  + " GROUP BY correlation_id",
+                  + " GROUP BY 1, 2",
               tenantId,
-              workflowsBySignal.keySet().toArray(new String[0]));
+              workflowsByLeg.keySet().stream()
+                  .map(Leg::signalId)
+                  .distinct()
+                  .toArray(String[]::new));
       Map<String, Lifecycle> out = new HashMap<>();
       for (Record r : rows) {
-        String signalId = r.get(0, String.class);
-        Long entered = r.get(1, Long.class);
-        Long exited = r.get(2, Long.class);
-        java.math.BigDecimal proceeds = r.get(3, java.math.BigDecimal.class);
+        Leg leg = new Leg(r.get(0, String.class), r.get(1, String.class));
+        Long entered = r.get(2, Long.class);
+        Long exited = r.get(3, Long.class);
+        java.math.BigDecimal proceeds = r.get(4, java.math.BigDecimal.class);
         if (entered == null || entered <= 0) {
           continue;
         }
@@ -130,8 +141,8 @@ public class PositionLifecycleReader {
                 entered,
                 exited == null ? 0L : exited,
                 proceeds == null ? java.math.BigDecimal.ZERO : proceeds,
-                r.get(4, java.time.OffsetDateTime.class));
-        for (String wf : workflowsBySignal.getOrDefault(signalId, List.of())) {
+                r.get(5, java.time.OffsetDateTime.class));
+        for (String wf : workflowsByLeg.getOrDefault(leg, List.of())) {
           out.put(wf, lc);
         }
       }

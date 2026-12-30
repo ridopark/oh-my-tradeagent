@@ -100,22 +100,27 @@ public class TradeContextRepository {
   /**
    * Per-poll premium-path update: monotonic MFE/MAE ratchet off the current BID, plus the current
    * owning workflow id (recon adoption re-mints it for the same signal) and a re-open of a row a
-   * Visibility flicker may have closed early.
+   * Visibility flicker may have closed early. Only the row's OWN contract may move it: a
+   * watchlist's legs share one signal id, and another leg's bid would corrupt the peak a stop can
+   * be set from.
    */
-  public void ratchet(String signalId, String tenantId, String workflowId, BigDecimal bid) {
+  public void ratchet(
+      String signalId, String tenantId, String workflowId, String contractSymbol, BigDecimal bid) {
     dsl.execute(
         "UPDATE trade_context SET "
             + "mfe_premium = GREATEST(COALESCE(mfe_premium, ?), ?), "
             + "mae_premium = LEAST(COALESCE(mae_premium, ?), ?), "
             + "workflow_id = ?, status = 'open', updated_at = now() "
-            + "WHERE signal_id = ? AND tenant_id = ?",
+            + "WHERE signal_id = ? AND tenant_id = ? "
+            + "AND replace(contract_symbol, ' ', '') = replace(?, ' ', '')",
         bid,
         bid,
         bid,
         bid,
         workflowId,
         signalId,
-        tenantId);
+        tenantId,
+        contractSymbol);
   }
 
   /** All rows still marked open — the close pass diffs these against the live Visibility set. */

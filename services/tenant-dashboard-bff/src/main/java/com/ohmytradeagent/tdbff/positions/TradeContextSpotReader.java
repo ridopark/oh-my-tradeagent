@@ -1,6 +1,7 @@
 package com.ohmytradeagent.tdbff.positions;
 
 import com.ohmytradeagent.contract.identity.WorkflowIds;
+import com.ohmytradeagent.tdbff.portfolio.BrokerPositionsClient;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -47,49 +48,61 @@ public class TradeContextSpotReader {
     this.dashboardDsl = dashboardDsl.orElse(null);
   }
 
+  /** One contract bought off one post. {@code occ} is space-free. */
+  private record Leg(String signalId, String occ) {}
+
   /**
    * Underlying spot at entry, keyed by POSITION WORKFLOW ID so the caller can attach it to the row
    * it already holds. Two positions can share a contract symbol (a manual entry alongside a copied
    * one, live today), so the contract is not a usable key; the workflow id is.
    *
    * <p>Keyed in the table by {@code (tenant_id, signal_id)} — the recorder's key — with the signal
-   * id parsed out of each position workflow id.
+   * id parsed out of each position workflow id. The row must also name the position's own contract:
+   * every leg of a watchlist shares one signal id and the table keeps only the first leg, so
+   * another leg gets no spot rather than the first one's (2026-12-30: MSFT's $466 shown on SPY and
+   * QQQ).
    */
   public Map<String, BigDecimal> entrySpotByWorkflowId(
       String tenantId, Collection<String> positionWorkflowIds) {
     if (dashboardDsl == null || positionWorkflowIds.isEmpty()) {
       return Map.of();
     }
-    // signal_id -> the workflow ids that parse to it, so the result can be re-keyed without a
+    // leg -> the workflow ids that parse to it, so the result can be re-keyed without a
     // second parse. A LIST, not a single value: two open positions CAN share a signal id (the same
     // manual/copy id across strategies), and overwriting would silently drop the entry spot from
     // whichever row lost the race. The table holds one row per (tenant, signal), so both rows
     // legitimately take the same spot.
-    Map<String, List<String>> workflowsBySignal = new LinkedHashMap<>();
+    Map<Leg, List<String>> workflowsByLeg = new LinkedHashMap<>();
     for (String wf : positionWorkflowIds) {
       String signalId = WorkflowIds.entrySignalIdFromPosition(wf);
       if (signalId != null) {
-        workflowsBySignal.computeIfAbsent(signalId, k -> new ArrayList<>()).add(wf);
+        String occ = BrokerPositionsClient.compactOcc(WorkflowIds.occFromPosition(wf));
+        workflowsByLeg.computeIfAbsent(new Leg(signalId, occ), k -> new ArrayList<>()).add(wf);
       }
     }
-    if (workflowsBySignal.isEmpty()) {
+    if (workflowsByLeg.isEmpty()) {
       return Map.of();
     }
     try {
       Result<Record> rows =
           dashboardDsl.fetch(
-              "SELECT signal_id, underlying_spot FROM trade_context"
+              "SELECT signal_id, underlying_spot, contract_symbol FROM trade_context"
                   + " WHERE tenant_id = ? AND signal_id = ANY(?)",
               tenantId,
-              workflowsBySignal.keySet().toArray(new String[0]));
+              workflowsByLeg.keySet().stream()
+                  .map(Leg::signalId)
+                  .distinct()
+                  .toArray(String[]::new));
       Map<String, BigDecimal> out = new HashMap<>();
       for (Record r : rows) {
-        String signalId = r.get(0, String.class);
+        Leg leg =
+            new Leg(
+                r.get(0, String.class), BrokerPositionsClient.compactOcc(r.get(2, String.class)));
         BigDecimal spot = r.get(1, BigDecimal.class);
         if (spot == null) {
           continue;
         }
-        for (String wf : workflowsBySignal.getOrDefault(signalId, List.of())) {
+        for (String wf : workflowsByLeg.getOrDefault(leg, List.of())) {
           out.put(wf, spot);
         }
       }
