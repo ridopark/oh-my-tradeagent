@@ -163,8 +163,9 @@ class TradeContextRecorderTest {
     recorder.closeVanished(Set.of(WF));
 
     verify(repo, times(1))
-        .close("sig-gone", "acme", new BigDecimal("0.90"), new BigDecimal("0.71"));
-    verify(repo, never()).close(org.mockito.ArgumentMatchers.eq("sig-live"), any(), any(), any());
+        .close("sig-gone", "acme", OCC, new BigDecimal("0.90"), new BigDecimal("0.71"));
+    verify(repo, never())
+        .close(org.mockito.ArgumentMatchers.eq("sig-live"), any(), any(), any(), any());
   }
 
   @Test
@@ -176,7 +177,7 @@ class TradeContextRecorderTest {
 
     recorder.closeVanished(Set.of());
 
-    verify(repo).close("sig-gone", "acme", null, null);
+    verify(repo).close("sig-gone", "acme", OCC, null, null);
   }
 
   @Test
@@ -197,6 +198,29 @@ class TradeContextRecorderTest {
     verify(repo, never()).ratchet(anyString(), anyString(), anyString(), anyString(), any());
     verify(repo, never()).openRows();
     verifyNoInteractions(quoteClient);
+  }
+
+  @Test
+  void everyLegOfOnePostGetsItsOwnEntryRow() {
+    // 2026-12-30: MSFT, QQQ and SPY came off one post and only the first was recorded.
+    String otherOcc = "SPY   261231P00733000";
+    String otherWf = WorkflowIds.position("acme", "copytrade-v1", otherOcc, SIGNAL);
+    PositionState other =
+        new PositionState(
+            otherOcc,
+            18,
+            new BigDecimal("1.95"),
+            OffsetDateTime.parse("2026-08-21T13:41:00Z"),
+            false);
+
+    recorder.observe(TS, WF, state(), quote("1.90", "2.10"));
+    recorder.observe(TS, otherWf, other, quote("1.94", "1.96"));
+
+    ArgumentCaptor<TradeContextEntry> rows = ArgumentCaptor.forClass(TradeContextEntry.class);
+    verify(repo, times(2)).upsertEntry(rows.capture());
+    assertThat(rows.getAllValues())
+        .extracting(TradeContextEntry::contractSymbol)
+        .containsExactly(OCC, otherOcc);
   }
 
   @Test

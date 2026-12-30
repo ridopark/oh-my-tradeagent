@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  * method a no-op, so the repo default deploys with no dashboard-DB creds at all.
  *
  * <p><b>Idempotency lives in the SQL, not in caller discipline:</b> the entry INSERT is {@code ON
- * CONFLICT (signal_id, tenant_id) DO NOTHING} (a poller restart re-observing an open position
+ * CONFLICT (signal, tenant, contract) DO NOTHING} (a poller restart re-observing an open position
  * cannot duplicate the row or overwrite the original snapshot), and the MFE/MAE ratchet is {@code
  * GREATEST}/{@code LEAST} against the stored value (replaying an older bid cannot reset the
  * excursion). {@code TradeContextMigrationIT} (BFF module, RUN_DB_ITS-gated) proves both against a
@@ -59,7 +59,7 @@ public class TradeContextRepository {
     return dsl != null;
   }
 
-  /** Entry row, written once per (signal, tenant); a replay is a silent no-op. */
+  /** Entry row, written once per (signal, tenant, contract); a replay is a silent no-op. */
   public void upsertEntry(TradeContextEntry e) {
     dsl.execute(
         "INSERT INTO trade_context (signal_id, tenant_id, strategy_id, workflow_id, "
@@ -73,7 +73,7 @@ public class TradeContextRepository {
             // silently swallowed by the fail-soft wrapper. The binding itself is invisible to any
             // non-Postgres test; the cast token is what TradeContextRepositorySqlTest pins.
             + "VALUES (?, ?, ?, ?, ?, ?::timestamptz, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            + "ON CONFLICT (signal_id, tenant_id) DO NOTHING",
+            + "ON CONFLICT (signal_id, tenant_id, (replace(contract_symbol, ' ', ''))) DO NOTHING",
         e.signalId(),
         e.tenantId(),
         e.strategyId(),
@@ -142,18 +142,25 @@ public class TradeContextRepository {
    * by design — they live in other databases and are joined at query time (see
    * docs/ops/trade-outcome-join.md and the V13 migration header).
    */
-  public void close(String signalId, String tenantId, BigDecimal exitBid, BigDecimal exitIv) {
+  public void close(
+      String signalId,
+      String tenantId,
+      String contractSymbol,
+      BigDecimal exitBid,
+      BigDecimal exitIv) {
     dsl.execute(
         "UPDATE trade_context SET status = 'closed', closed_at = now(), "
             + "exit_bid = ?, exit_iv = ?, "
             + "hold_minutes = CAST(FLOOR(EXTRACT(EPOCH FROM "
             + "(now() - COALESCE(entry_at, first_observed_at))) / 60) AS BIGINT), "
             + "updated_at = now() "
-            + "WHERE signal_id = ? AND tenant_id = ? AND status = 'open'",
+            + "WHERE signal_id = ? AND tenant_id = ? AND status = 'open' "
+            + "AND replace(contract_symbol, ' ', '') = replace(?, ' ', '')",
         exitBid,
         exitIv,
         signalId,
-        tenantId);
+        tenantId,
+        contractSymbol);
   }
 
   /** One open row, as the close pass needs it. */

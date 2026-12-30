@@ -91,6 +91,8 @@ class TradeContextSpotReaderTest {
     // The tenant predicate is the ONLY thing separating tenants in this table (no RLS) — V14 makes
     // that explicit, so pin it here rather than trusting a future edit.
     assertThat(capture.sql.get()).contains("tenant_id = ?");
+    // A price recorded long after the entry is not the entry price.
+    assertThat(capture.sql.get()).contains("first_observed_at < entry_at + interval '5 minutes'");
     assertThat(capture.binds.get()[0]).isEqualTo("prod_real");
   }
 
@@ -110,8 +112,7 @@ class TradeContextSpotReaderTest {
 
   @Test
   void aLegNeverTakesAnotherLegsSpot() {
-    // 2026-12-30: one post, three legs, and the table keeps only the first (MSFT). Its $466.27 was
-    // shown as the entry price of SPY and QQQ.
+    // 2026-12-30: one post, three legs; MSFT's $466.27 was shown as SPY's and QQQ's entry price.
     String post = "chat-messages-1:0";
     String msft = "t-staging_paper/s-watchlist-trigger-v1/pos/MSFT  261231C00470000/" + post;
     String spy = "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261231P00733000/" + post;

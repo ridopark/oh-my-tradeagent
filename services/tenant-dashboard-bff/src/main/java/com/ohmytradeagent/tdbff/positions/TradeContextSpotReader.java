@@ -58,20 +58,18 @@ public class TradeContextSpotReader {
    *
    * <p>Keyed in the table by {@code (tenant_id, signal_id)} — the recorder's key — with the signal
    * id parsed out of each position workflow id. The row must also name the position's own contract:
-   * every leg of a watchlist shares one signal id and the table keeps only the first leg, so
-   * another leg gets no spot rather than the first one's (2026-12-30: MSFT's $466 shown on SPY and
-   * QQQ).
+   * every leg of a watchlist shares one signal id (2026-12-30: MSFT's $466 shown on SPY and QQQ). A
+   * position first observed long after its entry has no entry spot: the recorded one is a later
+   * price.
    */
   public Map<String, BigDecimal> entrySpotByWorkflowId(
       String tenantId, Collection<String> positionWorkflowIds) {
     if (dashboardDsl == null || positionWorkflowIds.isEmpty()) {
       return Map.of();
     }
-    // leg -> the workflow ids that parse to it, so the result can be re-keyed without a
-    // second parse. A LIST, not a single value: two open positions CAN share a signal id (the same
-    // manual/copy id across strategies), and overwriting would silently drop the entry spot from
-    // whichever row lost the race. The table holds one row per (tenant, signal), so both rows
-    // legitimately take the same spot.
+    // leg -> the workflow ids that parse to it. A LIST: two strategies can hold the same contract
+    // off
+    // one signal, and both take the same spot.
     Map<Leg, List<String>> workflowsByLeg = new LinkedHashMap<>();
     for (String wf : positionWorkflowIds) {
       String signalId = WorkflowIds.entrySignalIdFromPosition(wf);
@@ -87,7 +85,8 @@ public class TradeContextSpotReader {
       Result<Record> rows =
           dashboardDsl.fetch(
               "SELECT signal_id, underlying_spot, contract_symbol FROM trade_context"
-                  + " WHERE tenant_id = ? AND signal_id = ANY(?)",
+                  + " WHERE tenant_id = ? AND signal_id = ANY(?)"
+                  + " AND first_observed_at < entry_at + interval '5 minutes'",
               tenantId,
               workflowsByLeg.keySet().stream()
                   .map(Leg::signalId)

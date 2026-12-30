@@ -54,7 +54,9 @@ public class TradeContextPeakReader {
       Record row =
           dashboardDsl.fetchOne(
               "SELECT mfe_premium FROM trade_context WHERE tenant_id = ? AND signal_id = ?"
-                  + " AND replace(contract_symbol, ' ', '') = ?",
+                  + " AND replace(contract_symbol, ' ', '') = ?"
+                  // Seen late, the peak misses the start of the trade: not the true one.
+                  + " AND first_observed_at < entry_at + interval '5 minutes'",
               tenantId,
               signalId,
               BrokerPositionsClient.compactOcc(WorkflowIds.occFromPosition(positionWorkflowId)));
