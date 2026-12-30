@@ -309,8 +309,12 @@ class BounceEntryWorkflowImplTest {
   void riskCheckNeverAnswers_noOrder_auditsSkipped() {
     when(risk.checkBounceEntry(anyString(), anyString(), anyString(), any(), any(), any()))
         .thenThrow(new RuntimeException("rate limit"));
+    // Not on a whole second: the test server (1.27.0) treats a retry deadline with zero nanoseconds
+    // as "no deadline" and retries forever. The real server compares the full time.
+    BounceEntryWorkflowInput input = defaultInput();
+    input.setCancelAt("2026-12-24T20:59:00.500Z");
 
-    run(defaultInput());
+    run(input);
 
     ArgumentCaptor<AuditEvent> cap = ArgumentCaptor.forClass(AuditEvent.class);
     verify(audit, atLeastOnce()).log(cap.capture());
