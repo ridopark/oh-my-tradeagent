@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jooq.DSLContext;
 import org.jooq.Field;
-import org.jooq.Record2;
+import org.jooq.Record3;
 import org.jooq.Result;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
@@ -57,11 +57,13 @@ class TradeContextSpotReaderTest {
       DSLContext create = DSL.using(SQLDialect.POSTGRES);
       Field<String> sig = DSL.field("signal_id", String.class);
       Field<BigDecimal> spot = DSL.field("underlying_spot", BigDecimal.class);
-      Result<Record2<String, BigDecimal>> r = create.newResult(sig, spot);
+      Field<String> occ = DSL.field("contract_symbol", String.class);
+      Result<Record3<String, BigDecimal, String>> r = create.newResult(sig, spot, occ);
       for (String[] row : rows) {
-        Record2<String, BigDecimal> rec = create.newRecord(sig, spot);
+        Record3<String, BigDecimal, String> rec = create.newRecord(sig, spot, occ);
         rec.value1(row[0]);
         rec.value2(row[1] == null ? null : new BigDecimal(row[1]));
+        rec.value3(row.length > 2 ? row[2] : "SMCI  261120C00050000");
         r.add(rec);
       }
       return new MockResult[] {new MockResult(r.size(), r)};
@@ -104,6 +106,21 @@ class TradeContextSpotReaderTest {
 
     assertThat(out).containsOnlyKeys(WF_MANUAL, wfOther);
     assertThat(out.values()).allSatisfy(v -> assertThat(v).isEqualByComparingTo("38.30"));
+  }
+
+  @Test
+  void aLegNeverTakesAnotherLegsSpot() {
+    // 2026-12-30: one post, three legs, and the table keeps only the first (MSFT). Its $466.27 was
+    // shown as the entry price of SPY and QQQ.
+    String post = "chat-messages-1:0";
+    String msft = "t-staging_paper/s-watchlist-trigger-v1/pos/MSFT  261231C00470000/" + post;
+    String spy = "t-staging_paper/s-watchlist-trigger-v1/pos/SPY   261231P00733000/" + post;
+    Capture capture =
+        new Capture(
+            List.<String[]>of(new String[] {post, "466.27", "MSFT  261231C00470000"}), null);
+
+    assertThat(readerOver(capture).entrySpotByWorkflowId("staging_paper", List.of(msft, spy)))
+        .containsOnlyKeys(msft);
   }
 
   @Test

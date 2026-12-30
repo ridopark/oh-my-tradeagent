@@ -1,5 +1,7 @@
 package com.ohmytradeagent.tdbff.positions;
 
+import com.ohmytradeagent.contract.identity.WorkflowIds;
+import com.ohmytradeagent.tdbff.portfolio.BrokerPositionsClient;
 import java.math.BigDecimal;
 import java.util.Optional;
 import org.jooq.DSLContext;
@@ -36,24 +38,26 @@ public class TradeContextPeakReader {
   /**
    * The recorded max-favorable-excursion premium for the position, or {@code null} when no usable
    * value exists (see class doc). Keyed {@code (tenant_id, signal_id)} — the same key the #783
-   * recorder writes — with the signal id parsed from the position workflow id.
+   * recorder writes — with the signal id parsed from the position workflow id. The row must also
+   * name the position's own contract: a watchlist's legs share one signal id, and another leg's
+   * peak would set this position's stop at the wrong price.
    */
   public BigDecimal mfePremium(String tenantId, String positionWorkflowId) {
     if (dashboardDsl == null) {
       return null;
     }
-    String signalId =
-        com.ohmytradeagent.contract.identity.WorkflowIds.entrySignalIdFromPosition(
-            positionWorkflowId);
+    String signalId = WorkflowIds.entrySignalIdFromPosition(positionWorkflowId);
     if (signalId == null) {
       return null;
     }
     try {
       Record row =
           dashboardDsl.fetchOne(
-              "SELECT mfe_premium FROM trade_context WHERE tenant_id = ? AND signal_id = ?",
+              "SELECT mfe_premium FROM trade_context WHERE tenant_id = ? AND signal_id = ?"
+                  + " AND replace(contract_symbol, ' ', '') = ?",
               tenantId,
-              signalId);
+              signalId,
+              BrokerPositionsClient.compactOcc(WorkflowIds.occFromPosition(positionWorkflowId)));
       if (row == null) {
         return null;
       }

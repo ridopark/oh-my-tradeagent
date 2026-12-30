@@ -103,7 +103,7 @@ class TradeContextRecorderTest {
     assertThat(e.quoteState()).isEqualTo("ok");
 
     // The poll's bid also ratchets MFE/MAE on the very first observation.
-    verify(repo).ratchet(SIGNAL, "acme", WF, new BigDecimal("1.90"));
+    verify(repo).ratchet(SIGNAL, "acme", WF, OCC, new BigDecimal("1.90"));
   }
 
   @Test
@@ -115,8 +115,8 @@ class TradeContextRecorderTest {
     // The extra market-data snapshot calls happen once, on the entry path only.
     verify(quoteClient, times(1)).optionGreeks(OCC);
     verify(quoteClient, times(1)).underlyingSpot("NVDA");
-    verify(repo).ratchet(SIGNAL, "acme", WF, new BigDecimal("1.90"));
-    verify(repo).ratchet(SIGNAL, "acme", WF, new BigDecimal("2.30"));
+    verify(repo).ratchet(SIGNAL, "acme", WF, OCC, new BigDecimal("1.90"));
+    verify(repo).ratchet(SIGNAL, "acme", WF, OCC, new BigDecimal("2.30"));
   }
 
   @Test
@@ -128,7 +128,7 @@ class TradeContextRecorderTest {
     assertThat(captor.getValue().entryBid()).isNull();
     assertThat(captor.getValue().entrySpread()).isNull();
     assertThat(captor.getValue().quoteState()).isEqualTo("unknown");
-    verify(repo, never()).ratchet(anyString(), anyString(), anyString(), any());
+    verify(repo, never()).ratchet(anyString(), anyString(), anyString(), anyString(), any());
   }
 
   @Test
@@ -136,7 +136,7 @@ class TradeContextRecorderTest {
     recorder.observe(TS, "t-acme/s-copytrade-v1/recon/alpaca-live/run-1", state(), quote("1", "2"));
 
     verify(repo, never()).upsertEntry(any());
-    verify(repo, never()).ratchet(anyString(), anyString(), anyString(), any());
+    verify(repo, never()).ratchet(anyString(), anyString(), anyString(), anyString(), any());
     verifyNoInteractions(quoteClient);
   }
 
@@ -194,7 +194,7 @@ class TradeContextRecorderTest {
     recorder.closeVanished(Set.of());
 
     verify(repo, never()).upsertEntry(any());
-    verify(repo, never()).ratchet(anyString(), anyString(), anyString(), any());
+    verify(repo, never()).ratchet(anyString(), anyString(), anyString(), anyString(), any());
     verify(repo, never()).openRows();
     verifyNoInteractions(quoteClient);
   }
@@ -213,6 +213,6 @@ class TradeContextRecorderTest {
     recorder.observe(TS, WF, state(), quote("1.50", "1.70"));
 
     verify(repo, times(2)).upsertEntry(any());
-    verify(repo).ratchet(SIGNAL, "acme", WF, new BigDecimal("1.50"));
+    verify(repo).ratchet(SIGNAL, "acme", WF, OCC, new BigDecimal("1.50"));
   }
 }
