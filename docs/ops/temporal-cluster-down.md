@@ -179,11 +179,11 @@ queued duplicates.
 
 Listing or counting workflows is limited per namespace, 10 per second by default. The 5-minute
 reconciliation runs start together and burst past that. On 2026-12-30 a paper buy was lost to it, and
-the homelab limit was raised to 50 in ConfigMap `temporal/temporal-dynamic-config`:
+the homelab limit was raised to 200 in ConfigMap `temporal/temporal-dynamic-config`:
 
 ```yaml
 frontend.namespaceRPS.visibility:
-  - value: 50
+  - value: 200
 ```
 
 Temporal re-reads the file every 10 s, so no restart is needed. The ConfigMap comes from the Helm
