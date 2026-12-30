@@ -220,6 +220,38 @@ class PositionWorkflowImplWatchlistExitTest {
   }
 
   /**
+   * 2026-12-30: the target sale's order key held the position workflow id twice, so it overflowed
+   * the journal's 192 characters and no target partial was ever placed. The key must fit even for
+   * the longest names, with room for a reprice suffix, and still be measured as the target leg.
+   */
+  @Test
+  void targetPartial_orderKeyFitsTheJournalColumn() throws Exception {
+    when(exec.placeOrder(any())).thenReturn(submittedResult());
+    String workflowId =
+        "t-prod-longname-ind/s-watchlist-trigger-v1/pos/GOOGL 261231P00733000"
+            + "/chat-messages-769797819770732554-1587838370246164661";
+
+    PositionWorkflow stub = newStub(workflowId);
+    WorkflowStub.fromTyped(stub).start(exitInput(5));
+    confirmEntry(stub, 5L, new BigDecimal("2.00"));
+    stub.chandelierTick(bidTick(new BigDecimal("3.00")));
+    waitForPlaceOrderCount(1);
+
+    ArgumentCaptor<OrderIntent> intent = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, atLeastOnce()).placeOrder(intent.capture());
+    String key = intent.getValue().getIntentKey();
+    assertThat(key).startsWith(workflowId + ":exit:");
+    assertThat(key.length() + ":reprice-99".length()).isLessThanOrEqualTo(192);
+    assertThat(intent.getValue().getSignalId().length()).isLessThanOrEqualTo(96);
+
+    stub.onFill(fill("brk-target-partial", 3L, new BigDecimal("3.00")));
+    stub.chandelierTick(bidTick(new BigDecimal("2.70")));
+    waitForPlaceOrderCount(2);
+    stub.onFill(fill("brk-trail", 2L, new BigDecimal("2.70")));
+    WorkflowStub.fromTyped(stub).getResult(String.class);
+  }
+
+  /**
    * tp_partial_fraction = 0 means "sell nothing at the target": reaching +tp_ratio*R places NO
    * order, arms the chandelier on the WHOLE position (peak = the target bid), and the trail later
    * sells all of it in one order.

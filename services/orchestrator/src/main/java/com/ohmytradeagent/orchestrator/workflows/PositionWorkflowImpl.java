@@ -4164,7 +4164,10 @@ public class PositionWorkflowImpl implements PositionWorkflow {
     req.setSchemaVersion(1L);
     req.setTenantId(input.getTenantId());
     req.setStrategyId(input.getStrategyId());
-    req.setSignalId(Workflow.getInfo().getWorkflowId() + ":watchlist-target");
+    // Short on purpose: the order key already starts with the workflow id, and holding it twice
+    // overflowed the journal's 192 characters, so the sale was never placed. Fires once per
+    // position.
+    req.setSignalId("watchlist-target");
     req.setPositionWorkflowId(Workflow.getInfo().getWorkflowId());
     req.setFraction(fraction);
     req.setRefPremium(targetBid);
@@ -6031,12 +6034,12 @@ public class PositionWorkflowImpl implements PositionWorkflow {
    * ratio is computable from the audit log. INERT unless the watchlist exit is enabled ({@code
    * input.getTpRatio() != null}) under {@link #VERSION_WATCHLIST_EXIT} v&gt;=1 — a copytrade
    * position emits nothing new (its event history stays byte-identical). The {@code exit_rule} is
-   * derived from the leg's {@code signalId}: {@code <wfId>:watchlist-target} -&gt; {@code target};
-   * {@code flatten-<reason>} -&gt; {@code reason} (stop_loss / time_stop / chandelier_trail / eod /
-   * expiry / expiry_lead). {@code realized_R = (exit - entry) / (sl_pct * entry)}; {@code
-   * partial_fraction = legQty / remainingBefore}; {@code hold_minutes} from the first-fill anchor;
-   * {@code dte_at_exit} from the OCC expiry vs now. Pure read of measurement state — the only new
-   * command is the {@code auditLog} below, recorded only under v&gt;=1.
+   * derived from the leg's {@code signalId}: {@code watchlist-target} -&gt; {@code target}; {@code
+   * flatten-<reason>} -&gt; {@code reason} (stop_loss / time_stop / chandelier_trail / eod / expiry
+   * / expiry_lead). {@code realized_R = (exit - entry) / (sl_pct * entry)}; {@code partial_fraction
+   * = legQty / remainingBefore}; {@code hold_minutes} from the first-fill anchor; {@code
+   * dte_at_exit} from the OCC expiry vs now. Pure read of measurement state — the only new command
+   * is the {@code auditLog} below, recorded only under v&gt;=1.
    */
   private void emitWatchlistMeasurement(
       String signalId, long legQty, long remainingBefore, BigDecimal exitPremium) {
@@ -6093,15 +6096,15 @@ public class PositionWorkflowImpl implements PositionWorkflow {
 
   /**
    * Phase 7: map an exit-leg {@code signalId} to its {@code exit_rule}. The target partial signal
-   * is {@code <wfId>:watchlist-target}; every scheduled/bracket flatten uses {@code
-   * flatten-<reason>} (see {@link #flattenIntent(String, String)} / {@link #emitExitFill(String,
-   * FillSignalPayload)}). Returns {@code null} for any other shape (no measurement emitted).
+   * is {@code watchlist-target}; every scheduled/bracket flatten uses {@code flatten-<reason>} (see
+   * {@link #flattenIntent(String, String)} / {@link #emitExitFill(String, FillSignalPayload)}).
+   * Returns {@code null} for any other shape (no measurement emitted).
    */
   private static String watchlistExitRule(String signalId) {
     if (signalId == null) {
       return null;
     }
-    if (signalId.endsWith(":watchlist-target")) {
+    if (signalId.equals("watchlist-target")) {
       return "target";
     }
     if (signalId.startsWith("flatten-")) {

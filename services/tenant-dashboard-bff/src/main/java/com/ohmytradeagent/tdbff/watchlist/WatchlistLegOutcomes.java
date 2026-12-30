@@ -427,7 +427,8 @@ public class WatchlistLegOutcomes {
     if (signalId == null) {
       return null;
     }
-    if (signalId.endsWith(":watchlist-target")) {
+    // "<position workflow id>:watchlist-target" before 2026-12-30.
+    if (signalId.endsWith("watchlist-target")) {
       return "target";
     }
     if (signalId.startsWith("flatten-")) {

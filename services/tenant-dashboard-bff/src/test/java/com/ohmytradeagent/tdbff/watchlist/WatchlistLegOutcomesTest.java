@@ -557,6 +557,7 @@ class WatchlistLegOutcomesTest {
   @Test
   void exitRule_followsPositionWorkflowsSignalIds() {
     assertThat(WatchlistLegOutcomes.rule("t-a/s-b/pos/X/y:watchlist-target")).isEqualTo("target");
+    assertThat(WatchlistLegOutcomes.rule("watchlist-target")).isEqualTo("target");
     assertThat(WatchlistLegOutcomes.rule("flatten-chandelier_trail")).isEqualTo("chandelier_trail");
     assertThat(WatchlistLegOutcomes.rule("trim:5f0c")).isEqualTo("trim");
     assertThat(WatchlistLegOutcomes.rule("something-else")).isNull();
