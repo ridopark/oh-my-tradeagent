@@ -121,3 +121,8 @@ block is then replaced by the one confirmed day. Days outside the blocks are ope
 - Remaining risk: a report outside its block would be bought blind. If that happens, the trade still counts and is noted in the result.
 - Decided before any stock trade had filled (only SPY and QQQ puts on 2026-12-29), so no result could have influenced it.
 - The entry, exit, size and symbol rules, the counting and the verdict are unchanged. The tag still marks the original text.
+
+## Superseded, 2026-12-30 (operator decision)
+
+`PREREG-2026-12-30-closing-bell-bounce-paper-v3.md` replaces this test from its deploy on: only the entry order's pricing changes. v2 ends
+without a verdict; its per-trade figure was not computed for this decision.

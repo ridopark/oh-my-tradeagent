@@ -35,6 +35,7 @@ import io.temporal.workflow.Async;
 import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Workflow;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -359,7 +360,10 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
     }
 
     // ---- 5. Size ----
-    BigDecimal firstLimit = OptionTick.round(input.getDecisionTimeAsk());
+    BounceRules.EntryPricing pricing = entryPricing();
+    BigDecimal firstLimit = withRoom(input.getDecisionTimeAsk(), pricing);
+    BigDecimal maxLimit =
+        askForRisk.multiply(BigDecimal.ONE.add(pricing.cap())).setScale(2, RoundingMode.DOWN);
     SizingOutcome sizing =
         Sizing.computeContractsWithDeciders(
             config, equity, firstLimit, input.getSizeMultiplier(), BigDecimal.ONE);
@@ -409,11 +413,13 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
             "limit_price", firstLimit,
             "broker_target", brokerTarget));
 
-    // ---- 7. Poll loop until cancelAt, with a re-price at REPEG_AFTER ----
-    long repegAtMs = Workflow.currentTimeMillis() + BounceRules.REPEG_AFTER.toMillis();
+    // ---- 7. Poll loop until cancelAt, re-pricing whenever the ask has passed our limit ----
+    long repegAtMs = Workflow.currentTimeMillis() + pricing.repriceAfter().toMillis();
     String currentKey = intentKey;
     BigDecimal currentLimit = firstLimit;
-    boolean repegDone = false;
+    int repegs = 0;
+    boolean repricing = true;
+    boolean skipAudited = false;
 
     while (Workflow.currentTimeMillis() < cancelAtMs) {
       // Sleep for FILL_POLL or until cancelAt, whichever is sooner.
@@ -458,8 +464,9 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
       }
 
       // Re-price time?
-      if (!repegDone && Workflow.currentTimeMillis() >= repegAtMs) {
-        repegDone = true;
+      if (repricing && Workflow.currentTimeMillis() >= repegAtMs) {
+        repricing = pricing.repeat();
+        repegAtMs = Workflow.currentTimeMillis() + pricing.repriceAfter().toMillis();
         // B3: skip repeg if already past the window.
         if (Workflow.currentTimeMillis() >= cancelAtMs) {
           break;
@@ -476,22 +483,26 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
           quoteError = e.getMessage();
         }
 
-        BigDecimal repegLimit = computeRepegLimit(quote, quoteError, firstLimit);
+        BigDecimal repegLimit =
+            computeRepegLimit(quote, quoteError, currentLimit, maxLimit, pricing);
         if (repegLimit == null) {
-          // No useful quote or repeg would not improve price: skip repeg.
-          logAuditBounded(
-              input,
-              KIND_ORDER_CANCEL_REQUESTED,
-              subject(
-                  "intent_key", currentKey,
-                  "symbol", symbol,
-                  "et_date", etDate,
-                  "reason", "repeg_skipped"));
-          // Continue polling the original order.
+          // No useful quote, the ask is still within our limit, or we are at the cap.
+          if (!skipAudited) {
+            skipAudited = true;
+            logAuditBounded(
+                input,
+                KIND_ORDER_CANCEL_REQUESTED,
+                subject(
+                    "intent_key", currentKey,
+                    "symbol", symbol,
+                    "et_date", etDate,
+                    "reason", "repeg_skipped"));
+          }
+          // Continue polling the current order.
           continue;
         }
 
-        // B8: use settle() to cancel the original; then decide.
+        // B8: use settle() to cancel the current order; then decide.
         SettleOutcome settled =
             settle(exec, recon, currentKey, contracts, tenantId, strategyId, occ);
 
@@ -513,7 +524,8 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
             break;
           }
           // Place repeg order.
-          String repegKey = childWfId + ":entry:repeg-1";
+          repegs++;
+          String repegKey = childWfId + ":entry:repeg-" + repegs;
           OrderIntent repegIntent =
               buildIntent(input, config, contracts, repegKey, entrySignalId, repegLimit);
           OrderIntentResult repegResult = placeOrNull(exec, repegIntent);
@@ -541,14 +553,17 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
                   "side", "BUY",
                   "qty", contracts,
                   "limit_price", repegLimit,
+                  "ask", quote.getAsk(),
                   "broker_target", brokerTarget,
                   "note", "repeg"));
           currentKey = repegKey;
           currentLimit = repegLimit;
+          repegAtMs = Workflow.currentTimeMillis() + pricing.repriceAfter().toMillis();
           continue;
         }
-        // LIVE (still working) or UNKNOWN (not proven gone): NO replacement, keep polling the
-        // original key.
+        // LIVE (still working) or UNKNOWN (not proven gone): NO replacement now or later, keep
+        // polling the current key. Two working orders could both fill.
+        repricing = false;
         logAuditBounded(
             input,
             KIND_ORDER_CANCEL_FAILED,
@@ -561,7 +576,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
                         ? "cancel_rejected_at_repeg"
                         : "cancel_unconfirmed_at_repeg",
                 "severity", "WARN"));
-        // currentKey is unchanged — keep polling the original.
+        // currentKey is unchanged — keep polling it.
       }
     }
 
@@ -1106,29 +1121,37 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
 
   // ---- Repeg limit computation ----
 
+  /** An entry already waiting for a fill when v3 is deployed keeps the pricing it started with. */
+  BounceRules.EntryPricing entryPricing() {
+    return Workflow.getVersion("bounce-entry-chase-v1", Workflow.DEFAULT_VERSION, 1) >= 1
+        ? BounceRules.ENTRY_PRICING
+        : BounceRules.ENTRY_PRICING_V2;
+  }
+
+  private static BigDecimal withRoom(BigDecimal ask, BounceRules.EntryPricing pricing) {
+    return OptionTick.round(ask.multiply(BigDecimal.ONE.add(pricing.room())));
+  }
+
   /**
-   * Computes the re-price limit: {@code min(round(freshAsk), round(firstLimit × 1.10))}. Returns
-   * {@code null} when the quote is not OK/present, or when the computed limit would not improve on
-   * the original (the original is still live; no cancel needed).
+   * The next limit, or {@code null} to leave the order alone: no usable quote, the ask is still
+   * within our limit (the order can fill as it is), or the limit is already at the cap. Each step
+   * is therefore more than {@code room} above the last, so the cap is reached within a few.
    */
   private static BigDecimal computeRepegLimit(
-      OptionQuoteResult quote, String quoteError, BigDecimal firstLimit) {
+      OptionQuoteResult quote,
+      String quoteError,
+      BigDecimal currentLimit,
+      BigDecimal maxLimit,
+      BounceRules.EntryPricing pricing) {
     if (quoteError != null
         || quote == null
         || quote.getStatus() != OptionQuoteResult.Status.OK
-        || quote.getAsk() == null) {
+        || quote.getAsk() == null
+        || OptionTick.round(quote.getAsk()).compareTo(currentLimit) <= 0) {
       return null;
     }
-    BigDecimal ceiling =
-        OptionTick.round(
-            firstLimit.multiply(
-                BigDecimal.ONE.add(BigDecimal.valueOf(BounceRules.REPEG_CEILING_PCT))));
-    BigDecimal candidate = OptionTick.round(quote.getAsk()).min(ceiling);
-    if (candidate.compareTo(firstLimit) <= 0) {
-      // No improvement — skip repeg.
-      return null;
-    }
-    return candidate;
+    BigDecimal candidate = withRoom(quote.getAsk(), pricing).min(maxLimit);
+    return candidate.compareTo(currentLimit) > 0 ? candidate : null;
   }
 
   // ---- Audit helpers ----

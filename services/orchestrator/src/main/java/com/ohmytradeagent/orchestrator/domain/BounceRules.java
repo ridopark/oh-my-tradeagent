@@ -50,11 +50,22 @@ public final class BounceRules {
   /** Total entry window: 4 minutes from 15:55 ET to 15:59 ET. */
   public static final Duration ENTRY_WINDOW = Duration.ofMinutes(4);
 
-  /** Cancel and re-price after this long unfilled (60 seconds). */
-  public static final Duration REPEG_AFTER = Duration.ofSeconds(60);
+  /**
+   * How the entry order is priced. Every limit is the ask plus {@code room}, never above the
+   * decision-time ask plus {@code cap}. After {@code repriceAfter} unfilled, an order whose limit
+   * the ask has passed is cancelled and replaced; with {@code repeat} that goes on until the cap.
+   */
+  public record EntryPricing(
+      Duration repriceAfter, BigDecimal room, BigDecimal cap, boolean repeat) {}
 
-  /** Maximum re-price above the first limit (10 %). */
-  public static final double REPEG_CEILING_PCT = 0.10;
+  /** Paper test v3: 5 % room, 10 s, up to 15 % above the decision-time ask. */
+  public static final EntryPricing ENTRY_PRICING =
+      new EntryPricing(
+          Duration.ofSeconds(10), new BigDecimal("0.05"), new BigDecimal("0.15"), true);
+
+  /** Before v3: at the ask, one re-price after 60 s, up to 10 %. Only for replay. */
+  public static final EntryPricing ENTRY_PRICING_V2 =
+      new EntryPricing(Duration.ofSeconds(60), BigDecimal.ZERO, new BigDecimal("0.10"), false);
 
   /** Poll interval for getOrderStatus while the entry order is live (5 seconds). */
   public static final Duration FILL_POLL = Duration.ofSeconds(5);
