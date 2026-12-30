@@ -8,10 +8,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ohmytradeagent.contract.StrategyConfig;
 import com.ohmytradeagent.contract.identity.WorkflowIds;
+import com.ohmytradeagent.orchestrator.platform.TenantStrategy;
 import com.ohmytradeagent.orchestrator.workflows.PositionState;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
@@ -114,8 +117,7 @@ class PositionLookupActivitiesImplTest {
         metaAt("wf-manual", "2026-08-25T18:09:00Z");
     io.temporal.client.WorkflowExecutionMetadata copytradeMeta =
         metaAt("wf-copytrade", "2026-08-25T17:58:00Z");
-    String q = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", OCC);
-    when(workflowClient.listExecutions(q))
+    when(workflowClient.listExecutions(OWNERS_QUERY))
         .thenReturn(java.util.stream.Stream.of(manualMeta, copytradeMeta));
     doReturn(true).when(probe).isPositionWorkflowRunning("wf-manual");
     doReturn(true).when(probe).isPositionWorkflowRunning("wf-copytrade");
@@ -194,22 +196,66 @@ class PositionLookupActivitiesImplTest {
     assertThat(svc.sumRunningOwnerRemainingQtyForOcc("dev", OCC)).isEqualTo(0L);
   }
 
-  // hasRunningOwnerForOcc: Phase 3 (2026-06-24) tenant-wide Visibility fallback. Enumerates the
-  // tenant's strategies and runs ONE per-strategy `TenantStrategy='...'` EQUALITY query (the #323
-  // idiom — Temporal SQL Visibility supports neither STARTS_WITH nor IN).
+  // hasRunningOwnerForOcc: Phase 3 (2026-06-24) tenant-wide Visibility fallback.
 
+  /** The one query for every strategy of tenant dev and both spellings of the contract. */
+  private static final String OWNERS_QUERY =
+      "TenantStrategy IN ('t-dev/s-copytrade-v1', 't-dev/s-watchlist-trigger-v1')"
+          + " AND ContractSymbol IN ('NVDA  260706P00190000', 'NVDA260706P00190000')"
+          + " AND ExecutionStatus = 'WORKFLOW_EXECUTION_STATUS_RUNNING'"
+          + " AND WorkflowType = 'PositionWorkflow'";
+
+  /**
+   * 2026-12-30: one query per strategy and spelling, asked by every strategy's sweep, overran
+   * Temporal's lookup limit and a buy was refused.
+   */
   @Test
-  void hasRunningOwner_siblingStrategyHasRunningOwner_returnsTrue() {
-    // The owner lives under the SECOND strategy; the first strategy's query is empty.
-    String firstQuery = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", OCC);
-    String secondQuery =
-        PositionLookupActivitiesImpl.visibilityQuery("dev", "watchlist-trigger-v1", OCC);
-    when(workflowClient.listExecutions(firstQuery)).thenReturn(java.util.stream.Stream.empty());
-    when(workflowClient.listExecutions(secondQuery))
-        .thenReturn(
-            java.util.stream.Stream.of(mock(io.temporal.client.WorkflowExecutionMetadata.class)));
+  void ownerProbes_askOnceForAllStrategiesAndSpellings() {
+    io.temporal.client.WorkflowExecutionMetadata owner = metaAt("wf-1", "2026-12-30T15:00:00Z");
+    when(workflowClient.listExecutions(OWNERS_QUERY))
+        .thenAnswer(inv -> java.util.stream.Stream.of(owner));
 
     assertThat(svc.hasRunningOwnerForOcc("dev", OCC)).isTrue();
+    svc.sumRunningOwnerRemainingQtyForOcc("dev", OCC);
+
+    verify(workflowClient, times(1)).listExecutions(OWNERS_QUERY);
+    verify(workflowClient, times(1)).listExecutions(anyString());
+  }
+
+  @Test
+  void hasRunningOwnerOnAccount_asksOnceForEveryStrategyOnThatAccountOnly() {
+    when(strategyRegistry.list())
+        .thenReturn(
+            List.of(
+                new TenantStrategy("dev", "copytrade-v1"),
+                new TenantStrategy("other", "copytrade-v1"),
+                new TenantStrategy("elsewhere", "copytrade-v1")));
+    when(strategyRegistry.get("dev", "copytrade-v1"))
+        .thenReturn(new StrategyConfig().withBrokerAccountId("acct-1"));
+    when(strategyRegistry.get("other", "copytrade-v1"))
+        .thenReturn(new StrategyConfig().withBrokerAccountId("acct-1"));
+    when(strategyRegistry.get("elsewhere", "copytrade-v1"))
+        .thenReturn(new StrategyConfig().withBrokerAccountId("acct-2"));
+    io.temporal.client.WorkflowExecutionMetadata owner = metaAt("wf-1", "2026-12-30T15:00:00Z");
+    when(workflowClient.listExecutions(anyString()))
+        .thenAnswer(inv -> java.util.stream.Stream.of(owner));
+
+    assertThat(svc.hasRunningOwnerForOccOnAccount("acct-1", OCC)).isTrue();
+
+    org.mockito.ArgumentCaptor<String> q = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(workflowClient, times(1)).listExecutions(q.capture());
+    assertThat(q.getValue())
+        .startsWith("TenantStrategy IN ('t-dev/s-copytrade-v1', 't-other/s-copytrade-v1') AND ");
+  }
+
+  /** An account nobody uses must not turn into an unfiltered query. */
+  @Test
+  void hasRunningOwnerOnAccount_noStrategyOnThatAccount_isFalseWithoutAsking() {
+    when(strategyRegistry.list()).thenReturn(List.of());
+
+    assertThat(svc.hasRunningOwnerForOccOnAccount("acct-1", OCC)).isFalse();
+
+    verify(workflowClient, org.mockito.Mockito.never()).listExecutions(anyString());
   }
 
   // 2026-12-29: the bounce registers its positions under the COMPACT contract name while recon asks
@@ -248,22 +294,11 @@ class PositionLookupActivitiesImplTest {
     when(redis.opsForValue()).thenReturn(valueOps);
     when(valueOps.get(key)).thenReturn("wf-bounce");
     io.temporal.client.WorkflowExecutionMetadata meta = metaAt("wf-bounce", "2026-12-29T20:55:00Z");
-    String q = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", COMPACT);
-    when(workflowClient.listExecutions(q)).thenReturn(java.util.stream.Stream.of(meta));
+    when(workflowClient.listExecutions(OWNERS_QUERY)).thenReturn(java.util.stream.Stream.of(meta));
     doReturn(true).when(probe).isPositionWorkflowRunning("wf-bounce");
     stubPositionState("wf-bounce", 24L);
 
     assertThat(probe.sumRunningOwnerRemainingQtyForOcc("dev", OCC)).isEqualTo(24L);
-  }
-
-  @Test
-  void hasRunningOwner_ownerRegisteredUnderCompactName_returnsTrue() {
-    String q = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", COMPACT);
-    when(workflowClient.listExecutions(q))
-        .thenReturn(
-            java.util.stream.Stream.of(mock(io.temporal.client.WorkflowExecutionMetadata.class)));
-
-    assertThat(svc.hasRunningOwnerForOcc("dev", OCC)).isTrue();
   }
 
   @Test
@@ -280,21 +315,6 @@ class PositionLookupActivitiesImplTest {
 
     // Best-effort: any error returns false (recon pages — the safe degrade, never masks an orphan).
     assertThat(svc.hasRunningOwnerForOcc("dev", OCC)).isFalse();
-  }
-
-  @Test
-  void hasRunningOwner_usesPerStrategyEqualityQueryNotPrefix() {
-    // Guard the #323 idiom: the query must be a per-strategy TenantStrategy EQUALITY query keyed on
-    // ContractSymbol — NOT a STARTS_WITH prefix (unsupported by Temporal SQL Visibility) and NOT a
-    // WorkflowId predicate.
-    String q = PositionLookupActivitiesImpl.visibilityQuery("dev", "copytrade-v1", OCC);
-    assertThat(q)
-        .contains("TenantStrategy = 't-dev/s-copytrade-v1'")
-        .contains("ContractSymbol = '" + OCC + "'")
-        .contains("ExecutionStatus = 'WORKFLOW_EXECUTION_STATUS_RUNNING'")
-        .contains("WorkflowType = 'PositionWorkflow'")
-        .doesNotContain("STARTS_WITH")
-        .doesNotContain("WorkflowId");
   }
 
   // findOpenPositionByUnderlyingStrikeRight (F1 edited-signal supersede): enumerate RUNNING

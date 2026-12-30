@@ -19,6 +19,7 @@ import io.temporal.client.schedules.ScheduleIntervalSpec;
 import io.temporal.client.schedules.ScheduleListDescription;
 import io.temporal.client.schedules.ScheduleOptions;
 import io.temporal.client.schedules.ScheduleSpec;
+import io.temporal.client.schedules.ScheduleUpdate;
 import io.temporal.serviceclient.WorkflowServiceStubs;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -293,6 +294,42 @@ public class ReconciliationScheduleBootstrapper implements ApplicationRunner {
   }
 
   /**
+   * Where in the 5-minute interval this schedule starts: fixed per schedule and spread over the
+   * interval, so the sweeps of every tenant no longer start in the same second.
+   */
+  static Duration startOffset(String scheduleId) {
+    return Duration.ofSeconds(Math.floorMod(scheduleId.hashCode(), INTERVAL.toSeconds()));
+  }
+
+  /**
+   * Moves a schedule created before {@link #startOffset} to its own start time, keeping its state
+   * (paused or not) and policy. The action is the one we create schedules with, NOT the one read
+   * back: the SDK's round trip adds an unlimited retry policy, and a failing sweep would then retry
+   * forever and block the next ones. Best-effort: the schedule exists and runs either way.
+   */
+  private static void alignTiming(
+      ScheduleClient scheduleClient, String scheduleId, Schedule desired) {
+    try {
+      scheduleClient
+          .getHandle(scheduleId)
+          .update(
+              in -> {
+                Schedule current = in.getDescription().getSchedule();
+                if (desired.getSpec().getIntervals().equals(current.getSpec().getIntervals())) {
+                  return null; // null = leave it as it is
+                }
+                return new ScheduleUpdate(
+                    Schedule.newBuilder(desired)
+                        .setState(current.getState())
+                        .setPolicy(current.getPolicy())
+                        .build());
+              });
+    } catch (RuntimeException e) {
+      log.warn("could not align Reconciliation Schedule id={}", scheduleId, e);
+    }
+  }
+
+  /**
    * Why "v2" in the prefix: a {@code recon-t-<tenant>-s-<strategy>-<broker>} schedule on the
    * homelab cluster fell into a zombie state where {@code listSchedules()} returned empty but
    * {@code createSchedule()} still threw {@code ScheduleAlreadyRunningException} — the underlying
@@ -337,7 +374,9 @@ public class ReconciliationScheduleBootstrapper implements ApplicationRunner {
             .build();
 
     ScheduleSpec spec =
-        ScheduleSpec.newBuilder().setIntervals(List.of(new ScheduleIntervalSpec(INTERVAL))).build();
+        ScheduleSpec.newBuilder()
+            .setIntervals(List.of(new ScheduleIntervalSpec(INTERVAL, startOffset(scheduleId))))
+            .build();
 
     Schedule schedule = Schedule.newBuilder().setAction(action).setSpec(spec).build();
 
@@ -352,6 +391,7 @@ public class ReconciliationScheduleBootstrapper implements ApplicationRunner {
       return true;
     } catch (ScheduleAlreadyRunningException already) {
       log.info("Reconciliation Schedule id={} already exists (warm boot)", scheduleId);
+      alignTiming(scheduleClient, scheduleId, schedule);
       return true;
     } catch (RuntimeException e) {
       log.error("failed to create Reconciliation Schedule id={}", scheduleId, e);

@@ -19,11 +19,14 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -233,27 +236,17 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
       // the same key (prod_real SMCI: copytrade lot + manual lot) EVICTS the prior mapping, so
       // the Redis-derived set alone under-counts coverage (live: sum=5 while owners held 21+5).
       // Union in Visibility enumeration (the hasRunningOwnerForOcc idiom) so every RUNNING owner
-      // is summed regardless of cache eviction. Best-effort per strategy: a Visibility hiccup
+      // is summed regardless of cache eviction. Best-effort: a Visibility hiccup
       // degrades to the cache-derived set (an under-count pages — the safe direction — never a
       // masked orphan).
-      for (String sid : tenantStrategies.strategyIdsForTenant(tenantId)) {
-        if (sid == null || sid.isBlank()) {
-          continue;
-        }
-        for (String occ : spellings(occPadded)) {
-          try (Stream<WorkflowExecutionMetadata> stream =
-              workflowClient.listExecutions(visibilityQuery(tenantId, sid, occ))) {
-            stream.forEach(meta -> ownerWfIds.add(meta.getExecution().getWorkflowId()));
-          } catch (RuntimeException e) {
-            log.warn(
-                "sumRunningOwnerRemainingQtyForOcc visibility union failed tenant={} sid={} occ={}"
-                    + " err={}",
-                tenantId,
-                sid,
-                occ,
-                e.getMessage());
-          }
-        }
+      try {
+        ownerWfIds.addAll(runningOwners(tenantStrategiesOf(tenantId), occPadded));
+      } catch (RuntimeException e) {
+        log.warn(
+            "sumRunningOwnerRemainingQtyForOcc visibility union failed tenant={} occ={} err={}",
+            tenantId,
+            occPadded,
+            e.getMessage());
       }
       long sum = 0L;
       for (String wfId : ownerWfIds) {
@@ -327,23 +320,8 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
     // BEST-EFFORT / read-only: any Visibility outage returns false (no owner found → recon pages,
     // the safe degrade — a false page never masks a genuine orphan). Unlike the Redis SCAN this
     // reads Temporal Visibility directly, so it survives a cold/lagging pos:* cache.
-    //
-    // Tenant-wide enumeration reuses the proven #323 idiom (AccountKillSwitchCascadeActivitiesImpl
-    // /
-    // AccountPnlActivitiesImpl): resolve the tenant's strategy ids, then run ONE per-strategy
-    // `TenantStrategy='...'` EQUALITY query against the shared ContractSymbol. Temporal SQL
-    // Visibility supports neither `STARTS_WITH` nor `IN (...)`, so a per-strategy equality loop is
-    // the only correct way to span all of a tenant's strategies. Short-circuits on the first hit.
     try {
-      for (String sid : tenantStrategies.strategyIdsForTenant(tenantId)) {
-        if (sid == null || sid.isBlank()) {
-          continue;
-        }
-        if (anyRunningOwner(tenantId, sid, occPadded)) {
-          return true;
-        }
-      }
-      return false;
+      return !runningOwners(tenantStrategiesOf(tenantId), occPadded).isEmpty();
     } catch (RuntimeException e) {
       log.warn(
           "hasRunningOwnerForOcc best-effort Visibility probe failed tenant={} occ={} err={}",
@@ -354,25 +332,44 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
     }
   }
 
-  /**
-   * The proven #323 Visibility-equality probe: is any RUNNING PositionWorkflow on {@code (tenantId,
-   * strategyId)} managing {@code occPadded}? Runs one {@code TenantStrategy='...' AND
-   * ContractSymbol = ...} equality query per {@link #spellings spelling} and closes the gRPC paging
-   * stream (try-with-resources) per the idiom in {@link AccountKillSwitchCascadeActivitiesImpl} /
-   * {@link AccountPnlActivitiesImpl}. Shared by the tenant-scoped {@link #hasRunningOwnerForOcc}
-   * and the account-scoped {@link #hasRunningOwnerForOccOnAccount} so the two never drift.
-   * Exceptions propagate to the caller's best-effort catch.
-   */
-  private boolean anyRunningOwner(String tenantId, String strategyId, String occPadded) {
-    for (String occ : spellings(occPadded)) {
-      try (Stream<WorkflowExecutionMetadata> stream =
-          workflowClient.listExecutions(visibilityQuery(tenantId, strategyId, occ))) {
-        if (stream.findAny().isPresent()) {
-          return true;
-        }
-      }
+  /** The tenant's {@code TenantStrategy} values, one per registered strategy. */
+  private List<String> tenantStrategiesOf(String tenantId) {
+    return tenantStrategies.strategyIdsForTenant(tenantId).stream()
+        .filter(sid -> sid != null && !sid.isBlank())
+        .map(sid -> WorkflowIds.tenantStrategy(tenantId, sid))
+        .toList();
+  }
+
+  /** Workflow ids of the RUNNING positions on the contract, under either spelling, in one read. */
+  private List<String> runningOwners(List<String> owners, String occPadded) {
+    if (owners.isEmpty()) {
+      return List.of();
     }
-    return false;
+    try (Stream<WorkflowExecutionMetadata> stream =
+        workflowClient.listExecutions(ownersQuery(owners, occPadded))) {
+      return stream.map(meta -> meta.getExecution().getWorkflowId()).toList();
+    }
+  }
+
+  /**
+   * One query for all of the given {@code TenantStrategy} values. Recon asks this per strategy and
+   * per open position, so one query per strategy grew with the square of a tenant's strategies and
+   * overran Temporal's lookup limit on 2026-12-30. {@code IN} works on our server (checked on
+   * 1.31.0).
+   */
+  static String ownersQuery(List<String> owners, String occPadded) {
+    return String.format(
+        "TenantStrategy IN (%s) AND ContractSymbol IN (%s) AND ExecutionStatus = '%s' AND WorkflowType = '%s'",
+        quoted(owners),
+        quoted(spellings(occPadded)),
+        WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_RUNNING.name(),
+        WORKFLOW_TYPE);
+  }
+
+  private static String quoted(Collection<String> values) {
+    return values.stream()
+        .map(v -> "'" + WorkflowIds.escapeForVisibilityQuery(v) + "'")
+        .collect(Collectors.joining(", "));
   }
 
   @Override
@@ -382,18 +379,14 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
     // false page never masks a genuine orphan). Spans every tenant on the SAME broker account so a
     // sibling-TENANT owner on a shared brokerage account is found (the #477 fix was TENANT-scoped).
     //
-    // Temporal SQL Visibility supports neither STARTS_WITH nor IN(...), so spanning all accounts
-    // via
-    // one query is impossible. Instead enumerate every (tenant, strategy) the registry knows, keep
-    // only those whose resolved StrategyConfig.broker_account_id equals brokerAccountId, and run
-    // the
-    // proven per-(tenant,strategy) `ContractSymbol = occPadded` EQUALITY query (the #323 idiom
-    // reused
-    // by hasRunningOwnerForOcc). Short-circuit on the first running owner.
+    // Enumerate every (tenant, strategy) the registry knows, keep only those whose resolved
+    // StrategyConfig.broker_account_id equals brokerAccountId, and look for a running owner among
+    // them in one query.
     if (brokerAccountId == null || brokerAccountId.isBlank()) {
       return false;
     }
     try {
+      List<String> owners = new ArrayList<>();
       for (TenantStrategy ts : strategyRegistry.list()) {
         if (ts == null || ts.tenantId() == null || ts.strategyId() == null) {
           continue;
@@ -414,11 +407,9 @@ public class PositionLookupActivitiesImpl implements PositionLookupActivities {
         if (account == null || account.isBlank() || !account.trim().equals(brokerAccountId)) {
           continue;
         }
-        if (anyRunningOwner(ts.tenantId(), ts.strategyId(), occPadded)) {
-          return true;
-        }
+        owners.add(WorkflowIds.tenantStrategy(ts.tenantId(), ts.strategyId()));
       }
-      return false;
+      return !runningOwners(owners, occPadded).isEmpty();
     } catch (RuntimeException e) {
       log.warn(
           "hasRunningOwnerForOccOnAccount best-effort probe failed account={} occ={} err={}",
