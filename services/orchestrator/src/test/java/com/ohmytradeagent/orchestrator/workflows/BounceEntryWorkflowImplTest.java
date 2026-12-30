@@ -371,7 +371,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     // PositionWorkflow was started.
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getEntrySignalId()).isEqualTo("bounce/" + ET_DATE + "/" + SYMBOL);
@@ -438,7 +438,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     // PositionWorkflow must be started (not "unfilled").
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(2L);
@@ -514,7 +514,7 @@ class BounceEntryWorkflowImplTest {
 
     run(defaultInput());
 
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     assertThat(RecordingPositionWorkflowImpl.STARTED.values().iterator().next().getQty())
         .isEqualTo(3L);
   }
@@ -568,7 +568,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     verify(exec, times(1)).placeOrder(any());
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
   }
 
   @Test
@@ -611,7 +611,7 @@ class BounceEntryWorkflowImplTest {
 
     run(defaultInput());
 
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
   }
 
   private Map<?, ?> lastSubject(String kind) {
@@ -671,7 +671,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     verify(exec, times(2)).cancelOrder(anyString());
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(2L);
@@ -697,7 +697,7 @@ class BounceEntryWorkflowImplTest {
     // Both the original order and the repeg order were submitted.
     verify(exec, times(2)).placeOrder(any());
     // PositionWorkflow started from the repeg fill.
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
   }
 
   @Test
@@ -788,7 +788,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     // PositionWorkflow must be started (fill was booked).
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(3L);
@@ -807,7 +807,7 @@ class BounceEntryWorkflowImplTest {
 
     run(defaultInput());
 
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(20L);
@@ -827,7 +827,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     // The partial fill was booked.
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(20L);
@@ -1100,7 +1100,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     // PositionWorkflow started — the second poll's fill was booked.
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput posInput =
         RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
     assertThat(posInput.getQty()).isEqualTo(2L);
@@ -1123,7 +1123,7 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     // The PositionWorkflow was started despite the check failing.
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
   }
 
   // ==================== B12 — config broker target also checked ====================
@@ -1277,7 +1277,7 @@ class BounceEntryWorkflowImplTest {
 
     run(defaultInput());
 
-    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
+    assertOnePositionStarted();
     PositionWorkflowInput pos = RecordingPositionWorkflowImpl.STARTED.values().iterator().next();
 
     // Core identity
@@ -1436,6 +1436,16 @@ class BounceEntryWorkflowImplTest {
             BounceEntryWorkflow.class,
             WorkflowOptions.newBuilder().setWorkflowId(wfId).setTaskQueue(CORE_QUEUE).build());
     wf.run(input);
+  }
+
+  /** The entry can finish before the abandoned child runs its first step, so wait for it. */
+  private static void assertOnePositionStarted() {
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (RecordingPositionWorkflowImpl.STARTED.isEmpty()
+        && System.currentTimeMillis() < deadline) {
+      java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+    }
+    assertThat(RecordingPositionWorkflowImpl.STARTED).hasSize(1);
   }
 
   /** Returns the last AuditEvent logged with the given kind, or throws if none. */
