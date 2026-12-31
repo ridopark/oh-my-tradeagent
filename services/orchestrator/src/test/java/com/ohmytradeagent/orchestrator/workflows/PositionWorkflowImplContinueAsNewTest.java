@@ -296,7 +296,11 @@ class PositionWorkflowImplContinueAsNewTest {
       throws InterruptedException {
     long deadline = System.currentTimeMillis() + 50_000;
     while (System.currentTimeMillis() < deadline) {
-      stub.chandelierTick(tick(neutralPremium));
+      try {
+        stub.chandelierTick(tick(neutralPremium));
+      } catch (io.temporal.client.WorkflowNotFoundException e) {
+        // The test server has no running workflow for a moment while continue-as-new swaps runs.
+      }
       Thread.sleep(50);
       String runId = currentRunId(wfId);
       if (!runId.equals(initialRunId)) {

@@ -805,6 +805,23 @@ class BounceEntryWorkflowImplTest {
         .isEqualTo(1.63);
   }
 
+  /** A fill of part of an order during the chase ends it: the part is kept, nothing is added. */
+  @Test
+  void partFillDuringTheChase_isKept_andNothingMoreIsBought() {
+    when(optionQuote.getOptionQuote(any()))
+        .thenReturn(okQuote(new BigDecimal("0.90")), okQuote(new BigDecimal("1.50")));
+    when(exec.cancelOrder(anyString()))
+        .thenReturn(cancelled("key1", "brokerOrd1", 0L))
+        .thenReturn(cancelled("key2", "brokerOrd2", 20L));
+
+    run(defaultInput());
+
+    verify(exec, times(2)).placeOrder(any());
+    assertOnePositionStarted();
+    assertThat(RecordingPositionWorkflowImpl.STARTED.values().iterator().next().getQty())
+        .isEqualTo(20L);
+  }
+
   /** Never two working orders: each order is confirmed gone before the next one is sent. */
   @Test
   void runawayAsk_everyReplacementComesAfterTheCancelOfTheOrderBefore() {
