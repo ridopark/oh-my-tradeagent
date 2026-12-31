@@ -53,3 +53,7 @@ rate, and slippage from the 14:55 mid to the fill) show both sides of that trade
 ---- Locked at tag `closing-bell-bounce-paper-v3` ----
 
 The tag message records the merge SHA, the deployed image digest and FIRST_COUNTED_DAY.
+
+## Superseded, 2026-12-30 (operator decision)
+
+`PREREG-2026-12-30-closing-bell-bounce-paper-v4.md` replaces this test from its deploy on: the entry opens at the midpoint for 10 seconds.

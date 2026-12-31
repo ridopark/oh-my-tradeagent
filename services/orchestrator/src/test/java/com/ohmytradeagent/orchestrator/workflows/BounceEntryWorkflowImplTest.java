@@ -702,23 +702,66 @@ class BounceEntryWorkflowImplTest {
     assertOnePositionStarted();
   }
 
+  /** No quote after 10 s: the midpoint order is still replaced, at the decision-time ask + 5 %. */
   @Test
-  void repeg_quoteUnavailable_skipsRepegAndContinuesPolling() {
-    when(exec.getOrderStatus(anyString())).thenReturn(submitted("key1", "brokerOrd1"));
+  void quoteUnavailable_midpointIsReplacedOnce_thenPolledToTheDeadline() {
     when(optionQuote.getOptionQuote(any()))
         .thenReturn(new OptionQuoteResult().withStatus(OptionQuoteResult.Status.UNAVAILABLE));
-    when(exec.cancelOrder(anyString())).thenReturn(cancelled("key1", "brokerOrd1", 0L));
-    when(recon.brokerGetPositionByOcc(TENANT, STRATEGY, OCC)).thenReturn(null);
 
     run(defaultInput());
 
-    // Only one placeOrder call (original only, no repeg).
-    verify(exec, times(1)).placeOrder(any());
-    // Order was cancelled at deadline (unfilled).
-    ArgumentCaptor<AuditEvent> cap = ArgumentCaptor.forClass(AuditEvent.class);
-    verify(audit, atLeastOnce()).log(cap.capture());
-    AuditEvent event = lastEvent(cap, BounceEntryWorkflowImpl.KIND_UNFILLED);
-    assertThat(event).isNotNull();
+    assertThat(placedLimits(2)).containsExactly("0.83", "0.89");
+    assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED).get("limit_price"))
+        .isEqualTo(0.89);
+  }
+
+  /** 1.35 / 1.42: the midpoint for 10 s, then the live ask + 5 %, then chased to the cap. */
+  @Test
+  void midpointFirst_thenTheAskPlusFivePercent_thenChasedToTheCap() {
+    when(optionQuote.getOptionQuote(any()))
+        .thenReturn(
+            okQuote(new BigDecimal("1.42")),
+            okQuote(new BigDecimal("1.50")),
+            okQuote(new BigDecimal("1.60")),
+            okQuote(new BigDecimal("1.80")));
+
+    run(inputAt("1.35", "1.42"));
+
+    assertThat(placedLimits(4)).containsExactly("1.39", "1.49", "1.58", "1.63");
+    // The same count as v3 for every order, sized on the ask + 5 % (1.49), not on the midpoint.
+    assertThat(placed(4)).extracting(OrderIntent::getQty).containsOnly(53L);
+  }
+
+  /** Filled at the midpoint: nothing else is ordered. */
+  @Test
+  void midpointFills_noSecondOrder() {
+    when(exec.getOrderStatus(anyString()))
+        .thenReturn(filled("key1", "brokerOrd1", 53L, new BigDecimal("1.39")));
+
+    run(inputAt("1.35", "1.42"));
+
+    assertThat(placedLimits(1)).containsExactly("1.39");
+    assertOnePositionStarted();
+  }
+
+  /** The ask came down to the midpoint: the order can fill as it is, so it is left alone. */
+  @Test
+  void askFallsToTheMidpoint_orderIsLeftAlone() {
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("1.39")));
+
+    run(inputAt("1.35", "1.42"));
+
+    assertThat(placedLimits(1)).containsExactly("1.39");
+  }
+
+  /** Without a usable bid there is no midpoint: start at the ask + 5 %. */
+  @Test
+  void noUsableBid_startsAtTheAskPlusFivePercent() {
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("1.42")));
+
+    run(inputAt(null, "1.42"));
+
+    assertThat(placedLimits(1)).containsExactly("1.49");
   }
 
   /**
@@ -756,6 +799,7 @@ class BounceEntryWorkflowImplTest {
    */
   @Test
   void repeg_askEqualToFirstLimit_repegSkipped_onlyOneOrder() {
+    EntryUnderTest.pricing = BounceRules.ENTRY_PRICING_V3;
     BounceEntryWorkflowInput input = defaultInput();
     input.setDecisionTimeAsk(new BigDecimal("1.25"));
     when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("100000")));
@@ -778,9 +822,10 @@ class BounceEntryWorkflowImplTest {
         .isTrue();
   }
 
-  /** The market runs away: each limit is the ask + 5 %, never above the first ask + 15 %. */
+  /** v3: the market runs away: each limit is the ask + 5 %, never above the first ask + 15 %. */
   @Test
-  void runawayAsk_isChasedToTheCap_thenLeftThereUntilTheDeadline() {
+  void v3_runawayAsk_isChasedToTheCap_thenLeftThereUntilTheDeadline() {
+    EntryUnderTest.pricing = BounceRules.ENTRY_PRICING_V3;
     when(optionQuote.getOptionQuote(any()))
         .thenReturn(
             okQuote(new BigDecimal("1.50")), // passed 1.49 → 1.58 (1.575)
@@ -882,8 +927,8 @@ class BounceEntryWorkflowImplTest {
     run(defaultInput());
 
     ArgumentCaptor<OrderIntent> placed = ArgumentCaptor.forClass(OrderIntent.class);
-    verify(exec, times(2)).placeOrder(placed.capture());
-    assertThat(placed.getAllValues().get(1).getLimitPrice()).isEqualByComparingTo("0.97");
+    verify(exec, times(3)).placeOrder(placed.capture());
+    assertThat(placed.getAllValues().get(2).getLimitPrice()).isEqualByComparingTo("0.97");
   }
 
   /** An entry that was already waiting when v3 is deployed keeps its v2 pricing. */
@@ -1383,7 +1428,7 @@ class BounceEntryWorkflowImplTest {
     assertThat(intent.getSide()).isEqualTo(OrderIntent.Side.BUY);
     assertThat(intent.getSignalId()).isEqualTo("bounce/" + ET_DATE + "/" + SYMBOL);
     assertThat(intent.getBrokerAccountId()).isEqualTo("PA3FKGPFYPLH");
-    assertThat(intent.getLimitPrice()).isEqualByComparingTo("0.89");
+    assertThat(intent.getLimitPrice()).isEqualByComparingTo("0.83");
     assertThat(intent.getIntentKey()).contains(":entry");
     assertThat(intent.getOptionSymbol()).isEqualTo(OCC);
     assertThat(intent.getBrokerTarget()).isNotNull();
@@ -1463,6 +1508,23 @@ class BounceEntryWorkflowImplTest {
   }
 
   // ==================== Helper factories ====================
+
+  private static BounceEntryWorkflowInput inputAt(String bid, String ask) {
+    BounceEntryWorkflowInput in = defaultInput();
+    in.setDecisionTimeBid(bid == null ? null : new BigDecimal(bid));
+    in.setDecisionTimeAsk(new BigDecimal(ask));
+    return in;
+  }
+
+  private List<OrderIntent> placed(int orders) {
+    ArgumentCaptor<OrderIntent> cap = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, times(orders)).placeOrder(cap.capture());
+    return cap.getAllValues();
+  }
+
+  private List<String> placedLimits(int orders) {
+    return placed(orders).stream().map(o -> o.getLimitPrice().toPlainString()).toList();
+  }
 
   /** Default input: SPY call, 15:55–15:59 ET window, paper broker, full-size multiplier. */
   private static BounceEntryWorkflowInput defaultInput() {
