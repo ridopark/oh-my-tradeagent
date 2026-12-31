@@ -46,3 +46,14 @@ at the midpoint.
 ---- Locked at tag `closing-bell-bounce-paper-v4` ----
 
 The tag message records the merge SHA, the deployed image digest and FIRST_COUNTED_DAY.
+
+## Amendment 1, 2026-12-31 (operator decision, after the lock)
+
+A correction to how yesterday's VIX close is read. The cutoffs (13 and 19), the sizes and what happens without a usable close are unchanged.
+
+- Cboe publishes a VIX close on most market holidays. The code accepted only a close dated on the previous trading day, so the
+  day after such a holiday it would have halved calls and skipped puts as "out of date". The research behind this test uses the holiday's
+  close (2026-01-20: 18.84, from 2026-01-19). Now the latest close is accepted when it is dated on or after the previous trading day and
+  before today. This changes 7 days a year; the first is 2027-01-19.
+- Found while looking for a backup source, not from a trade. No v4 order had been placed when it was decided.
+- The tag still marks the original text. FIRST_COUNTED_DAY, the counting and the verdict are unchanged.

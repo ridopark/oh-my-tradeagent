@@ -465,10 +465,38 @@ class BounceRulesTest {
 
   // ── v2: vixGate ──────────────────────────────────────────────────────────────────────────────
 
+  private static final LocalDate FRI = LocalDate.of(2026, 1, 16);
+  private static final LocalDate MLK_DAY = LocalDate.of(2026, 1, 19);
+  private static final LocalDate TUE = LocalDate.of(2026, 1, 20);
+
+  /** Cboe publishes a VIX close on most market holidays; the next day uses it, not "stale". */
+  @Test
+  void vixGate_closeFromAMarketHoliday_isUsed() {
+    var put = BounceRules.vixGate("P", 18.84, MLK_DAY, FRI, TUE);
+    assertThat(put.skipReason()).isNull();
+    assertThat(put.multiplier()).isEqualTo(1.0);
+    assertThat(BounceRules.vixGate("P", 21.2, MLK_DAY, FRI, TUE).skipReason())
+        .isEqualTo("vix_above_19");
+    assertThat(BounceRules.vixGate("C", 18.84, MLK_DAY, FRI, TUE).multiplier()).isEqualTo(1.0);
+  }
+
+  /** The signal day's own close is not known at 14:55 CT, so a row dated today is refused. */
+  @Test
+  void vixGate_closeDatedToday_isStale() {
+    assertThat(BounceRules.vixGate("P", 15.0, TUE, FRI, TUE).skipReason()).isEqualTo("vix_stale");
+    assertThat(BounceRules.vixGate("C", 15.0, TUE, FRI, TUE).sizeReason()).isEqualTo("vix_stale");
+  }
+
   /** Call with VIX 12.99 (< 13) → half size, reason vix_below_13. */
   @Test
   void vixGate_callBelowLo_halfSize() {
-    var r = BounceRules.vixGate("C", 12.99, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "C",
+            12.99,
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isNull();
     assertThat(r.sizeReason()).isEqualTo("vix_below_13");
     assertThat(r.multiplier()).isEqualTo(0.5);
@@ -477,7 +505,13 @@ class BounceRulesTest {
   /** Call with VIX exactly 13.0 → full size, no reason (boundary is strictly less-than). */
   @Test
   void vixGate_callAtLo_fullSize() {
-    var r = BounceRules.vixGate("C", 13.0, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "C",
+            13.0,
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isNull();
     assertThat(r.sizeReason()).isNull();
     assertThat(r.multiplier()).isEqualTo(1.0);
@@ -486,7 +520,13 @@ class BounceRulesTest {
   /** Put with VIX 19.01 (> 19) → skipped, reason vix_above_19. */
   @Test
   void vixGate_putAboveHi_skip() {
-    var r = BounceRules.vixGate("P", 19.01, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "P",
+            19.01,
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isEqualTo("vix_above_19");
     assertThat(r.sizeReason()).isNull();
   }
@@ -494,7 +534,13 @@ class BounceRulesTest {
   /** Put with VIX exactly 19.0 → not skipped (boundary is strictly greater-than). */
   @Test
   void vixGate_putAtHi_noSkip() {
-    var r = BounceRules.vixGate("P", 19.0, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "P",
+            19.0,
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isNull();
     assertThat(r.multiplier()).isEqualTo(1.0);
   }
@@ -502,7 +548,9 @@ class BounceRulesTest {
   /** Call with null VIX → half size, reason vix_missing (don't skip calls on missing VIX). */
   @Test
   void vixGate_callMissingVix_halfSize() {
-    var r = BounceRules.vixGate("C", null, null, LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "C", null, null, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isNull();
     assertThat(r.sizeReason()).isEqualTo("vix_missing");
     assertThat(r.multiplier()).isEqualTo(0.5);
@@ -511,14 +559,26 @@ class BounceRulesTest {
   /** Put with stale VIX date → skipped, reason vix_stale. */
   @Test
   void vixGate_putStaleVix_skip() {
-    var r = BounceRules.vixGate("P", 15.0, LocalDate.of(2026, 12, 26), LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "P",
+            15.0,
+            LocalDate.of(2026, 12, 26),
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isEqualTo("vix_stale");
   }
 
   /** Call with VIX 25.0 → full size (the old above-22 half-size rule is gone in v2). */
   @Test
   void vixGate_callHighVix25_fullSize() {
-    var r = BounceRules.vixGate("C", 25.0, LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28));
+    var r =
+        BounceRules.vixGate(
+            "C",
+            25.0,
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 28),
+            LocalDate.of(2026, 12, 29));
     assertThat(r.skipReason()).isNull();
     assertThat(r.sizeReason()).isNull();
     assertThat(r.multiplier()).isEqualTo(1.0);

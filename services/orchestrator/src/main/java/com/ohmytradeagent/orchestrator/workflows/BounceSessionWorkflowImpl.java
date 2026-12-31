@@ -725,7 +725,8 @@ public class BounceSessionWorkflowImpl implements BounceSessionWorkflow {
       return new V2Decision(symbol, null, expiry, null, null, row);
     }
 
-    VixGateResult gate = BounceRules.vixGate(signal, vixClose(vix), vixDate(vix), prevTradingDay);
+    VixGateResult gate =
+        BounceRules.vixGate(signal, vixClose(vix), vixDate(vix), prevTradingDay, today);
     String skip = null;
     if (stock) {
       // Only the explicit "clear" passes; a missing or empty answer is unknown.
