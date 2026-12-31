@@ -21,6 +21,7 @@ from datetime import date
 import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from ohmytradeagent_sidecar.discord_dom import RawMessage
 from ohmytradeagent_sidecar.emitter import InMemoryEmitter
 from ohmytradeagent_sidecar.parser import ParsedSignal
 from ohmytradeagent_sidecar.watcher import Watcher, _BoundedSeenLRU
@@ -463,3 +464,30 @@ async def test_run_on_page_raises_when_every_load_times_out(tmp_path: pathlib.Pa
     with pytest.raises(PlaywrightTimeoutError):
         await _make_watcher(tmp_path).run_on_page(page)
     assert page.loads == Watcher.LOAD_ATTEMPTS
+
+
+async def test_post_seen_before_its_text_renders_is_read_on_a_later_check(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = _make_watcher(tmp_path)
+
+    def post(content: str) -> RawMessage:
+        return RawMessage("msg-1", "ridopark", "2026-05-13T13:35:00Z", content)
+
+    reads = iter([[post("")], [post("BTO NVDA 5/16 140C @ 2.30")], [post("BTO NVDA 5/16 140C @ 2.30")]])
+
+    async def fake_extract(page, limit):
+        return next(reads)
+
+    emitted: list[str] = []
+
+    async def fake_emit(**kwargs) -> None:
+        emitted.append(kwargs["message_id"])
+
+    monkeypatch.setattr("ohmytradeagent_sidecar.watcher.extract_recent", fake_extract)
+    monkeypatch.setattr(w, "_emit_signal", fake_emit)
+
+    for _ in range(3):
+        await w._tick(page=None)  # type: ignore[arg-type]
+
+    assert emitted == ["msg-1"]

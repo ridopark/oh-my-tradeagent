@@ -104,7 +104,7 @@ async def _amain() -> None:
     temporal_namespace = os.getenv("TEMPORAL_NAMESPACE", "default")
     task_queue = os.getenv("TEMPORAL_TASK_QUEUE", "orchestrator-core")
     state_dir = pathlib.Path(os.getenv("STATE_DIR", "./state"))
-    poll_interval = float(os.getenv("POLL_INTERVAL_SECS", "1.0"))
+    poll_interval = float(os.getenv("POLL_INTERVAL_SECS", "0.1"))
 
     watchlist_enabled = (
         os.getenv("WATCHLIST_MIRROR_ENABLED", "false").strip().lower() == "true"
