@@ -333,8 +333,10 @@ public final class BounceRules {
    * close and the trade direction.
    *
    * <ul>
-   *   <li>VIX missing (null close) or stale (date ≠ prevTradingDay): calls halved with reason
-   *       {@code vix_missing}/{@code vix_stale}; puts skipped with the same reason.
+   *   <li>VIX missing (null close) or stale (dated before prevTradingDay, or not before today):
+   *       calls halved with reason {@code vix_missing}/{@code vix_stale}; puts skipped with the
+   *       same reason. A date between the two is a market holiday: Cboe publishes a close on most
+   *       of them, and the research uses it for the next trading day.
    *   <li>VIX strictly below {@value #V2_VIX_LO} and direction {@code "C"}: halved with reason
    *       {@code vix_below_13}.
    *   <li>VIX strictly above {@value #V2_VIX_HI} and direction {@code "P"}: skipped with reason
@@ -348,16 +350,17 @@ public final class BounceRules {
    * @param vixClose yesterday's VIX close, or {@code null} when unavailable
    * @param vixDate the date the VIX close is for, or {@code null}
    * @param prevTradingDay the trading day immediately before the signal date
+   * @param today the signal date
    */
   public static VixGateResult vixGate(
-      String right, Double vixClose, LocalDate vixDate, LocalDate prevTradingDay) {
+      String right, Double vixClose, LocalDate vixDate, LocalDate prevTradingDay, LocalDate today) {
     // Missing or stale: calls halved, puts skipped.
     if (vixClose == null) {
       return "P".equals(right)
           ? new VixGateResult(0.0, "vix_missing", null)
           : new VixGateResult(0.5, null, "vix_missing");
     }
-    if (vixDate == null || !vixDate.equals(prevTradingDay)) {
+    if (vixDate == null || vixDate.isBefore(prevTradingDay) || !vixDate.isBefore(today)) {
       return "P".equals(right)
           ? new VixGateResult(0.0, "vix_stale", null)
           : new VixGateResult(0.5, null, "vix_stale");
