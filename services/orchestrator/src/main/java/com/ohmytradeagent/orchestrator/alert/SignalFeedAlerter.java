@@ -4,9 +4,14 @@ import static com.ohmytradeagent.orchestrator.alert.AlertSubjects.rawSubject;
 
 import com.ohmytradeagent.contract.AuditEvent;
 import com.ohmytradeagent.contract.identity.YahooOptionLink;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,7 +38,12 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * an {@link AuditEventCommitted} inside its {@code @Transactional} body and this
  * {@code @TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)} handler runs
  * the (potentially slow ~5s) webhook only AFTER the audit transaction commits — never holding the
- * audit DB transaction open. No new dispatch infrastructure is introduced.
+ * audit DB transaction open.
+ *
+ * <p>The post itself runs on this class's own thread. The listener is called inside the audit
+ * activity, and a BTO waits for its {@code SignalReceived} and {@code SignalAccepted} audits before
+ * the order goes out: posting inline cost every buy ~0.6s (measured 2026-12-30). One thread, so a
+ * signal's received message still precedes its outcome.
  *
  * <p>CRITICAL de-dupe (issue #308): {@code SignalRejected} is mirrored ONLY here, as the
  * outcome:rejected message. It was removed from {@link OrderFailureAlerter}'s default failure-kind
@@ -63,6 +73,13 @@ public class SignalFeedAlerter {
   private final WebhookClient webhookClient;
   private final TenantWebhookResolver webhookResolver;
   private final boolean enabled;
+  private final ExecutorService poster =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "signal-feed-alerter");
+            t.setDaemon(true);
+            return t;
+          });
 
   public SignalFeedAlerter(
       WebhookClient webhookClient,
@@ -76,12 +93,29 @@ public class SignalFeedAlerter {
   /**
    * Issue #308: after-commit entry point, mirroring the #302 seam. Fires once the audit transaction
    * commits (or synchronously via {@code fallbackExecution = true} on the no-active-transaction
-   * unit-test path). Running here means a slow webhook can never delay or hold the audit
-   * transaction open.
+   * unit-test path). Hands the post to {@link #poster} and returns, so a slow webhook delays
+   * neither the audit activity nor the order waiting on it.
    */
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
   public void onAuditCommitted(AuditEventCommitted committed) {
-    onAuditEvent(committed.event());
+    if (!enabled) {
+      return;
+    }
+    try {
+      poster.execute(() -> onAuditEvent(committed.event()));
+    } catch (RejectedExecutionException e) {
+      // Shutting down: post inline rather than throw into the audit activity or lose the message.
+      onAuditEvent(committed.event());
+    }
+  }
+
+  /** Lets messages already queued go out when the pod is replaced. */
+  @PreDestroy
+  void stop() throws InterruptedException {
+    poster.shutdown();
+    if (!poster.awaitTermination(5, TimeUnit.SECONDS)) {
+      log.warn("signal-feed-alert stopped with messages still queued");
+    }
   }
 
   /**

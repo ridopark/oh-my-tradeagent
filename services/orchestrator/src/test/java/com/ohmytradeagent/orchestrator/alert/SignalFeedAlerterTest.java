@@ -2,8 +2,10 @@ package com.ohmytradeagent.orchestrator.alert;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -15,6 +17,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -254,6 +257,49 @@ class SignalFeedAlerterTest {
 
     // null-kind must not dispatch; null-subject (feed kind) still dispatches with n/a fields.
     verify(webhook, times(1)).postEmbedToUrl(anyString(), any());
+  }
+
+  @Test
+  void slowDiscordDoesNotHoldUpTheAudit_andOrderIsKept() throws Exception {
+    CountDownLatch discordAnswers = new CountDownLatch(1);
+    WebhookClient webhook = mock(WebhookClient.class);
+    doAnswer(
+            invocation -> {
+              discordAnswers.await();
+              return null;
+            })
+        .when(webhook)
+        .postEmbedToUrl(anyString(), any());
+    SignalFeedAlerter alerter = new SignalFeedAlerter(webhook, RESOLVER, /* enabled= */ true);
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          alerter.onAuditCommitted(committed("SignalReceived"));
+          alerter.onAuditCommitted(committed("SignalAccepted"));
+        });
+
+    discordAnswers.countDown();
+    alerter.stop(); // flushes what is queued
+    ArgumentCaptor<WebhookEmbed> sent = ArgumentCaptor.forClass(WebhookEmbed.class);
+    verify(webhook, times(2)).postEmbedToUrl(anyString(), sent.capture());
+    assertThat(sent.getAllValues().get(0).title()).contains("received");
+    assertThat(sent.getAllValues().get(1).title()).contains("accepted");
+  }
+
+  @Test
+  void eventDuringShutdownIsStillPosted() throws Exception {
+    WebhookClient webhook = mock(WebhookClient.class);
+    SignalFeedAlerter alerter = new SignalFeedAlerter(webhook, RESOLVER, /* enabled= */ true);
+    alerter.stop();
+
+    alerter.onAuditCommitted(committed("SignalReceived"));
+
+    verify(webhook, times(1)).postEmbedToUrl(anyString(), any());
+  }
+
+  private static AuditEventCommitted committed(String kind) {
+    return new AuditEventCommitted(event(kind, "wf-1", Map.of("signal_id", "111:0")));
   }
 
   private static WebhookEmbed capture(WebhookClient webhook) {
