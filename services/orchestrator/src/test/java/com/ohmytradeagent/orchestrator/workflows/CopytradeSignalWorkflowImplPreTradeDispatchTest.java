@@ -43,6 +43,7 @@ import io.temporal.client.WorkflowFailedException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import io.temporal.failure.ApplicationFailure;
+import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import java.lang.reflect.Field;
@@ -70,6 +71,12 @@ class CopytradeSignalWorkflowImplPreTradeDispatchTest {
 
   private static final String CORE_QUEUE = "orchestrator-core";
 
+  /** Starts the test clock at the payloads' {@code posted_at}, so the signal-age check passes. */
+  private static final TestEnvironmentOptions CLOCK_AT_POST =
+      TestEnvironmentOptions.newBuilder()
+          .setInitialTime(Instant.parse("2026-05-13T17:22:31Z"))
+          .build();
+
   private TestWorkflowEnvironment env;
   private AuditActivities audit;
   private StrategyActivities strategy;
@@ -83,7 +90,7 @@ class CopytradeSignalWorkflowImplPreTradeDispatchTest {
 
   @BeforeEach
   void setUp() {
-    env = TestWorkflowEnvironment.newInstance();
+    env = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     Worker coreWorker = env.newWorker(CORE_QUEUE);
     coreWorker.registerWorkflowImplementationTypes(
         CopytradeSignalWorkflowImpl.class, PositionWorkflowImpl.class);
@@ -473,7 +480,7 @@ class CopytradeSignalWorkflowImplPreTradeDispatchTest {
     // Close the shared env from setUp(); this test builds its own with a real RiskActivitiesImpl.
     env.close();
 
-    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     try {
       Worker coreWorker = localEnv.newWorker(CORE_QUEUE);
       coreWorker.registerWorkflowImplementationTypes(
@@ -684,7 +691,7 @@ class CopytradeSignalWorkflowImplPreTradeDispatchTest {
   @Test
   void handleBto_newOnlyCapBaseConfig_dispatchesAccountSnapshot_andCapEvaluatesWithRealCash() {
     env.close(); // rebuild with a real RiskActivitiesImpl so checkNotionalCap runs for real.
-    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     try {
       Worker coreWorker = localEnv.newWorker(CORE_QUEUE);
       coreWorker.registerWorkflowImplementationTypes(
@@ -797,7 +804,7 @@ class CopytradeSignalWorkflowImplPreTradeDispatchTest {
   @Test
   void handleBto_newOnlyCapBaseConfig_capMathRejects_withRealCash_notCashUnavailable() {
     env.close();
-    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     try {
       Worker coreWorker = localEnv.newWorker(CORE_QUEUE);
       coreWorker.registerWorkflowImplementationTypes(
@@ -1033,7 +1040,7 @@ class CopytradeSignalWorkflowImplPreTradeDispatchTest {
   @Test
   void process_emitsEntryWorkflowFailedAudit_andStillFails_whenPreTradeCheckMisconfigured_phase2() {
     env.close();
-    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     try {
       Worker coreWorker = localEnv.newWorker(CORE_QUEUE);
       coreWorker.registerWorkflowImplementationTypes(
