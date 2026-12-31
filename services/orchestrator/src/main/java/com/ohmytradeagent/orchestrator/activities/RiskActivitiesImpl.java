@@ -216,7 +216,7 @@ public class RiskActivitiesImpl implements RiskActivities {
           RejectionReason.INVALID_TIMESTAMP, "future_skew_secs=" + skew.toSeconds());
     }
 
-    long maxAgeSecs = resolveMaxSignalAgeSecs(payload, config);
+    long maxAgeSecs = StrategyConfigs.maxSignalAgeSecs(config, payload.getAction());
     long ageSecs = Duration.between(postedAt, now).getSeconds();
     if (ageSecs > maxAgeSecs) {
       return RiskDecision.rejected(
@@ -618,34 +618,6 @@ public class RiskActivitiesImpl implements RiskActivities {
   private static BigDecimal entryNotional(BigDecimal price, long contracts) {
     BigDecimal p = price == null ? BigDecimal.ZERO : price;
     return p.multiply(BigDecimal.valueOf(contracts)).multiply(Sizing.CONTRACT_MULTIPLIER);
-  }
-
-  /**
-   * Issue #3: pick the per-side signal-age ceiling. BTO and AVG (treated as a buy-to-open variant
-   * by the rest of the pipeline) use {@code max_signal_age_bto_secs}; STC uses {@code
-   * max_signal_age_stc_secs}. The deprecated {@code max_signal_age_secs} is consulted only as a
-   * last resort for back-compat with old fixtures/audit records. The schema's per-side fields are
-   * required, so any value set in YAML is by definition an explicit per-strategy override; the
-   * "explicit override above 120s" policy from Issue #3 is enforced at the configuration layer
-   * (YAML review) rather than at runtime, because the schema cap of 3600s + the required field
-   * already make any wide window visible in the diff.
-   */
-  private long resolveMaxSignalAgeSecs(CopytradeSignalPayload payload, StrategyConfig config) {
-    Long perSide =
-        payload.getAction() == CopytradeSignalPayload.Action.STC
-            ? config.getMaxSignalAgeStcSecs()
-            : config.getMaxSignalAgeBtoSecs();
-    if (perSide != null) {
-      return perSide;
-    }
-    // Back-compat: only reached if per-side fields are absent (older fixtures).
-    Long legacy = config.getMaxSignalAgeSecs();
-    if (legacy != null) {
-      return legacy;
-    }
-    // Defensive: both unset is a config error; fall back to the documented BTO default
-    // rather than NPE in the hot path.
-    return 30L;
   }
 
   /**

@@ -37,6 +37,7 @@ import com.ohmytradeagent.orchestrator.domain.ContractResolveInput;
 import com.ohmytradeagent.orchestrator.domain.ContractResolveResult;
 import com.ohmytradeagent.orchestrator.domain.ExitCueMatcher;
 import com.ohmytradeagent.orchestrator.domain.KeywordPartialMatcher;
+import com.ohmytradeagent.orchestrator.domain.RejectionReason;
 import com.ohmytradeagent.orchestrator.domain.RiskDecision;
 import com.ohmytradeagent.orchestrator.domain.Sizing;
 import com.ohmytradeagent.orchestrator.domain.StrategyConfigs;
@@ -334,6 +335,14 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
   // exists solely so in-flight histories stay deterministic. Removing it wedges live entries.
   // Read UNCONDITIONALLY at a stable scope, mirroring VERSION_NOTIONAL_CAP_CLAMP.
   private static final String VERSION_BTO_ENTRY_REPEG = "bto-entry-repeg-v1";
+
+  /**
+   * The risk gate checks the signal's age once, several activities before the order. A host outage
+   * in between resumes the workflow hours later with that approval still standing: on 2026-11-20
+   * two live tenants sent a BTO 6h22m after the post. v&gt;=1 checks the age again before the
+   * order, and does not place a re-peg after the entry's own TTL.
+   */
+  private static final String VERSION_ENTRY_AGE_RECHECK = "entry-age-recheck-v1";
 
   /** Issue #579: live-aware entry TTL selection — see {@link #entryPendingTtlSecs}. */
   private static final String VERSION_ENTRY_TTL_LIVE_AWARE = "entry-ttl-live-aware-v1";
@@ -951,6 +960,12 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
       contracts = clamped;
     }
 
+    int ageRecheckVersion =
+        Workflow.getVersion(VERSION_ENTRY_AGE_RECHECK, Workflow.DEFAULT_VERSION, 1);
+    if (ageRecheckVersion >= 1 && rejectIfTooOld(payload, config)) {
+      return payload.getSignalId();
+    }
+
     Map<String, Object> acceptedSubject =
         subject(
             "signal_id",
@@ -1033,6 +1048,11 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
         Workflow.getVersion(VERSION_ENTRY_AWAIT_TERMINAL, Workflow.DEFAULT_VERSION, 1);
     final long orderedQty = contracts;
     String intentKey = Workflow.getInfo().getWorkflowId() + ":entry";
+    // Again, right before the order: the audit, supersede and promotion steps above can stall too.
+    if (ageRecheckVersion >= 1 && rejectIfTooOld(payload, config)) {
+      return payload.getSignalId();
+    }
+    long orderAtMillis = Workflow.currentTimeMillis();
     OrderIntent intent = newIntent(payload, config, resolved, contracts, intentKey, priced.limit());
     OrderIntentResult placed = exec.placeOrder(intent);
 
@@ -1054,6 +1074,8 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
     entryStatus.setBrokerOrderId(placed.getBrokerOrderId());
 
     long ttlSecs = entryPendingTtlSecs(config);
+    long repegDeadlineMillis =
+        ageRecheckVersion >= 1 ? orderAtMillis + ttlSecs * 1000L : Long.MAX_VALUE;
     // Phase 5: also wake on risk_breach so the cascade can short-circuit the BTO.
     boolean filled;
     if (!repegActive) {
@@ -1078,7 +1100,15 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
         boolean partialFillPresent = entryAwaitTerminalVersion >= 1 && fillEvent != null;
         if (!partialFillPresent) {
           RepegOutcome outcome =
-              repegEntry(payload, config, resolved, contracts, intentKey, placed, priced.limit());
+              repegEntry(
+                  payload,
+                  config,
+                  resolved,
+                  contracts,
+                  intentKey,
+                  placed,
+                  priced.limit(),
+                  repegDeadlineMillis);
           if (outcome.adopted()) {
             // The original order filled in the cancel race; repegEntry already emitted EntryFilled
             // and started the PositionWorkflow. No replacement was placed — nothing left to await.
@@ -1219,6 +1249,31 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
 
     handleTtlExpired(payload, config, resolved, placed, intentKey, ttlSecs);
     return payload.getSignalId();
+  }
+
+  /** Rejects the entry, and returns true, when the signal is older than the BTO age limit now. */
+  private boolean rejectIfTooOld(CopytradeSignalPayload payload, StrategyConfig config) {
+    long maxAgeSecs = StrategyConfigs.maxSignalAgeSecs(config, payload.getAction());
+    long ageSecs = Duration.between(payload.getPostedAt(), workflowNow()).getSeconds();
+    if (ageSecs <= maxAgeSecs) {
+      return false;
+    }
+    String reason = RejectionReason.SIGNAL_TOO_OLD.name();
+    String detail = "before_order age_secs=" + ageSecs + " max=" + maxAgeSecs;
+    logAudit(
+        payload,
+        KIND_SIGNAL_REJECTED,
+        subject(
+            "signal_id",
+            payload.getSignalId(),
+            "reason_code",
+            reason,
+            "reason_detail",
+            detail,
+            "outcome",
+            "REJECTED"));
+    rejectStatus(reason, detail);
+    return true;
   }
 
   /**
@@ -2387,7 +2442,8 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
       long contracts,
       String intentKey,
       OrderIntentResult placed,
-      BigDecimal initialPeg) {
+      BigDecimal initialPeg,
+      long deadlineMillis) {
 
     GetOptionQuoteRequest qreq = new GetOptionQuoteRequest();
     qreq.setSchemaVersion(1L);
@@ -2583,6 +2639,21 @@ public class CopytradeSignalWorkflowImpl implements CopytradeSignalWorkflow {
               "reason", "repeg",
               "outcome", "risk_breach",
               "note", "repeg_abandoned_risk_breach"));
+      return new RepegOutcome(null, false);
+    }
+
+    if (Workflow.currentTimeMillis() > deadlineMillis) {
+      // The timer fired late (an outage): the entry's TTL is already over, so the original stays
+      // cancelled and nothing replaces it. The caller's TTL path records EntryExpired.
+      logAuditWhileOrderLive(
+          payload,
+          KIND_ORDER_CANCEL_REQUESTED,
+          subject(
+              "intent_key", intentKey,
+              "broker_order_id", placed.getBrokerOrderId(),
+              "reason", "repeg",
+              "outcome", "entry_window_over",
+              "note", "repeg_abandoned_entry_window_over"));
       return new RepegOutcome(null, false);
     }
 

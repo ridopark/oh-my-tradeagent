@@ -50,6 +50,7 @@ import com.ohmytradeagent.orchestrator.platform.YamlStrategyRegistry;
 import io.temporal.api.enums.v1.IndexedValueType;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
+import io.temporal.testing.TestEnvironmentOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import io.temporal.workflow.Workflow;
@@ -58,6 +59,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -65,6 +67,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,10 +75,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 
 class CopytradeSignalWorkflowImplTest {
 
   private static final String CORE_QUEUE = "orchestrator-core";
+
+  /** Starts the test clock at the payloads' {@code posted_at}, so the signal-age check passes. */
+  private static final TestEnvironmentOptions CLOCK_AT_POST =
+      TestEnvironmentOptions.newBuilder()
+          .setInitialTime(Instant.parse("2026-05-13T17:22:31Z"))
+          .build();
 
   private TestWorkflowEnvironment env;
   private AuditActivities audit;
@@ -91,7 +101,7 @@ class CopytradeSignalWorkflowImplTest {
 
   @BeforeEach
   void setUp() {
-    env = TestWorkflowEnvironment.newInstance();
+    env = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     // Register the custom search attributes startPositionWorkflow sets on the child workflow.
     // Production registers these at cluster bootstrap; the test server requires per-test setup.
     env.registerSearchAttribute("TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
@@ -2638,6 +2648,84 @@ class CopytradeSignalWorkflowImplTest {
   }
 
   @Test
+  void outageAfterTheRiskGate_refusesTheStaleSignal() {
+    // 2026-11-20: the risk gate approved, the host died, and the order went out 6h22m later.
+    StrategyConfig cfg = setupApprovedMocksWithMaxAge(30L);
+    ContractResolveResult resolved = contract.resolve(null);
+    when(contract.resolve(any())).thenAnswer(stallAboutAMinuteThen(resolved));
+
+    runWorkflow(btoPayload());
+
+    verify(exec, never()).placeOrder(any());
+    AuditEvent rejected = capture("SignalRejected");
+    assertThat(rejected.getSubject()).containsEntry("reason_code", "SIGNAL_TOO_OLD");
+    assertThat(String.valueOf(rejected.getSubject().get("reason_detail")))
+        .startsWith("before_order age_secs=")
+        .endsWith("max=" + cfg.getMaxSignalAgeBtoSecs());
+    assertNoAudit("SignalAccepted");
+    // An old correction must not flatten the leg it can no longer replace.
+    verify(positionLookup, never())
+        .findOpenPositionByUnderlyingStrikeRight(any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void outageAfterTheSignalIsAccepted_refusesTheStaleSignal() {
+    setupApprovedMocksWithMaxAge(30L);
+    when(positionLookup.findOpenPositionByUnderlyingStrikeRight(
+            any(), any(), any(), any(), any(), any()))
+        .thenAnswer(stallAboutAMinuteThen(null));
+
+    runWorkflow(btoPayload());
+
+    assertThat(capture("SignalAccepted")).isNotNull();
+    verify(exec, never()).placeOrder(any());
+    assertThat(capture("SignalRejected").getSubject())
+        .containsEntry("reason_code", "SIGNAL_TOO_OLD");
+  }
+
+  @Test
+  void repeg_afterTheEntryWindow_cancelsAndPlacesNoReplacement() {
+    // The 30s timer can fire hours late after an outage. Modelled with a 31s TTL and a cancel that
+    // needs three tries (1.5s of backoff), so the replacement would go out after the TTL.
+    setupRepegMocks(null);
+    strategy.get("dev", "copytrade-v1").setPendingTtlPaperSecs(31L);
+    when(optionQuote.getOptionQuote(any())).thenReturn(quoteWithAsk(new BigDecimal("2.45")));
+    when(exec.placeOrder(any())).thenReturn(submittedResult("intent-K", "brk-initial"));
+    when(exec.cancelOrder(anyString()))
+        .thenThrow(new IllegalStateException("down"))
+        .thenThrow(new IllegalStateException("down"))
+        .thenReturn(cancelledResult("intent-K", "brk-initial"));
+
+    runWorkflow(btoPayload());
+
+    verify(exec, times(1)).placeOrder(any());
+    assertThat(
+            captureWithEntry("OrderCancelRequested", "note", "repeg_abandoned_entry_window_over"))
+        .isNotNull();
+    assertThat(capture("EntryExpired")).isNotNull();
+  }
+
+  private StrategyConfig setupApprovedMocksWithMaxAge(long maxAgeSecs) {
+    setupApprovedMocks();
+    StrategyConfig cfg = strategy.get("dev", "copytrade-v1");
+    cfg.setMaxSignalAgeBtoSecs(maxAgeSecs);
+    when(exec.placeOrder(any())).thenReturn(submittedResult("intent-K", "brk-initial"));
+    when(exec.cancelOrder(anyString())).thenReturn(cancelledResult("intent-K", "brk-initial"));
+    return cfg;
+  }
+
+  /** Six failures cost 63s of retry backoff (1+2+4+8+16+32), which the test clock skips. */
+  private static <T> Answer<T> stallAboutAMinuteThen(T result) {
+    AtomicInteger calls = new AtomicInteger();
+    return invocation -> {
+      if (calls.incrementAndGet() <= 6) {
+        throw new IllegalStateException("down");
+      }
+      return result;
+    };
+  }
+
+  @Test
   void repeg_gatesAndSizingBudgetAgainstTheCeilingNotTheInitialPeg() {
     // The re-peg may reach the ceiling, so the notional-cap / buying-power gate must be told the
     // ceiling up front. That is what lets the re-peg itself skip a re-check. Consequence the
@@ -3327,7 +3415,7 @@ class CopytradeSignalWorkflowImplTest {
     RecordingPositionWorkflowImpl.STARTED.clear();
     RecordingPositionWorkflowImpl.FILLS.clear();
 
-    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     try {
       localEnv.registerSearchAttribute(
           "TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
@@ -3554,7 +3642,7 @@ class CopytradeSignalWorkflowImplTest {
     RecordingPositionWorkflowImpl.PARTIAL_EXITS.clear();
 
     String posWfId = "t-dev/s-" + cfg.getStrategyId() + "/pos/NVDA  260516C00140000/entry-1";
-    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance();
+    TestWorkflowEnvironment localEnv = TestWorkflowEnvironment.newInstance(CLOCK_AT_POST);
     try {
       localEnv.registerSearchAttribute(
           "TenantStrategy", IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD);
