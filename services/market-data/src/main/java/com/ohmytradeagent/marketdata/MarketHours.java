@@ -1,6 +1,7 @@
 package com.ohmytradeagent.marketdata;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -47,6 +48,12 @@ public final class MarketHours {
       } while (!isWeekday(day));
     }
     return day.toLocalDate().atTime(RTH_OPEN).atZone(day.getZone());
+  }
+
+  /** Weekday, within {@code lead} before the 09:30 open (the open itself excluded). */
+  public static boolean isJustBeforeOpen(ZonedDateTime nowEt, Duration lead) {
+    LocalTime t = nowEt.toLocalTime();
+    return isWeekday(nowEt) && !t.isBefore(RTH_OPEN.minus(lead)) && t.isBefore(RTH_OPEN);
   }
 
   private static boolean isWeekday(ZonedDateTime d) {

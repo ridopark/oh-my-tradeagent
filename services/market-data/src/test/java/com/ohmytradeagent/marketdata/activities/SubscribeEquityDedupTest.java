@@ -243,6 +243,26 @@ class SubscribeEquityDedupTest {
   }
 
   /**
+   * The leg only hears about prices that moved past its band, so the reuse reply must tell it when
+   * the last price of ANY size arrived; a new subscription has nothing to report.
+   */
+  @Test
+  void reuse_reportsTheAgeOfTheLastPrice_includingOnesTooSmallToSignal() throws Exception {
+    CountingProvider p = new CountingProvider();
+    CountingExecutor ex = new CountingExecutor();
+    SubscribeEquityActivityImpl a = activity(p, ex);
+
+    assertThat(a.subscribeEquity(req(TICKER, WF_A, "0.01")).getLastTickAgeSecs()).isNull();
+    p.push(TICKER, "100.00");
+    Thread.sleep(1100);
+    assertThat(a.subscribeEquity(req(TICKER, WF_A, "0.01")).getLastTickAgeSecs()).isPositive();
+
+    p.push(TICKER, "100.01"); // inside the 1% band: seen, not signalled
+    assertThat(a.subscribeEquity(req(TICKER, WF_A, "0.01")).getLastTickAgeSecs()).isZero();
+    assertThat(ex.submitted.get()).isEqualTo(1);
+  }
+
+  /**
    * The whole point of the dedup: one tick must reach the leg ONCE. With two live subscriptions the
    * same print is delivered twice, which inflates the leg's history and can double-drive the entry
    * state machine.

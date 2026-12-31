@@ -1872,4 +1872,75 @@ class AlpacaMarketDataTest {
     org.mockito.Mockito.verify(ws, org.mockito.Mockito.never()).abort();
     assertThat(connects).containsExactly(ws);
   }
+
+  // 2026-12-31: the previous day's socket was dead at the open, and the 60s rule cost 74s of
+  // prices.
+  @Test
+  void unansweredSubscribe_replacesTheSocket_longBeforeTheSilenceWindow() {
+    java.net.http.WebSocket dead = fakeSocket();
+    java.net.http.WebSocket fresh = fakeSocket();
+    java.util.List<java.net.http.WebSocket> connects = new CopyOnWriteArrayList<>();
+    AlpacaMarketData eq = silenceProvider(feedHealth(), connects, dead, fresh);
+    eq.subscribeEquity("SPY", t -> {});
+    eq.dispatchStockWsMessage("[{\"T\":\"success\",\"msg\":\"authenticated\"}]");
+
+    eq.checkStockSilence(
+        silentFor(AlpacaMarketData.STOCK_SUBSCRIBE_REPLY_TIMEOUT.minusSeconds(1)), RTH);
+    assertThat(connects).containsExactly(dead);
+    eq.checkStockSilence(
+        silentFor(AlpacaMarketData.STOCK_SUBSCRIBE_REPLY_TIMEOUT.plusSeconds(1)), RTH);
+
+    org.mockito.Mockito.verify(dead).abort();
+    assertThat(connects).containsExactly(dead, fresh);
+  }
+
+  @Test
+  void answeredSubscribe_onAQuietTicker_keepsTheSocket() {
+    java.net.http.WebSocket ws = fakeSocket();
+    java.util.List<java.net.http.WebSocket> connects = new CopyOnWriteArrayList<>();
+    AlpacaMarketData eq = silenceProvider(feedHealth(), connects, ws);
+    eq.subscribeEquity("SPY", t -> {});
+    eq.dispatchStockWsMessage("[{\"T\":\"success\",\"msg\":\"authenticated\"}]");
+    eq.dispatchStockWsMessage("[{\"T\":\"subscription\",\"trades\":[\"SPY\"]}]");
+
+    eq.checkStockSilence(silentFor(AlpacaMarketData.STOCK_SILENCE_RECONNECT.minusSeconds(5)), RTH);
+
+    org.mockito.Mockito.verify(ws, org.mockito.Mockito.never()).abort();
+    assertThat(connects).containsExactly(ws);
+  }
+
+  @Test
+  void previousSessionsSocket_isReplacedOnce_justBeforeTheOpen() {
+    java.net.http.WebSocket old = fakeSocket();
+    java.net.http.WebSocket fresh = fakeSocket();
+    java.util.List<java.net.http.WebSocket> connects = new CopyOnWriteArrayList<>();
+    AlpacaMarketData eq = silenceProvider(feedHealth(), connects, old, fresh);
+    eq.subscribeEquity("SPY", t -> {});
+    long nextMorning = silentFor(java.time.Duration.ofHours(17));
+    java.time.ZonedDateTime justBefore = RTH.withHour(9).withMinute(28);
+
+    eq.refreshStockWsBeforeOpen(nextMorning, justBefore.minusMinutes(1));
+    eq.refreshStockWsBeforeOpen(nextMorning, justBefore.withMinute(30));
+    eq.refreshStockWsBeforeOpen(nextMorning, justBefore.plusDays(4)); // Saturday
+    assertThat(connects).containsExactly(old);
+
+    eq.refreshStockWsBeforeOpen(nextMorning, justBefore);
+    // The next check, seconds later: the new socket is fresh, so it stays.
+    eq.refreshStockWsBeforeOpen(silentFor(java.time.Duration.ofSeconds(5)), justBefore);
+
+    org.mockito.Mockito.verify(old).abort();
+    org.mockito.Mockito.verify(fresh, org.mockito.Mockito.never()).abort();
+    assertThat(connects).containsExactly(old, fresh);
+  }
+
+  @Test
+  void beforeTheOpen_withNoSocket_nothingIsOpened() {
+    java.util.List<java.net.http.WebSocket> connects = new CopyOnWriteArrayList<>();
+    AlpacaMarketData eq = silenceProvider(feedHealth(), connects, fakeSocket());
+
+    eq.refreshStockWsBeforeOpen(
+        silentFor(java.time.Duration.ofHours(17)), RTH.withHour(9).withMinute(28));
+
+    assertThat(connects).isEmpty();
+  }
 }

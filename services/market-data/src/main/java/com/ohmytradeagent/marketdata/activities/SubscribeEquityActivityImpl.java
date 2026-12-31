@@ -81,6 +81,7 @@ public class SubscribeEquityActivityImpl implements SubscribeEquityActivity {
   private final long noTickAuditSeconds;
 
   private final ConcurrentHashMap<String, Subscription> active = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, ThrottleState> throttles = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, ScheduledFuture<?>> watchdogTasks =
       new ConcurrentHashMap<>();
 
@@ -182,6 +183,10 @@ public class SubscribeEquityActivityImpl implements SubscribeEquityActivity {
                       ticker,
                       targetWfId,
                       existingId);
+                  ThrottleState live = throttles.get(existingId);
+                  if (live != null) {
+                    result.setLastTickAgeSecs(live.millisSinceLastTick() / 1000);
+                  }
                   return existingId;
                 }
                 final String[] subIdHolder = new String[1];
@@ -211,6 +216,7 @@ public class SubscribeEquityActivityImpl implements SubscribeEquityActivity {
                               });
                         });
                 subIdHolder[0] = sub.subscriptionId();
+                throttles.put(sub.subscriptionId(), throttle);
                 active.put(sub.subscriptionId(), sub);
                 throttle.markTickSeen(); // seed the watchdog clock at subscribe time
                 // Arm (and register) the watchdog BEFORE releasing the dispatch, so a first-tick
@@ -340,6 +346,7 @@ public class SubscribeEquityActivityImpl implements SubscribeEquityActivity {
       watchdogTask.cancel(false);
     }
     Subscription sub = active.remove(subscriptionId);
+    throttles.remove(subscriptionId);
     if (ticker != null) {
       subscriptionIdByKey.remove(dedupKey(ticker, targetWfId), subscriptionId);
     }

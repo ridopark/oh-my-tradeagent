@@ -416,6 +416,43 @@ class WatchlistTriggerWorkflowImplTest {
     assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":cancelled");
   }
 
+  // 2026-12-28: 254 TriggerFeedSilent audits in a day from tickers that were only quiet. Prices
+  // that
+  // move less than the emit band never reach the leg, so it must ask market-data before warning.
+  @Test
+  void quietTicker_withPricesStillArriving_isNotAuditedAsSilent() throws Exception {
+    when(calendar.durationUntilEodEt()).thenReturn(Duration.ofHours(8));
+    when(subscribeEquity.subscribeEquity(any())).thenReturn(liveFeedWithLastTickAge(3L));
+    WatchlistTriggerWorkflow wf = newStub("wl-feed-quiet");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), config()));
+
+    env.sleep(WatchlistTriggerWorkflowImpl.FEED_SILENCE_WINDOW.multipliedBy(2).plusMinutes(1));
+
+    assertNoAuditKind("TriggerFeedSilent");
+    // It still re-attaches once per window: the initial subscribe plus two.
+    verify(subscribeEquity, times(3)).subscribeEquity(any());
+
+    wf.cancel();
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":cancelled");
+  }
+
+  @Test
+  void liveSubscription_withNoRecentPrice_isAuditedAsSilent() throws Exception {
+    when(calendar.durationUntilEodEt()).thenReturn(Duration.ofHours(8));
+    when(subscribeEquity.subscribeEquity(any()))
+        .thenReturn(
+            liveFeedWithLastTickAge(WatchlistTriggerWorkflowImpl.FEED_STOPPED_AGE.toSeconds()));
+    WatchlistTriggerWorkflow wf = newStub("wl-feed-stopped");
+    WorkflowStub.fromTyped(wf).start(input(breakoutAbovePayload(), config()));
+
+    env.sleep(WatchlistTriggerWorkflowImpl.FEED_SILENCE_WINDOW.plusMinutes(1));
+
+    assertThat(captureKind("TriggerFeedSilent").getSubject()).containsEntry("ticker", "NVDA");
+
+    wf.cancel();
+    assertThat(WorkflowStub.fromTyped(wf).getResult(String.class)).endsWith(":cancelled");
+  }
+
   // #852 review: a FIXED-cadence watchdog does not actually guarantee detection within one window.
   // A tick landing just after a timer fires re-baselines the silence clock, so the next fire sees
   // idle just under the window, skips, and detection slips a whole cycle — worst case ~2x the
@@ -2307,6 +2344,12 @@ class WatchlistTriggerWorkflowImplTest {
         .withFilledQty(qty)
         .withAvgFillPrice(avg)
         .withFilledAt(OffsetDateTime.now());
+  }
+
+  private static SubscribeEquityResult liveFeedWithLastTickAge(long secs) {
+    SubscribeEquityResult r = subscribeResult(SubscribeEquityResult.Status.SUBSCRIBED);
+    r.setLastTickAgeSecs(secs);
+    return r;
   }
 
   private static SubscribeEquityResult subscribeResult(SubscribeEquityResult.Status status) {
