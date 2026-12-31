@@ -192,9 +192,10 @@ class Watcher:
         for m in msgs:
             if m.message_id in self._seen:
                 continue
-            self._seen.add(m.message_id)
             if not m.content.strip():
+                # Not marked seen: its text may not have rendered yet, so look again next time.
                 continue
+            self._seen.add(m.message_id)
             parsed = parse_message(m.content)
             if not parsed:
                 # No BTO/STC/AVG grammar. When de-risk is enabled, a non-grammar message may be a
