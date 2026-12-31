@@ -32,6 +32,7 @@ import com.ohmytradeagent.orchestrator.activities.ExecActivities;
 import com.ohmytradeagent.orchestrator.activities.PositionLookupActivities;
 import com.ohmytradeagent.orchestrator.activities.RiskActivities;
 import com.ohmytradeagent.orchestrator.activities.StrategyActivities;
+import com.ohmytradeagent.orchestrator.domain.BounceRules;
 import com.ohmytradeagent.orchestrator.domain.RejectionReason;
 import com.ohmytradeagent.orchestrator.domain.RiskDecision;
 import io.temporal.api.enums.v1.IndexedValueType;
@@ -126,7 +127,7 @@ class BounceEntryWorkflowImplTest {
     lenient().when(posLookup.isPositionWorkflowRunning(anyString())).thenReturn(false);
 
     Worker core = env.newWorker(CORE_QUEUE);
-    core.registerWorkflowImplementationTypes(BounceEntryWorkflowImpl.class);
+    core.registerWorkflowImplementationTypes(EntryUnderTest.class);
     core.registerActivitiesImplementations(audit, strategyAct, risk, posLookup);
 
     Worker broker = env.newWorker(BROKER_QUEUE);
@@ -145,6 +146,7 @@ class BounceEntryWorkflowImplTest {
   void tearDown() {
     RecordingPositionWorkflowImpl.STARTED.clear();
     RecordingPositionWorkflowImpl.FILLS.clear();
+    EntryUnderTest.pricing = null;
     env.close();
   }
 
@@ -681,7 +683,7 @@ class BounceEntryWorkflowImplTest {
   // ==================== Re-price (repeg) tests ====================
 
   @Test
-  void repeg_after60s_placesRepegOrder() {
+  void repeg_placesRepegOrder() {
     // Repeg key (:entry:repeg-1) returns filled once it appears.
     when(exec.getOrderStatus(contains(":repeg-1")))
         .thenReturn(filled("key1:entry:repeg-1", "brokerOrd2", 2L, new BigDecimal("0.98")));
@@ -720,11 +722,11 @@ class BounceEntryWorkflowImplTest {
   }
 
   /**
-   * Repeg ceiling: firstLimit=1.20 → ceiling = round(1.20 × 1.10) = 1.32. Fresh ask = 1.40 is above
-   * ceiling, so repeg limit must be capped at 1.32.
+   * Repeg ceiling: decision-time ask 1.20 → ceiling = 1.20 × 1.15 = 1.38. Fresh ask = 1.40 is above
+   * the ceiling, so the repeg limit must be capped at 1.38.
    */
   @Test
-  void repegCap_firstLimit120_ask140_repegLimitIs132() {
+  void repegCap_ask120_then140_repegLimitIs138() {
     BounceEntryWorkflowInput input = defaultInput();
     input.setDecisionTimeAsk(new BigDecimal("1.20"));
     when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("100000")));
@@ -743,14 +745,14 @@ class BounceEntryWorkflowImplTest {
     // Repeg order was placed: capture and check the limit.
     ArgumentCaptor<OrderIntent> intentCap = ArgumentCaptor.forClass(OrderIntent.class);
     verify(exec, times(2)).placeOrder(intentCap.capture());
-    // The second placeOrder is the repeg: limit must be 1.32 (ceiling), not 1.40 (ask).
+    // The second placeOrder is the repeg: limit must be 1.38 (ceiling), not 1.40 (ask).
     OrderIntent repegIntent = intentCap.getAllValues().get(1);
-    assertThat(repegIntent.getLimitPrice()).isEqualByComparingTo("1.32");
+    assertThat(repegIntent.getLimitPrice()).isEqualByComparingTo("1.38");
   }
 
   /**
-   * Repeg skipped when fresh ask equals firstLimit: candidate = round(1.25).min(ceiling) = 1.25,
-   * which is not strictly > firstLimit(1.25) → no repeg, original order polled to deadline.
+   * The ask equals our limit (1.25 + 5 % = 1.31): the order can fill as it is, so it is left alone
+   * and polled to the deadline.
    */
   @Test
   void repeg_askEqualToFirstLimit_repegSkipped_onlyOneOrder() {
@@ -759,7 +761,7 @@ class BounceEntryWorkflowImplTest {
     when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("100000")));
 
     when(exec.getOrderStatus(anyString())).thenReturn(submitted("key1", "brokerOrd1"));
-    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("1.25")));
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("1.31")));
     when(exec.cancelOrder(anyString())).thenReturn(cancelled("key1", "brokerOrd1", 0L));
     when(recon.brokerGetPositionByOcc(TENANT, STRATEGY, OCC)).thenReturn(null);
 
@@ -774,6 +776,132 @@ class BounceEntryWorkflowImplTest {
             cap.getAllValues().stream()
                 .anyMatch(e -> BounceEntryWorkflowImpl.KIND_UNFILLED.equals(e.getKind())))
         .isTrue();
+  }
+
+  /** The market runs away: each limit is the ask + 5 %, never above the first ask + 15 %. */
+  @Test
+  void runawayAsk_isChasedToTheCap_thenLeftThereUntilTheDeadline() {
+    when(optionQuote.getOptionQuote(any()))
+        .thenReturn(
+            okQuote(new BigDecimal("1.50")), // passed 1.49 → 1.58 (1.575)
+            okQuote(new BigDecimal("1.60")), // passed 1.58 → 1.68, capped at 1.63
+            okQuote(new BigDecimal("1.80"))); // at the cap: nothing more to offer
+
+    BounceEntryWorkflowInput input = defaultInput();
+    input.setDecisionTimeAsk(new BigDecimal("1.42"));
+    run(input);
+
+    ArgumentCaptor<OrderIntent> placed = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, times(3)).placeOrder(placed.capture());
+    assertThat(placed.getAllValues())
+        .extracting(OrderIntent::getLimitPrice)
+        .usingElementComparator(BigDecimal::compareTo)
+        .containsExactly(new BigDecimal("1.49"), new BigDecimal("1.58"), new BigDecimal("1.63"));
+    assertThat(placed.getAllValues()).extracting(OrderIntent::getIntentKey).doesNotHaveDuplicates();
+    assertThat(placed.getAllValues()).extracting(OrderIntent::getQty).containsOnly(53L);
+    // Two cancels before the two replacements, one at the deadline.
+    verify(exec, times(3)).cancelOrder(anyString());
+    assertThat(lastSubject(BounceEntryWorkflowImpl.KIND_UNFILLED).get("limit_price"))
+        .isEqualTo(1.63);
+  }
+
+  /** A fill of part of an order during the chase ends it: the part is kept, nothing is added. */
+  @Test
+  void partFillDuringTheChase_isKept_andNothingMoreIsBought() {
+    when(optionQuote.getOptionQuote(any()))
+        .thenReturn(okQuote(new BigDecimal("0.90")), okQuote(new BigDecimal("1.50")));
+    when(exec.cancelOrder(anyString()))
+        .thenReturn(cancelled("key1", "brokerOrd1", 0L))
+        .thenReturn(cancelled("key2", "brokerOrd2", 20L));
+
+    run(defaultInput());
+
+    verify(exec, times(2)).placeOrder(any());
+    assertOnePositionStarted();
+    assertThat(RecordingPositionWorkflowImpl.STARTED.values().iterator().next().getQty())
+        .isEqualTo(20L);
+  }
+
+  /** Never two working orders: each order is confirmed gone before the next one is sent. */
+  @Test
+  void runawayAsk_everyReplacementComesAfterTheCancelOfTheOrderBefore() {
+    java.util.Set<String> working = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    java.util.concurrent.atomic.AtomicInteger mostWorking =
+        new java.util.concurrent.atomic.AtomicInteger();
+    when(exec.placeOrder(any()))
+        .thenAnswer(
+            inv -> {
+              String key = inv.<OrderIntent>getArgument(0).getIntentKey();
+              working.add(key);
+              mostWorking.accumulateAndGet(working.size(), Math::max);
+              return submitted(key, "b-" + key);
+            });
+    when(exec.cancelOrder(anyString()))
+        .thenAnswer(
+            inv -> {
+              String key = inv.getArgument(0);
+              working.remove(key);
+              return cancelled(key, "b-" + key, 0L);
+            });
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("0.95")));
+
+    run(defaultInput());
+
+    verify(exec, times(2)).placeOrder(any());
+    assertThat(mostWorking).hasValue(1);
+    assertThat(working).isEmpty();
+  }
+
+  /** The first replacement is sent about 10 seconds after the first order, not 60. */
+  @Test
+  void runawayAsk_isRepricedAfterTenSeconds() {
+    java.util.List<Long> placedAt = new java.util.concurrent.CopyOnWriteArrayList<>();
+    when(exec.placeOrder(any()))
+        .thenAnswer(
+            inv -> {
+              placedAt.add(env.currentTimeMillis());
+              return submitted(inv.<OrderIntent>getArgument(0).getIntentKey(), "b");
+            });
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("0.95")));
+
+    run(defaultInput());
+
+    assertThat(placedAt).hasSize(2);
+    assertThat(placedAt.get(1) - placedAt.get(0)).isBetween(9_000L, 20_000L);
+  }
+
+  /** A quiet first look must not end the chase: the ask can still run away later. */
+  @Test
+  void askPassesOurLimitOnlyLater_isStillRepriced() {
+    when(optionQuote.getOptionQuote(any()))
+        .thenReturn(
+            okQuote(new BigDecimal("0.85")),
+            new OptionQuoteResult().withStatus(OptionQuoteResult.Status.UNAVAILABLE),
+            okQuote(new BigDecimal("0.92")));
+
+    run(defaultInput());
+
+    ArgumentCaptor<OrderIntent> placed = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, times(2)).placeOrder(placed.capture());
+    assertThat(placed.getAllValues().get(1).getLimitPrice()).isEqualByComparingTo("0.97");
+  }
+
+  /** An entry that was already waiting when v3 is deployed keeps its v2 pricing. */
+  @Test
+  void entryStartedBeforeV3_keepsOneRepriceAfter60sUpTo10Percent() {
+    EntryUnderTest.pricing = BounceRules.ENTRY_PRICING_V2;
+    when(optionQuote.getOptionQuote(any())).thenReturn(okQuote(new BigDecimal("1.80")));
+    BounceEntryWorkflowInput input = defaultInput();
+    input.setDecisionTimeAsk(new BigDecimal("1.42"));
+
+    run(input);
+
+    ArgumentCaptor<OrderIntent> placed = ArgumentCaptor.forClass(OrderIntent.class);
+    verify(exec, times(2)).placeOrder(placed.capture());
+    assertThat(placed.getAllValues())
+        .extracting(OrderIntent::getLimitPrice)
+        .usingElementComparator(BigDecimal::compareTo)
+        .containsExactly(new BigDecimal("1.42"), new BigDecimal("1.56"));
   }
 
   // ==================== Cancel-on-filled race ====================
@@ -926,39 +1054,39 @@ class BounceEntryWorkflowImplTest {
   }
 
   /**
-   * Sizing: 100 000 equity, ask = 1.20, capital_weight = 0.08, sizeMultiplier = 1.0 → floor(100000
-   * × 0.08 / (1.20 × 100)) = 66 contracts.
+   * Sizing: 100 000 equity, ask = 1.20 → first limit 1.26, capital_weight = 0.08, sizeMultiplier =
+   * 1.0 → floor(100000 × 0.08 / (1.26 × 100)) = 63 contracts.
    */
   @Test
-  void sizing_66_contracts_placedWithCorrectQty() {
+  void sizing_63_contracts_placedWithCorrectQty() {
     BounceEntryWorkflowInput input = defaultInput();
     input.setDecisionTimeAsk(new BigDecimal("1.20"));
     when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("100000")));
     when(exec.getOrderStatus(anyString()))
-        .thenReturn(filled("key1", "brokerOrd1", 66L, new BigDecimal("1.20")));
+        .thenReturn(filled("key1", "brokerOrd1", 63L, new BigDecimal("1.20")));
 
     run(input);
 
     ArgumentCaptor<OrderIntent> intentCap = ArgumentCaptor.forClass(OrderIntent.class);
     verify(exec).placeOrder(intentCap.capture());
-    assertThat(intentCap.getValue().getQty()).isEqualTo(66L);
+    assertThat(intentCap.getValue().getQty()).isEqualTo(63L);
   }
 
-  /** Sizing with sizeMultiplier = 0.5: floor(100000 × 0.08 × 0.5 / (1.20 × 100)) = 33 contracts. */
+  /** Sizing with sizeMultiplier = 0.5: floor(100000 × 0.08 × 0.5 / (1.26 × 100)) = 31 contracts. */
   @Test
-  void sizing_33_contracts_halfMultiplier() {
+  void sizing_31_contracts_halfMultiplier() {
     BounceEntryWorkflowInput input = defaultInput();
     input.setDecisionTimeAsk(new BigDecimal("1.20"));
     input.setSizeMultiplier(new BigDecimal("0.5"));
     when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("100000")));
     when(exec.getOrderStatus(anyString()))
-        .thenReturn(filled("key1", "brokerOrd1", 33L, new BigDecimal("1.20")));
+        .thenReturn(filled("key1", "brokerOrd1", 31L, new BigDecimal("1.20")));
 
     run(input);
 
     ArgumentCaptor<OrderIntent> intentCap = ArgumentCaptor.forClass(OrderIntent.class);
     verify(exec).placeOrder(intentCap.capture());
-    assertThat(intentCap.getValue().getQty()).isEqualTo(33L);
+    assertThat(intentCap.getValue().getQty()).isEqualTo(31L);
   }
 
   /**
@@ -1255,7 +1383,7 @@ class BounceEntryWorkflowImplTest {
     assertThat(intent.getSide()).isEqualTo(OrderIntent.Side.BUY);
     assertThat(intent.getSignalId()).isEqualTo("bounce/" + ET_DATE + "/" + SYMBOL);
     assertThat(intent.getBrokerAccountId()).isEqualTo("PA3FKGPFYPLH");
-    assertThat(intent.getLimitPrice()).isEqualByComparingTo("0.85");
+    assertThat(intent.getLimitPrice()).isEqualByComparingTo("0.89");
     assertThat(intent.getIntentKey()).contains(":entry");
     assertThat(intent.getOptionSymbol()).isEqualTo(OCC);
     assertThat(intent.getBrokerTarget()).isNotNull();
@@ -1311,7 +1439,7 @@ class BounceEntryWorkflowImplTest {
    */
   @Test
   void entryFilled_auditsOrderedContractsAndEquity() {
-    // Input with ask=1.20 → contracts = floor(100000 × 0.08 / (1.20 × 100)) = 66.
+    // Input with ask=1.20 → first limit 1.26 → floor(100000 × 0.08 / (1.26 × 100)) = 63.
     BounceEntryWorkflowInput input = defaultInput();
     input.setDecisionTimeAsk(new BigDecimal("1.20"));
     when(accountSnapshot.accountSnapshot(any())).thenReturn(equity(new BigDecimal("100000")));
@@ -1324,11 +1452,11 @@ class BounceEntryWorkflowImplTest {
     ArgumentCaptor<AuditEvent> cap = ArgumentCaptor.forClass(AuditEvent.class);
     verify(audit, atLeastOnce()).log(cap.capture());
     AuditEvent filledEvent = lastEvent(cap, BounceEntryWorkflowImpl.KIND_ENTRY_FILLED);
-    // contracts_ordered is the ORDERED qty (66), not the filled qty (2).
+    // contracts_ordered is the ORDERED qty (63), not the filled qty (2).
     // Temporal JSON serialization roundtrip: Map<String,Object> numbers come back as Integer
     // for values that fit; use Number.longValue() to compare safely.
     assertThat(((Number) filledEvent.getSubject().get("contracts_ordered")).longValue())
-        .isEqualTo(66L);
+        .isEqualTo(63L);
     // equity was threaded through from the account snapshot.
     // JSON roundtrip turns BigDecimal into Integer/Long; compare via Number.
     assertThat(((Number) filledEvent.getSubject().get("equity")).longValue()).isEqualTo(100000L);
@@ -1454,6 +1582,16 @@ class BounceEntryWorkflowImplTest {
         .filter(e -> kind.equals(e.getKind()))
         .reduce((a, b) -> b)
         .orElseThrow(() -> new AssertionError("No audit event of kind: " + kind));
+  }
+
+  /** The real workflow; a test can pin the pricing that an entry started before v3 replays with. */
+  public static final class EntryUnderTest extends BounceEntryWorkflowImpl {
+    static volatile BounceRules.EntryPricing pricing;
+
+    @Override
+    BounceRules.EntryPricing entryPricing() {
+      return pricing != null ? pricing : super.entryPricing();
+    }
   }
 
   // ==================== RecordingPositionWorkflowImpl ====================
