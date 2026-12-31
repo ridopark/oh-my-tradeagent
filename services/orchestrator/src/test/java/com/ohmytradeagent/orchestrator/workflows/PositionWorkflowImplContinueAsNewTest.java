@@ -282,9 +282,10 @@ class PositionWorkflowImplContinueAsNewTest {
 
   /**
    * Feeds neutral ticks (above the trail threshold, below the peak — no ratchet, no fire) until the
-   * run id changes, i.e. the roll happened. Each tick costs the signal quartet, so a lowered
-   * watermark is crossed within a couple dozen ticks. Bounded; a timeout returns the unchanged run
-   * id so the caller's assertion reports the real failure.
+   * run id changes, i.e. the roll happened. Lower the watermark right before calling this: lowered
+   * at test start, the setup itself can roll and lose a signal. Each tick costs the signal quartet,
+   * so a lowered watermark is crossed within a couple dozen ticks. Bounded; a timeout returns the
+   * unchanged run id so the caller's assertion reports the real failure.
    */
   private String feedTicksUntilRolled(PositionWorkflow stub, String wfId, String initialRunId)
       throws InterruptedException {
@@ -301,13 +302,24 @@ class PositionWorkflowImplContinueAsNewTest {
       } catch (io.temporal.client.WorkflowNotFoundException e) {
         // The test server has no running workflow for a moment while continue-as-new swaps runs.
       }
-      Thread.sleep(50);
-      String runId = currentRunId(wfId);
-      if (!runId.equals(initialRunId)) {
-        return runId;
-      }
+      // A tick that lands while the roll is being reported makes the test server reject it and wait
+      // out the 10s task timeout. At 20 ticks/s the backlog then outgrew the worker's 600 threads
+      // and the roll never happened (CI 2026-12-30). Once the roll is due, tick once a second.
+      long nextTickAt = System.currentTimeMillis() + (rollIsDue(wfId) ? 1_000 : 50);
+      do {
+        Thread.sleep(50);
+        String runId = currentRunId(wfId);
+        if (!runId.equals(initialRunId)) {
+          return runId;
+        }
+      } while (System.currentTimeMillis() < nextTickAt);
     }
     return currentRunId(wfId);
+  }
+
+  private boolean rollIsDue(String wfId) {
+    return describe(wfId).getWorkflowExecutionInfo().getHistoryLength()
+        > PositionWorkflowImpl.historyLengthWatermark;
   }
 
   private TrailingState waitForArmed(PositionWorkflow stub) throws InterruptedException {
@@ -371,7 +383,6 @@ class PositionWorkflowImplContinueAsNewTest {
    */
   @Test
   void rollCarriesTrail_stopStillFiresAtSamePrice() throws Exception {
-    setWatermark(60L);
     when(exec.placeOrder(any())).thenReturn(submittedResult());
 
     String wfId = "pos-can-trail";
@@ -384,6 +395,7 @@ class PositionWorkflowImplContinueAsNewTest {
     assertThat(before.armed()).isTrue();
     assertThat(before.thresholdPremium()).isEqualByComparingTo("2.40");
 
+    setWatermark(60L);
     String newRunId = feedTicksUntilRolled(stub, wfId, firstRunId);
     assertThat(newRunId).as("continue-as-new must mint a new run id").isNotEqualTo(firstRunId);
 
@@ -461,7 +473,6 @@ class PositionWorkflowImplContinueAsNewTest {
    */
   @Test
   void rollCarriesDedupe_remainingQty_andEntryOrderId() throws Exception {
-    setWatermark(60L);
     when(exec.placeOrder(any())).thenReturn(submittedResult());
 
     String wfId = "pos-can-dedupe";
@@ -477,6 +488,7 @@ class PositionWorkflowImplContinueAsNewTest {
 
     stub.armChandelier(armPayload(wfId, "src-1", new BigDecimal("3.00"), new BigDecimal("0.20")));
     waitForArmed(stub);
+    setWatermark(60L);
     String newRunId = feedTicksUntilRolled(stub, wfId, firstRunId);
     assertThat(newRunId).isNotEqualTo(firstRunId);
 
@@ -656,7 +668,6 @@ class PositionWorkflowImplContinueAsNewTest {
    */
   @Test
   void operatorArmedUnderwaterTrail_rollDoesNotSubjectItToTheBreakevenFloor() throws Exception {
-    setWatermark(60L);
     when(exec.placeOrder(any())).thenReturn(submittedResult());
 
     String wfId = "pos-can-807-operator";
@@ -674,6 +685,7 @@ class PositionWorkflowImplContinueAsNewTest {
     stub.armTrail(arm);
     waitForArmed(stub);
 
+    setWatermark(60L);
     String newRunId = feedTicksUntilRolled(stub, wfId, firstRunId);
     assertThat(newRunId).isNotEqualTo(firstRunId);
 
@@ -692,7 +704,6 @@ class PositionWorkflowImplContinueAsNewTest {
    */
   @Test
   void autoArmedTrail_rollKeepsTheFillBasis_floorStillBindsAtCost() throws Exception {
-    setWatermark(60L);
     when(exec.placeOrder(any())).thenReturn(submittedResult());
 
     String wfId = "pos-can-807-basis";
@@ -708,6 +719,7 @@ class PositionWorkflowImplContinueAsNewTest {
     waitForArmed(stub);
 
     // Neutral ticks must clear the FLOORED threshold (2.60), not just the raw one — 2.70.
+    setWatermark(60L);
     String newRunId = feedTicksUntilRolled(stub, wfId, firstRunId, new BigDecimal("2.70"));
     assertThat(newRunId).isNotEqualTo(firstRunId);
 
