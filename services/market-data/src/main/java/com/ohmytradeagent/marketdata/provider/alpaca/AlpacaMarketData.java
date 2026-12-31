@@ -85,7 +85,15 @@ public class AlpacaMarketData implements MarketDataProvider {
   // workflow) dedup and reused the dead subscription. Only a new socket fixes that, so the watchdog
   // reconnects a socket that has subscribers but has sent no frame for this long during RTH.
   static final Duration STOCK_SILENCE_RECONNECT = Duration.ofSeconds(60);
-  private static final Duration STOCK_SILENCE_CHECK_EVERY = Duration.ofSeconds(15);
+  // Alpaca confirms every subscribe with a frame at once, however quiet the ticker is, so no frame
+  // at all this long after a subscribe means the socket is dead. On 2026-12-29 and 2026-12-31 the
+  // previous day's socket had died overnight and the 60s rule above cost the first 74s of the open.
+  static final Duration STOCK_SUBSCRIBE_REPLY_TIMEOUT = Duration.ofSeconds(10);
+  // Just before the open, a socket older than STOCK_FRESH_AGE is replaced, so the day never starts
+  // on one left over from the previous session.
+  private static final Duration STOCK_PRE_OPEN_REFRESH = Duration.ofMinutes(2);
+  static final Duration STOCK_FRESH_AGE = Duration.ofMinutes(10);
+  private static final Duration STOCK_SILENCE_CHECK_EVERY = Duration.ofSeconds(5);
 
   private final RestClient rest;
   private final ObjectMapper mapper;
@@ -195,6 +203,9 @@ public class AlpacaMarketData implements MarketDataProvider {
   // subscribe counts so a socket left idle with no subscribers is not reconnected the moment one
   // arrives.
   private volatile long stockLastActivityMillis;
+  // When the oldest subscribe with no frame received since was sent (epoch millis); 0 = none.
+  private volatile long stockSubscribeUnansweredSinceMillis;
+  private volatile long stockConnectedAtMillis;
   // The socket the silence watchdog last replaced. Its late onError/onClose must not schedule a
   // reconnect: runStockReconnect would drop the NEW socket without closing it, and Alpaca allows
   // one
@@ -1049,6 +1060,7 @@ public class AlpacaMarketData implements MarketDataProvider {
    */
   void dispatchStockWsMessage(String json) {
     stockLastActivityMillis = System.currentTimeMillis();
+    stockSubscribeUnansweredSinceMillis = 0;
     JsonNode root;
     try {
       root = mapper.readTree(json);
@@ -1329,8 +1341,12 @@ public class AlpacaMarketData implements MarketDataProvider {
         // control frame arrives (resubscribeAllStocks). Sending now would be ignored by Alpaca.
         return;
       }
-      socket.sendText(subscribeAction("subscribe", ticker), true);
+      // Before the send, so a reply arriving on the listener thread cannot be overwritten.
       stockLastActivityMillis = System.currentTimeMillis();
+      if (stockSubscribeUnansweredSinceMillis == 0) {
+        stockSubscribeUnansweredSinceMillis = stockLastActivityMillis;
+      }
+      socket.sendText(subscribeAction("subscribe", ticker), true);
     }
   }
 
@@ -1385,6 +1401,8 @@ public class AlpacaMarketData implements MarketDataProvider {
         stockAuthenticated = false;
         stockWs = connectStockBlocking();
         stockLastActivityMillis = System.currentTimeMillis();
+        stockConnectedAtMillis = stockLastActivityMillis;
+        stockSubscribeUnansweredSinceMillis = 0;
         stockNextBackoff = Duration.ofSeconds(1);
         // Authenticate in-band; FeedHealth.markConnected(EQUITY) is deferred to the `authenticated`
         // control frame (handleStockControlSuccess), which is when data can actually flow.
@@ -1452,7 +1470,9 @@ public class AlpacaMarketData implements MarketDataProvider {
     scheduler.scheduleWithFixedDelay(
         () -> {
           try {
-            checkStockSilence(System.currentTimeMillis(), ZonedDateTime.now(MarketHours.ET));
+            ZonedDateTime nowEt = ZonedDateTime.now(MarketHours.ET);
+            refreshStockWsBeforeOpen(System.currentTimeMillis(), nowEt);
+            checkStockSilence(System.currentTimeMillis(), nowEt);
           } catch (RuntimeException e) {
             // A throw would cancel the fixed-delay task for good.
             log.error("AUDIT stock-ws-silence-check-failed: {}", e.getMessage());
@@ -1464,10 +1484,9 @@ public class AlpacaMarketData implements MarketDataProvider {
   }
 
   /**
-   * Replaces a stock socket that has gone silent: open, subscribers waiting, RTH, and no frame for
-   * {@link #STOCK_SILENCE_RECONNECT}. The old socket is aborted (its late events are ignored by the
-   * listener) and a new one connects; its `authenticated` frame re-subscribes every ticker.
-   * Package-private so tests can drive it with a fixed clock.
+   * Replaces a stock socket that has gone silent: open, subscribers waiting, RTH, and either no
+   * frame for {@link #STOCK_SILENCE_RECONNECT} or a subscribe unanswered for {@link
+   * #STOCK_SUBSCRIBE_REPLY_TIMEOUT}. Package-private so tests can drive it with a fixed clock.
    */
   void checkStockSilence(long nowMillis, ZonedDateTime nowEt) {
     WebSocket socket = stockWs;
@@ -1478,24 +1497,59 @@ public class AlpacaMarketData implements MarketDataProvider {
       return;
     }
     long silentMs = nowMillis - stockLastActivityMillis;
-    if (silentMs < STOCK_SILENCE_RECONNECT.toMillis()) {
+    long unansweredSince = stockSubscribeUnansweredSinceMillis;
+    boolean subscribeUnanswered =
+        unansweredSince != 0
+            && nowMillis - unansweredSince >= STOCK_SUBSCRIBE_REPLY_TIMEOUT.toMillis();
+    if (silentMs < STOCK_SILENCE_RECONNECT.toMillis() && !subscribeUnanswered) {
       return;
     }
+    if (!retireStockWs(socket)) {
+      return;
+    }
+    log.error(
+        "AUDIT stock-ws-silent: no frame for {}s with {} ticker(s) subscribed{}; reconnecting",
+        silentMs / 1000,
+        byTicker.size(),
+        subscribeUnanswered ? " (subscribe unanswered)" : "");
+    ensureStockWs();
+  }
+
+  /**
+   * Replaces a stock socket left over from an earlier session shortly before the open. With no
+   * socket there is nothing to do: the first subscribe of the day opens one. Package-private so
+   * tests can drive it with a fixed clock.
+   */
+  void refreshStockWsBeforeOpen(long nowMillis, ZonedDateTime nowEt) {
+    WebSocket socket = stockWs;
+    if (socket == null
+        || stockReconnectInFlight.get()
+        || !MarketHours.isJustBeforeOpen(nowEt, STOCK_PRE_OPEN_REFRESH)
+        || nowMillis - stockConnectedAtMillis < STOCK_FRESH_AGE.toMillis()
+        || !retireStockWs(socket)) {
+      return;
+    }
+    log.info("Alpaca stock WS: replacing the previous session's socket before the open");
+    ensureStockWs();
+  }
+
+  /**
+   * Drops {@code socket} so the next {@link #ensureStockWs} connects a new one, whose
+   * `authenticated` frame re-subscribes every ticker. The listener ignores the old socket's late
+   * events. False when another path already replaced it.
+   */
+  private boolean retireStockWs(WebSocket socket) {
     synchronized (stockWsLock) {
       if (stockWs != socket) {
-        return; // reconnected meanwhile
+        return false;
       }
       stockWs = null;
       stockAuthenticated = false;
       retiredStockWs = socket;
     }
-    log.error(
-        "AUDIT stock-ws-silent: no frame for {}s with {} ticker(s) subscribed; reconnecting",
-        silentMs / 1000,
-        byTicker.size());
     feedHealth.markDisconnected(FeedHealth.Feed.EQUITY);
     socket.abort();
-    ensureStockWs();
+    return true;
   }
 
   /**

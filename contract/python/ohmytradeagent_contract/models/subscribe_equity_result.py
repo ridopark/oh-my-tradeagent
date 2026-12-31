@@ -47,3 +47,7 @@ class SubscribeEquityResult(BaseModel):
     """
     Error message when status=FAILED or GATED.
     """
+    last_tick_age_secs: Annotated[int | None, Field(ge=0)] = None
+    """
+    Seconds since the feed last delivered a price for this ticker, set only when an already-live subscription was reused. Prices that moved too little to be signalled count, so a small value means the ticker is quiet, not that the feed stopped. Absent when a new subscription was opened.
+    """

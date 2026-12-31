@@ -119,6 +119,13 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
   private static final String VERSION_EQUITY_SILENCE_WATCHDOG =
       "watchlist-equity-silence-watchdog-v1";
 
+  /**
+   * Quiet is not silent: re-attach first, and audit {@link #KIND_FEED_SILENT} only when market-data
+   * reports that prices really stopped. Moves the audit after the activity, so older legs replay
+   * unchanged.
+   */
+  private static final String VERSION_QUIET_NOT_SILENT = "watchlist-equity-quiet-not-silent-v1";
+
   // getVersion change id for resolving the leg's OCC at arm (display-only, for entryProximity).
   private static final String VERSION_ARM_OCC_RESOLVE = "watchlist-arm-occ-resolve";
   // Issue #165 port to the watchlist path: gate the new EntryFilled-log + child-start commands the
@@ -276,11 +283,11 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
 
   /**
    * How long the leg tolerates feed silence before re-attaching. Deliberately a constant, not
-   * config: {@code equity_emit_delta_pct} defaults to 0.0005 (0.05%), so during RTH a watchlist
-   * name clears that band constantly and multi-minute silence is abnormal. A re-subscribe is
-   * idempotent per (ticker, workflowId) since #848 Phase 1, so a spurious fire costs ONE activity
-   * call that returns the existing subscription — which is what lets this be short rather than
-   * cautious.
+   * config: {@code equity_emit_delta_pct} defaults to 0.0005 (0.05%), and a quiet name can stay
+   * inside that band for longer than this, so the re-subscribe also asks market-data whether prices
+   * are still arriving ({@link #FEED_STOPPED_AGE}). A re-subscribe is idempotent per (ticker,
+   * workflowId) since #848 Phase 1, so a spurious fire costs ONE activity call that returns the
+   * existing subscription — which is what lets this be short rather than cautious.
    *
    * <p>The watchdog sleeps the time REMAINING in the window rather than polling on a fixed cadence,
    * so silence is detected within ONE window of the last tick. A fixed cadence would have made the
@@ -288,6 +295,11 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
    * pins.
    */
   static final Duration FEED_SILENCE_WINDOW = Duration.ofMinutes(5);
+
+  /**
+   * A price older than this at market-data means the feed stopped rather than the ticker resting.
+   */
+  static final Duration FEED_STOPPED_AGE = Duration.ofMinutes(1);
 
   /** Workflow-clock millis of the last evidence the feed was alive. Never a wall-clock read. */
   private long lastFeedActivityMillis;
@@ -1447,14 +1459,15 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
       if (cancelRequested || eodFired[0]) {
         return;
       }
-      logAudit(
-          payload,
-          KIND_FEED_SILENT,
-          subject(
-              "ticker", payload.getTicker(),
-              "idle_secs", idleMillis / 1000,
-              "window_secs", FEED_SILENCE_WINDOW.toSeconds()));
+      boolean askFirst =
+          Workflow.getVersion(VERSION_QUIET_NOT_SILENT, Workflow.DEFAULT_VERSION, 1) >= 1;
+      if (!askFirst) {
+        auditFeedSilent(payload, idleMillis);
+      }
       SubscribeEquityResult again = subscribeAsync(payload, config).get();
+      if (askFirst && !pricesStillArriving(again)) {
+        auditFeedSilent(payload, idleMillis);
+      }
       // Re-baseline either way. On success the feed is live again; on failure this bounds retries
       // to
       // one per window instead of re-firing on every tick of a permanently dead feed.
@@ -1474,6 +1487,24 @@ public class WatchlistTriggerWorkflowImpl implements WatchlistTriggerWorkflow {
                 "silence_resubscribe"));
       }
     }
+  }
+
+  private void auditFeedSilent(WatchlistTriggerPayload payload, long idleMillis) {
+    logAudit(
+        payload,
+        KIND_FEED_SILENT,
+        subject(
+            "ticker", payload.getTicker(),
+            "idle_secs", idleMillis / 1000,
+            "window_secs", FEED_SILENCE_WINDOW.toSeconds()));
+  }
+
+  /** True only on positive evidence; a new subscription (market-data restarted) reports no age. */
+  private static boolean pricesStillArriving(SubscribeEquityResult result) {
+    return result != null
+        && result.getStatus() == SubscribeEquityResult.Status.SUBSCRIBED
+        && result.getLastTickAgeSecs() != null
+        && result.getLastTickAgeSecs() < FEED_STOPPED_AGE.toSeconds();
   }
 
   private static BigDecimal emitDeltaPct(StrategyConfig config) {
