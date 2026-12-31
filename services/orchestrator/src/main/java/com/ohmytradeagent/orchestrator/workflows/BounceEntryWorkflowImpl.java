@@ -361,12 +361,14 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
 
     // ---- 5. Size ----
     BounceRules.EntryPricing pricing = entryPricing();
-    BigDecimal firstLimit = withRoom(input.getDecisionTimeAsk(), pricing);
+    BigDecimal askLimit = withRoom(input.getDecisionTimeAsk(), pricing);
+    BigDecimal firstLimit = firstLimit(input, pricing, askLimit);
     BigDecimal maxLimit =
         askForRisk.multiply(BigDecimal.ONE.add(pricing.cap())).setScale(2, RoundingMode.DOWN);
+    // Sized on the ask, not the midpoint: the same count is re-ordered when the midpoint misses.
     SizingOutcome sizing =
         Sizing.computeContractsWithDeciders(
-            config, equity, firstLimit, input.getSizeMultiplier(), BigDecimal.ONE);
+            config, equity, askLimit, input.getSizeMultiplier(), BigDecimal.ONE);
     if (sizing.skip()) {
       auditSkipped(input, "below_min", null);
       return;
@@ -483,8 +485,12 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
           quoteError = e.getMessage();
         }
 
-        BigDecimal repegLimit =
-            computeRepegLimit(quote, quoteError, currentLimit, maxLimit, pricing);
+        BigDecimal ask = usableAsk(quote, quoteError);
+        if (ask == null && pricing.midpointFirst() && repegs == 0) {
+          // Without a quote, do not wait the window out at the midpoint.
+          ask = input.getDecisionTimeAsk();
+        }
+        BigDecimal repegLimit = computeRepegLimit(ask, currentLimit, maxLimit, pricing);
         if (repegLimit == null) {
           // No useful quote, the ask is still within our limit, or we are at the cap.
           if (!skipAudited) {
@@ -553,7 +559,7 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
                   "side", "BUY",
                   "qty", contracts,
                   "limit_price", repegLimit,
-                  "ask", quote.getAsk(),
+                  "ask", ask,
                   "broker_target", brokerTarget,
                   "note", "repeg"));
           currentKey = repegKey;
@@ -1121,36 +1127,51 @@ public class BounceEntryWorkflowImpl implements BounceEntryWorkflow {
 
   // ---- Repeg limit computation ----
 
-  /** An entry already waiting for a fill when v3 is deployed keeps the pricing it started with. */
+  /** An entry already waiting for a fill at a deploy keeps the pricing it started with. */
   BounceRules.EntryPricing entryPricing() {
-    return Workflow.getVersion("bounce-entry-chase-v1", Workflow.DEFAULT_VERSION, 1) >= 1
-        ? BounceRules.ENTRY_PRICING
-        : BounceRules.ENTRY_PRICING_V2;
+    int version = Workflow.getVersion("bounce-entry-chase-v1", Workflow.DEFAULT_VERSION, 2);
+    if (version >= 2) {
+      return BounceRules.ENTRY_PRICING;
+    }
+    return version == 1 ? BounceRules.ENTRY_PRICING_V3 : BounceRules.ENTRY_PRICING_V2;
+  }
+
+  /** The decision-time midpoint when the pricing starts there and the bid is usable. */
+  private static BigDecimal firstLimit(
+      BounceEntryWorkflowInput input, BounceRules.EntryPricing pricing, BigDecimal askLimit) {
+    BigDecimal bid = input.getDecisionTimeBid();
+    BigDecimal ask = input.getDecisionTimeAsk();
+    if (!pricing.midpointFirst() || bid == null || bid.signum() <= 0 || bid.compareTo(ask) > 0) {
+      return askLimit;
+    }
+    return OptionTick.round(bid.add(ask).multiply(new BigDecimal("0.5")));
   }
 
   private static BigDecimal withRoom(BigDecimal ask, BounceRules.EntryPricing pricing) {
     return OptionTick.round(ask.multiply(BigDecimal.ONE.add(pricing.room())));
   }
 
+  private static BigDecimal usableAsk(OptionQuoteResult quote, String quoteError) {
+    return quoteError == null && quote != null && quote.getStatus() == OptionQuoteResult.Status.OK
+        ? quote.getAsk()
+        : null;
+  }
+
   /**
-   * The next limit, or {@code null} to leave the order alone: no usable quote, the ask is still
-   * within our limit (the order can fill as it is), or the limit is already at the cap. Each step
-   * is therefore more than {@code room} above the last, so the cap is reached within a few.
+   * The next limit, or {@code null} to leave the order alone: no usable ask, the ask is still
+   * within our limit (the order can fill as it is), or the limit is already at the cap. After the
+   * first order each step is more than {@code room} above the last, so the cap is reached within a
+   * few.
    */
   private static BigDecimal computeRepegLimit(
-      OptionQuoteResult quote,
-      String quoteError,
+      BigDecimal ask,
       BigDecimal currentLimit,
       BigDecimal maxLimit,
       BounceRules.EntryPricing pricing) {
-    if (quoteError != null
-        || quote == null
-        || quote.getStatus() != OptionQuoteResult.Status.OK
-        || quote.getAsk() == null
-        || OptionTick.round(quote.getAsk()).compareTo(currentLimit) <= 0) {
+    if (ask == null || OptionTick.round(ask).compareTo(currentLimit) <= 0) {
       return null;
     }
-    BigDecimal candidate = withRoom(quote.getAsk(), pricing).min(maxLimit);
+    BigDecimal candidate = withRoom(ask, pricing).min(maxLimit);
     return candidate.compareTo(currentLimit) > 0 ? candidate : null;
   }
 
